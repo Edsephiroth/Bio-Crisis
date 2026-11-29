@@ -28,9 +28,32 @@ var dash_cooldown: float = 0.0
 var recoil_velocity: Vector2 = Vector2.ZERO
 var recoil_lock_timer: float = 0.0
 
+var y_scale_movimento: float = 0.8
+var auto_walk_active: bool = false
+var auto_walk_target: Vector2 = Vector2.ZERO
+var auto_walk_start: Vector2 = Vector2.ZERO
+var auto_walk_timer: float = 0.0
+var auto_walk_duration: float = 1.0
+signal auto_walk_finished
+
 var shake_intensity: float = 0.0
 var shake_timer: float = 0.0
 var sphere_pulse: float = 0.0
+
+
+func start_auto_walk(target_pos: Vector2, duration: float = 1.1) -> void:
+	auto_walk_active = true
+	auto_walk_start = global_position
+	auto_walk_target = target_pos
+	auto_walk_duration = maxf(0.2, duration)
+	auto_walk_timer = 0.0
+	dash_timer = 0.0
+	recoil_lock_timer = 0.0
+	recoil_velocity = Vector2.ZERO
+	var d: Vector2 = target_pos - global_position
+	if d.length_squared() > 1.0:
+		facing_dir = d.normalized()
+		dir8 = _vec_to_dir8(facing_dir)
 
 
 func _ready() -> void:
@@ -54,14 +77,14 @@ func apply_active_character() -> void:
 
 
 func is_invulnerable() -> bool:
-	return dash_timer > 0.0
+	return dash_timer > 0.0 or auto_walk_active
 
 
 func apply_recoil(shot_dir: Vector2, push_speed: float, recovery_time: float) -> void:
 	if shot_dir.length_squared() < 0.001:
 		return
 	var back_dir: Vector2 = -shot_dir.normalized()
-	recoil_velocity = back_dir * push_speed
+	recoil_velocity = Vector2(back_dir.x, back_dir.y * y_scale_movimento) * push_speed
 	recoil_lock_timer = maxf(recoil_lock_timer, recovery_time)
 	facing_dir = shot_dir.normalized()
 	dir8 = _vec_to_dir8(facing_dir)
@@ -88,7 +111,7 @@ func _vec_to_dir8(v: Vector2) -> int:
 
 
 func trigger_dash() -> void:
-	if GameState.is_world_paused() or dash_cooldown > 0.0 or dash_timer > 0.0:
+	if auto_walk_active or GameState.is_world_paused() or dash_cooldown > 0.0 or dash_timer > 0.0:
 		return
 	var input_vec: Vector2 = Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	if input_vec.length() < 0.05 and GameState.virtual_move_vector.length() > 0.05:
@@ -110,6 +133,8 @@ func _on_tactical_changed(_active: bool, _mode_type: String) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if auto_walk_active:
+		return
 	if event.is_action_pressed("dash"):
 		trigger_dash()
 		get_viewport().set_input_as_handled()
@@ -147,7 +172,6 @@ func _render_pose(action: String, d8: int, elapsed: float, is_idle: bool, speed_
 			sprite.scale = Vector2(char_scale, char_scale)
 			sprite.position = Vector2(0.0, 4.0)
 	elif fallback_walk_tex != null:
-		# Seamless fallback for Elisabeth's 3 cardinal walk directions (D/U/L/R)
 		sprite.texture = fallback_walk_tex
 		sprite.hframes = 8
 		sprite.vframes = 8
@@ -166,6 +190,19 @@ func _render_pose(action: String, d8: int, elapsed: float, is_idle: bool, speed_
 
 
 func _physics_process(delta: float) -> void:
+	if auto_walk_active:
+		auto_walk_timer += delta
+		var t: float = clampf(auto_walk_timer / auto_walk_duration, 0.0, 1.0)
+		global_position = auto_walk_start.lerp(auto_walk_target, t)
+		velocity = Vector2.ZERO
+		anim_elapsed += delta
+		_render_pose("walk", dir8, anim_elapsed, false, 1.0)
+		flashlight.position = Vector2(0, -18) + facing_dir * 34.0
+		if t >= 1.0:
+			auto_walk_active = false
+			auto_walk_finished.emit()
+		return
+
 	if GameState.is_world_paused():
 		velocity = Vector2.ZERO
 		return
@@ -177,7 +214,6 @@ func _physics_process(delta: float) -> void:
 	else:
 		sprite.modulate = Color.WHITE
 
-	# Physical weapon recoil knockback & posture recovery
 	if recoil_lock_timer > 0.0 or recoil_velocity.length() > 8.0:
 		recoil_lock_timer = maxf(0.0, recoil_lock_timer - delta)
 		velocity = recoil_velocity
@@ -187,10 +223,9 @@ func _physics_process(delta: float) -> void:
 		if recoil_lock_timer > 0.0:
 			return
 
-	# Realistic evade/sprint burst: accelerated 8-dir run frames, no supernatural VFX
 	if dash_timer > 0.0:
 		dash_timer -= delta
-		velocity = dash_dir * dash_speed
+		velocity = Vector2(dash_dir.x, dash_dir.y * y_scale_movimento) * dash_speed
 		move_and_slide()
 		anim_elapsed += delta
 		_render_pose("run", dir8, anim_elapsed, false, 1.75)
@@ -214,7 +249,7 @@ func _physics_process(delta: float) -> void:
 		speed_mult *= 0.55
 
 	var base_spd: float = run_speed if is_running else walk_speed
-	velocity = input_vec * base_spd * speed_mult
+	velocity = Vector2(input_vec.x, input_vec.y * y_scale_movimento) * base_spd * speed_mult
 	move_and_slide()
 
 	if raw_len > 0.1:
@@ -224,7 +259,6 @@ func _physics_process(delta: float) -> void:
 		anim_elapsed += delta
 		_render_pose("run" if is_running else "walk", dir8, anim_elapsed, false, anim_speed)
 
-		# Subtle synced footstep cadence (~2.6 steps/sec walk, ~3.8 steps/sec run)
 		var step_rate: float = (3.8 if is_running else 2.6) * anim_speed
 		var step_tick: int = int(anim_elapsed * step_rate)
 		if step_tick != last_step_half:
@@ -240,7 +274,7 @@ func _physics_process(delta: float) -> void:
 
 func _draw() -> void:
 	draw_set_transform(Vector2(0, 4), 0.0, Vector2(1.0, 0.45))
-	draw_circle(Vector2.ZERO, 16.0, Color(0.0, 0.0, 0.0, 0.45))
+	draw_circle(Vector2.ZERO, 14.0, Color(0.0, 0.0, 0.0, 0.42))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 	if GameState.is_tactical_paused:
@@ -249,10 +283,12 @@ func _draw() -> void:
 		var base_col: Color = Color(0.85, 0.3, 1.0, 1.0) if is_energy else Color(0.15, 0.92, 0.96, 1.0)
 		var pulse_alpha: float = 0.10 + 0.04 * sin(sphere_pulse)
 
+		# Elliptical tactical range (1.0 x y_scale_movimento) per GUIA_JILL.md
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.0, y_scale_movimento))
 		draw_circle(Vector2.ZERO, r, Color(base_col.r, base_col.g, base_col.b, pulse_alpha))
 		draw_arc(Vector2.ZERO, r, 0.0, TAU, 72, Color(base_col.r, base_col.g, base_col.b, 0.85), 2.5, true)
 		draw_arc(Vector2.ZERO, r * 0.65, 0.0, TAU, 48, Color(base_col.r, base_col.g, base_col.b, 0.28), 1.2, true)
 		draw_arc(Vector2.ZERO, r * 0.33, 0.0, TAU, 36, Color(base_col.r, base_col.g, base_col.b, 0.22), 1.0, true)
-
 		draw_line(Vector2(-r, 0), Vector2(r, 0), Color(base_col.r, base_col.g, base_col.b, 0.20), 1.0)
 		draw_line(Vector2(0, -r), Vector2(0, r), Color(base_col.r, base_col.g, base_col.b, 0.20), 1.0)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

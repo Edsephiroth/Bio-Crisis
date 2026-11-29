@@ -603,8 +603,8 @@ func _build_map_tab() -> void:
 	var room_data: Dictionary = RoomDatabase.get_room(GameState.current_room_id)
 	var pos_str: String = "[0, 0]"
 	if lvl != null and lvl.player != null:
-		var t: Vector2 = lvl.player.global_position / float(ChildrenFirstHall.TILE_SIZE)
-		pos_str = "[%d, %d]" % [int(t.x), int(t.y)]
+		var p: Vector2 = lvl.player.global_position
+		pos_str = "[%d, %d]" % [int(p.x), int(p.y)]
 
 	var hdr := HBoxContainer.new()
 	var tl := Label.new()

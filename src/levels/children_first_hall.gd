@@ -3,8 +3,8 @@ extends Node2D
 
 ## Multi-room Prologue controller for Children First NGO (Gala Hall -> East Corridor -> Main Hall Boss).
 
-const TILE_SIZE: int = 48
 const ENEMY_SCENE: PackedScene = preload("res://src/entities/enemies/deformed_common.tscn")
+const LIGHT_RADIAL_TEX: Texture2D = preload("res://assets/lights/light_radial.png")
 
 @onready var player: ElisabethPlayer = $Entities/Elisabeth
 @onready var entities_root: Node2D = $Entities
@@ -12,24 +12,27 @@ const ENEMY_SCENE: PackedScene = preload("res://src/entities/enemies/deformed_co
 @onready var canvas_modulate: CanvasModulate = $CanvasModulate
 @onready var emergency_light: PointLight2D = $Lights/EmergencyLight
 @onready var safe_light: PointLight2D = $Lights/SafeRoomLight
+@onready var lights_root: Node2D = $Lights
 @onready var walls_body: StaticBody2D = $WallsBody
 @onready var nav_region: NavigationRegion2D = $NavigationRegion2D
 @onready var occluders_root: Node2D = $Occluders
 @onready var vignette_rect: ColorRect = $PostProcess/Vignette
 
 var current_room: Dictionary = {}
-var layout_rows: Array = []
-var map_cols: int = 22
-var map_rows: int = 16
-var src_tile_size: int = 48
-var ground_tex: Texture2D = null
-var struct_tex: Texture2D = null
-var props_tex: Texture2D = null
+var room_size: Vector2 = Vector2(768.0, 753.0)
+var bg_sprite: Sprite2D = null
+var bg_tex: Texture2D = null
+var collision_img: Image = null
+var debug_collision_polys: Array[PackedVector2Array] = []
+var room_lights: Array[PointLight2D] = []
+var foreground_occluders: Array[Node2D] = []
+var debug_draw_enabled: bool = false
 
 var safe_room_rect: Rect2 = Rect2()
 var active_doors: Array = []
 var active_pickups: Array = []
 var nearby_interactable: Dictionary = {}
+var retrigger_blocked_door_id: String = ""
 
 var tracer_lines: Array[Dictionary] = []
 var floating_texts: Array[Dictionary] = []
@@ -47,6 +50,14 @@ func _ready() -> void:
 	if not loaded_from_save:
 		GameState.reset_run()
 
+	bg_sprite = Sprite2D.new()
+	bg_sprite.name = "RoomBackground"
+	bg_sprite.centered = false
+	bg_sprite.position = Vector2.ZERO
+	bg_sprite.z_index = -10
+	add_child(bg_sprite)
+	move_child(bg_sprite, 0)
+
 	AudioManager.start_ambient_bgm()
 	EventBus.enemy_defeated.connect(_on_enemy_defeated)
 	EventBus.floating_text_requested.connect(_on_floating_text)
@@ -54,73 +65,127 @@ func _ready() -> void:
 	EventBus.enemy_projectile_spawned.connect(_on_enemy_projectile_spawned)
 	EventBus.dialogue_finished.connect(_on_dialogue_finished)
 
-	if loaded_from_save:
-		var spawn_t: Vector2 = Vector2(-1, -1)
-		if GameState.saved_player_pos.x > 0.0:
-			spawn_t = GameState.saved_player_pos / float(TILE_SIZE)
-		load_room(GameState.current_room_id, spawn_t)
+	if loaded_from_save and GameState.saved_player_pos.x >= 0.0:
+		load_room(GameState.current_room_id, "", GameState.saved_player_pos)
 		EventBus.toast_message.emit("Jogo carregado com sucesso!", Color(0.4, 1.0, 0.72))
 	else:
-		load_room("gala_hall", Vector2(-1, -1))
+		load_room("gala_hall", "padrao")
 
 
-func load_room(room_id: String, custom_spawn_tile: Vector2) -> void:
+func _arr_to_vec2(arr: Array, fallback: Vector2 = Vector2.ZERO) -> Vector2:
+	if arr.size() >= 2:
+		return Vector2(float(arr[0]), float(arr[1]))
+	return fallback
+
+
+func _arr_to_rect2(arr: Array) -> Rect2:
+	if arr.size() >= 4:
+		var x0: float = float(arr[0])
+		var y0: float = float(arr[1])
+		var x1: float = float(arr[2])
+		var y1: float = float(arr[3])
+		return Rect2(x0, y0, x1 - x0, y1 - y0)
+	return Rect2()
+
+
+func load_room(room_id: String, spawn_name: String = "padrao", custom_world_pos: Vector2 = Vector2(-1.0, -1.0)) -> void:
 	current_room = RoomDatabase.get_room(room_id)
 	GameState.current_room_id = room_id
-	layout_rows = current_room["layout"] as Array
-	map_rows = layout_rows.size()
-	map_cols = str(layout_rows[0]).length()
-	src_tile_size = int(current_room.get("src_tile_size", 48))
 
-	ground_tex = load(str(current_room["ground_tex"])) as Texture2D
-	struct_tex = load(str(current_room["struct_tex"])) as Texture2D
-	props_tex = load(str(current_room["props_tex"])) as Texture2D
+	var sz_arr: Array = current_room.get("tamanho_logico", [768, 753]) as Array
+	room_size = _arr_to_vec2(sz_arr, Vector2(768.0, 753.0))
+	var bg_scale: float = float(current_room.get("escala_sprite_fundo", 0.5))
+	player.y_scale_movimento = float(current_room.get("y_scale_movimento", 0.8))
 
-	canvas_modulate.color = current_room.get("ambient_color", Color(0.32, 0.36, 0.46, 1.0)) as Color
-	emergency_light.color = current_room.get("emergency_color", Color(1.0, 0.25, 0.25, 1.0)) as Color
-	var epos: Vector2 = current_room.get("emergency_pos", Vector2(11, 7)) as Vector2
-	emergency_light.position = epos * float(TILE_SIZE)
+	bg_tex = load(str(current_room["bg_path"])) as Texture2D
+	bg_sprite.texture = bg_tex
+	bg_sprite.scale = Vector2(bg_scale, bg_scale)
+	bg_sprite.position = Vector2.ZERO
 
-	var has_safe: bool = bool(current_room.get("has_safe_room", false))
-	safe_light.visible = has_safe
-	if has_safe:
-		var sr: Rect2 = current_room["safe_room_tiles"] as Rect2
-		safe_room_rect = Rect2(sr.position * float(TILE_SIZE), sr.size * float(TILE_SIZE))
+	# Subtle ambient color that preserves painted artwork contrast (GUIA_JILL.md Section 7)
+	canvas_modulate.color = current_room.get("ambient_color", Color(0.90, 0.90, 0.95, 1.0)) as Color
+	emergency_light.visible = false
+
+	# Safe room zone (Gala Hall only)
+	var zs_raw: Variant = current_room.get("zona_segura", null)
+	if zs_raw is Array and (zs_raw as Array).size() >= 4:
+		safe_room_rect = _arr_to_rect2(zs_raw as Array)
+		safe_light.visible = true
 		safe_light.position = safe_room_rect.get_center()
+		safe_light.energy = 0.25
 	else:
 		safe_room_rect = Rect2()
+		safe_light.visible = false
 		GameState.in_safe_room = false
 
+	# Clean previous room nodes
 	for child in walls_body.get_children():
 		child.queue_free()
 	for child in occluders_root.get_children():
 		child.queue_free()
+	for occ_node in foreground_occluders:
+		if is_instance_valid(occ_node):
+			occ_node.queue_free()
+	foreground_occluders.clear()
+	for lt in room_lights:
+		if is_instance_valid(lt):
+			lt.queue_free()
+	room_lights.clear()
 	for node in get_tree().get_nodes_in_group("enemies"):
 		node.queue_free()
 
 	tracer_lines.clear()
 	floating_texts.clear()
 	enemy_projectiles.clear()
+	pending_burst_shots.clear()
+	nearby_interactable = {}
+	EventBus.interaction_prompt_changed.emit(false, "")
 	EventBus.boss_status_changed.emit(false, "", 0, 1, 1)
 
-	active_doors = (current_room.get("doors", []) as Array).duplicate(true)
-	active_pickups = []
-	for p in (current_room.get("pickups", []) as Array):
-		var pd: Dictionary = p as Dictionary
-		if not GameState.collected_pickups.has(str(pd["id"])):
-			active_pickups.append(pd.duplicate(true))
-
-	var spawn_tile: Vector2 = custom_spawn_tile
-	if spawn_tile.x < 0.0:
-		spawn_tile = current_room.get("default_spawn", Vector2(10.5, 12.5)) as Vector2
-	player.global_position = spawn_tile * float(TILE_SIZE)
-
-	_build_room_geometry_and_spawns(room_id)
+	# Build collision polygons from alpha mask + foreground occluders + lights + navigation
+	_build_collision_from_mask(str(current_room["collision_path"]))
+	_build_foreground_occluders()
+	_build_room_lights()
 	_bake_navigation_mesh()
+
+	# Load doors & pickups (logical pixels)
+	active_doors = (current_room.get("portas", []) as Array).duplicate(true)
+	active_pickups = []
+	for p_var in (current_room.get("itens", []) as Array):
+		if p_var is Dictionary:
+			var pd: Dictionary = p_var as Dictionary
+			if not GameState.collected_pickups.has(str(pd.get("id", ""))):
+				active_pickups.append(pd.duplicate(true))
+
+	# Spawn player & handle south-door automatic walk-in arrival (GUIA_JILL.md Section 9)
+	var spawns: Dictionary = current_room.get("spawns", {}) as Dictionary
+	var chosen_spawn_key: String = spawn_name if (spawn_name != "" and spawns.has(spawn_name)) else "padrao"
+	var spawn_pos: Vector2 = custom_world_pos
+	if spawn_pos.x < 0.0:
+		spawn_pos = _arr_to_vec2(spawns.get(chosen_spawn_key, [300.0, 675.0]) as Array, Vector2(300.0, 675.0))
+	player.global_position = spawn_pos
+	player.auto_walk_active = false
+
+	# Prevent immediate re-trigger on whichever door rect contains our spawn point
+	retrigger_blocked_door_id = ""
+	for d_var in active_doors:
+		var dd: Dictionary = d_var as Dictionary
+		var drect: Rect2 = _arr_to_rect2(dd.get("rect", []) as Array)
+		if drect.grow(10.0).has_point(spawn_pos):
+			retrigger_blocked_door_id = str(dd.get("id", ""))
+			break
+
+	var walk_in_map: Dictionary = current_room.get("chegada_andando_para", {}) as Dictionary
+	if custom_world_pos.x < 0.0 and walk_in_map.has(chosen_spawn_key):
+		var target_walk: Vector2 = _arr_to_vec2(walk_in_map[chosen_spawn_key] as Array, spawn_pos)
+		player.start_auto_walk(target_walk, 1.05)
+
+	_configure_camera()
+	_spawn_room_enemies(room_id)
+
 	queue_redraw()
 	fx_layer.queue_redraw()
 
-	# Quickdraw perk fills ATB when entering a room with active threats
 	var has_threats: bool = not get_tree().get_nodes_in_group("enemies").is_empty()
 	AudioManager.set_combat_music(has_threats)
 	if has_threats and GameState.has_weapon_perk("quickdraw"):
@@ -131,11 +196,165 @@ func load_room(room_id: String, custom_spawn_tile: Vector2) -> void:
 	EventBus.room_changed.emit(title)
 	EventBus.toast_message.emit(title, Color(0.75, 0.92, 1.0))
 
-	# Trigger one-time room intro dialogue
 	var intro_id: String = str(current_room.get("intro_dialogue", ""))
 	if intro_id != "" and not GameState.seen_dialogues.has(intro_id):
 		GameState.seen_dialogues[intro_id] = true
 		call_deferred("_trigger_dialogue_by_id", intro_id)
+
+
+func _configure_camera() -> void:
+	if player == null or player.camera == null:
+		return
+	var cam: Camera2D = player.camera
+	var zoom_val: float = 1.25
+	cam.zoom = Vector2(zoom_val, zoom_val)
+	var view_w: float = 960.0 / zoom_val # 768 logical px
+	var view_h: float = 540.0 / zoom_val # 432 logical px
+	if room_size.x <= view_w:
+		var pad_x: int = int(ceil((view_w - room_size.x) * 0.5))
+		cam.limit_left = -pad_x
+		cam.limit_right = int(room_size.x) + pad_x
+	else:
+		cam.limit_left = 0
+		cam.limit_right = int(room_size.x)
+	if room_size.y <= view_h:
+		var pad_y: int = int(ceil((view_h - room_size.y) * 0.5))
+		cam.limit_top = -pad_y
+		cam.limit_bottom = int(room_size.y) + pad_y
+	else:
+		cam.limit_top = 0
+		cam.limit_bottom = int(room_size.y)
+
+
+func _build_collision_from_mask(mask_path: String) -> void:
+	debug_collision_polys.clear()
+	collision_img = null
+	var mask_tex: Texture2D = load(mask_path) as Texture2D
+	if mask_tex == null:
+		push_warning("Collision mask not found: %s" % mask_path)
+		return
+	collision_img = mask_tex.get_image()
+	var bm := BitMap.new()
+	bm.create_from_image_alpha(collision_img, 0.5) # opaque (alpha 255) = blocked
+	var polys: Array[PackedVector2Array] = bm.opaque_to_polygons(Rect2i(Vector2i.ZERO, bm.get_size()), 1.0)
+	for p in polys:
+		if p.size() < 3:
+			continue
+		debug_collision_polys.append(p)
+		var cp := CollisionPolygon2D.new()
+		cp.build_mode = CollisionPolygon2D.BUILD_SEGMENTS
+		cp.polygon = p
+		walls_body.add_child(cp)
+
+
+func _build_foreground_occluders() -> void:
+	if bg_tex == null:
+		return
+	var occs: Variant = current_room.get("ocluidores", {})
+	if not (occs is Dictionary):
+		return
+	var occ_dict: Dictionary = occs as Dictionary
+	for ok in occ_dict.keys():
+		var od: Dictionary = occ_dict[ok] as Dictionary
+		var sort_y: float = float(od.get("sort_y", 0.0))
+		var raw_pts: Array = od.get("poligono", []) as Array
+		if raw_pts.size() < 3:
+			continue
+		var holder := Node2D.new()
+		holder.name = "Occ_%s" % str(ok)
+		holder.position = Vector2(0.0, sort_y)
+
+		var poly := Polygon2D.new()
+		poly.texture = bg_tex
+		var local_pts := PackedVector2Array()
+		var uv_pts := PackedVector2Array()
+		for pt_v in raw_pts:
+			var pt: Vector2 = _arr_to_vec2(pt_v as Array)
+			local_pts.append(Vector2(pt.x, pt.y - sort_y))
+			uv_pts.append(pt * 2.0) # background art is 2x logical resolution
+		poly.polygon = local_pts
+		poly.uv = uv_pts
+		holder.add_child(poly)
+		entities_root.add_child(holder)
+		foreground_occluders.append(holder)
+
+
+func _build_room_lights() -> void:
+	var luzes: Array = current_room.get("luzes", []) as Array
+	for l_var in luzes:
+		if not (l_var is Dictionary):
+			continue
+		var ld: Dictionary = l_var as Dictionary
+		var pos: Vector2 = _arr_to_vec2(ld.get("pos", [0, 0]) as Array)
+		var c_arr: Array = ld.get("cor", [1.0, 0.25, 0.25]) as Array
+		var col := Color(float(c_arr[0]), float(c_arr[1]), float(c_arr[2]), 1.0) if c_arr.size() >= 3 else Color(1.0, 0.25, 0.25)
+		var pt := PointLight2D.new()
+		pt.texture = LIGHT_RADIAL_TEX
+		pt.position = pos
+		pt.color = col
+		pt.energy = 0.28
+		pt.texture_scale = 1.6
+		pt.shadow_enabled = false
+		lights_root.add_child(pt)
+		room_lights.append(pt)
+
+
+func _bake_navigation_mesh() -> void:
+	var nav_poly := NavigationPolygon.new()
+	nav_poly.agent_radius = 8.0
+	var source_data := NavigationMeshSourceGeometryData2D.new()
+
+	var walk_rects: Array = current_room.get("retangulos_andaveis", []) as Array
+	for r_var in walk_rects:
+		var r: Rect2 = _arr_to_rect2(r_var as Array)
+		if r.size.x > 0.0 and r.size.y > 0.0:
+			source_data.add_traversable_outline(PackedVector2Array([
+				Vector2(r.position.x, r.position.y),
+				Vector2(r.end.x, r.position.y),
+				Vector2(r.end.x, r.end.y),
+				Vector2(r.position.x, r.end.y),
+			]))
+
+	var cutouts: Array = current_room.get("recortes_andaveis_removidos", []) as Array
+	for c_var in cutouts:
+		var cr: Rect2 = _arr_to_rect2(c_var as Array)
+		if cr.size.x > 0.0 and cr.size.y > 0.0:
+			source_data.add_obstruction_outline(PackedVector2Array([
+				Vector2(cr.position.x, cr.position.y),
+				Vector2(cr.end.x, cr.position.y),
+				Vector2(cr.end.x, cr.end.y),
+				Vector2(cr.position.x, cr.end.y),
+			]))
+
+	var obs_raw: Variant = current_room.get("obstaculos_base", [])
+	if obs_raw is Array:
+		for o_var in (obs_raw as Array):
+			var pts_arr: Array = []
+			if o_var is Dictionary:
+				pts_arr = (o_var as Dictionary).get("poligono", []) as Array
+			elif o_var is Array:
+				pts_arr = o_var as Array
+			if pts_arr.size() >= 3:
+				var pvec := PackedVector2Array()
+				for pt_v in pts_arr:
+					pvec.append(_arr_to_vec2(pt_v as Array))
+				source_data.add_obstruction_outline(pvec)
+	elif obs_raw is Dictionary:
+		for ok in (obs_raw as Dictionary).keys():
+			var ov: Variant = (obs_raw as Dictionary)[ok]
+			var pts_arr: Array = []
+			if ov is Dictionary:
+				pts_arr = (ov as Dictionary).get("poligono", []) as Array
+			elif ov is Array:
+				pts_arr = ov as Array
+			if pts_arr.size() >= 3:
+				var pvec := PackedVector2Array()
+				for pt_v in pts_arr:
+					pvec.append(_arr_to_vec2(pt_v as Array))
+				source_data.add_obstruction_outline(pvec)
+
+	NavigationServer2D.bake_from_source_geometry_data(nav_poly, source_data)
+	nav_region.navigation_polygon = nav_poly
 
 
 func _trigger_dialogue_by_id(dialogue_id: String) -> void:
@@ -144,83 +363,20 @@ func _trigger_dialogue_by_id(dialogue_id: String) -> void:
 		EventBus.dialogue_requested.emit(lines)
 
 
-func _build_room_geometry_and_spawns(room_id: String) -> void:
-	var enemy_idx: int = 0
-	for y in range(map_rows):
-		var row: String = str(layout_rows[y])
-		for x in range(map_cols):
-			var ch: String = row[x]
-			var center: Vector2 = Vector2((x + 0.5) * TILE_SIZE, (y + 0.5) * TILE_SIZE)
-			if ch == "#":
-				var col_shape := CollisionShape2D.new()
-				var rect := RectangleShape2D.new()
-				rect.size = Vector2(TILE_SIZE, TILE_SIZE)
-				col_shape.shape = rect
-				col_shape.position = center
-				walls_body.add_child(col_shape)
+func _spawn_room_enemies(room_id: String) -> void:
+	var enemies_arr: Array = current_room.get("inimigos", []) as Array
+	for idx in range(enemies_arr.size()):
+		var epos: Vector2 = _arr_to_vec2(enemies_arr[idx] as Array)
+		var key: String = "%s_e_%d" % [room_id, idx]
+		if not GameState.defeated_enemy_keys.has(key):
+			_spawn_enemy(epos, false, idx, key)
 
-				if x > 0 and x < map_cols - 1 and y > 0 and y < map_rows - 1:
-					_add_wall_occluder(x, y)
-			elif ch == "E":
-				var key: String = "%s_e_%d_%d" % [room_id, x, y]
-				if not GameState.defeated_enemy_keys.has(key):
-					_spawn_enemy(center, false, enemy_idx, key)
-				enemy_idx += 1
-			elif ch == "B":
-				var bkey: String = "%s_boss" % room_id
-				if not GameState.defeated_enemy_keys.has(bkey):
-					_spawn_enemy(center, true, enemy_idx, bkey)
-				enemy_idx += 1
-
-
-func _add_wall_occluder(tx: int, ty: int) -> void:
-	var occ := LightOccluder2D.new()
-	var poly := OccluderPolygon2D.new()
-	var x0: float = float(tx * TILE_SIZE) + 2.0
-	var y0: float = float(ty * TILE_SIZE) + 2.0
-	var x1: float = float((tx + 1) * TILE_SIZE) - 2.0
-	var y1: float = float((ty + 1) * TILE_SIZE) - 2.0
-	poly.polygon = PackedVector2Array([
-		Vector2(x0, y0),
-		Vector2(x1, y0),
-		Vector2(x1, y1),
-		Vector2(x0, y1),
-	])
-	occ.occluder = poly
-	occluders_root.add_child(occ)
-
-
-func _bake_navigation_mesh() -> void:
-	var nav_poly := NavigationPolygon.new()
-	nav_poly.agent_radius = 16.0
-	var source_data := NavigationMeshSourceGeometryData2D.new()
-
-	var w: float = float(map_cols * TILE_SIZE)
-	var h: float = float(map_rows * TILE_SIZE)
-	source_data.add_traversable_outline(PackedVector2Array([
-		Vector2(TILE_SIZE, TILE_SIZE),
-		Vector2(w - TILE_SIZE, TILE_SIZE),
-		Vector2(w - TILE_SIZE, h - TILE_SIZE),
-		Vector2(TILE_SIZE, h - TILE_SIZE),
-	]))
-
-	for y in range(1, map_rows - 1):
-		var row: String = str(layout_rows[y])
-		for x in range(1, map_cols - 1):
-			if row[x] == "#":
-				var x0: float = float(x * TILE_SIZE)
-				var y0: float = float(y * TILE_SIZE)
-				var x1: float = float((x + 1) * TILE_SIZE)
-				var y1: float = float((y + 1) * TILE_SIZE)
-				source_data.add_obstruction_outline(PackedVector2Array([
-					Vector2(x0, y0),
-					Vector2(x1, y0),
-					Vector2(x1, y1),
-					Vector2(x0, y1),
-				]))
-
-	NavigationServer2D.bake_from_source_geometry_data(nav_poly, source_data)
-	nav_region.navigation_polygon = nav_poly
+	var boss_raw: Variant = current_room.get("chefe", null)
+	if boss_raw is Dictionary:
+		var bkey: String = "%s_boss" % room_id
+		if not GameState.defeated_enemy_keys.has(bkey):
+			var bpos: Vector2 = _arr_to_vec2((boss_raw as Dictionary).get("pos", [240.0, 172.0]) as Array)
+			_spawn_enemy(bpos, true, enemies_arr.size(), bkey)
 
 
 func _spawn_enemy(pos: Vector2, is_alpha: bool, idx: int, key: String) -> void:
@@ -239,17 +395,30 @@ func _spawn_enemy(pos: Vector2, is_alpha: bool, idx: int, key: String) -> void:
 		enemy.bp_reward = 120
 		enemy.scale = Vector2(1.42, 1.42)
 	else:
-		enemy.enemy_name = "Deformed Attendee #%d" % (idx + 1)
+		enemy.enemy_name = "Executiva Deformada #%d" % (idx + 1)
 		enemy.max_hp = 95 + (idx % 2) * 20
 		enemy.move_speed = 74.0 + float(idx % 3) * 6.0
 	entities_root.add_child(enemy)
+
+
+func _is_point_blocked_by_mask(pos: Vector2) -> bool:
+	if collision_img == null:
+		return false
+	var ix: int = int(pos.x)
+	var iy: int = int(pos.y)
+	if ix < 0 or iy < 0 or ix >= collision_img.get_width() or iy >= collision_img.get_height():
+		return true
+	return collision_img.get_pixel(ix, iy).a >= 0.5
 
 
 func _process(delta: float) -> void:
 	GameState.tick_realtime(delta)
 
 	emergency_time += delta * 2.8
-	emergency_light.energy = 0.75 + 0.45 * sin(emergency_time)
+	var pulse_energy: float = 0.20 + 0.14 * sin(emergency_time)
+	for lt in room_lights:
+		if is_instance_valid(lt):
+			lt.energy = pulse_energy
 
 	# Check safe room
 	var now_safe: bool = safe_room_rect.size.x > 0.0 and safe_room_rect.has_point(player.global_position)
@@ -259,11 +428,9 @@ func _process(delta: float) -> void:
 		if now_safe:
 			EventBus.toast_message.emit("SAFE ROOM: Recuperando HP e PE...", Color(0.3, 1.0, 0.55))
 
-	# Detect nearby interactable (pickup or door)
 	_update_nearby_interactable()
 
-	# Update visual tracers & floating texts
-	var redraw_fx: bool = true # keep pulsing markers smooth
+	var redraw_fx: bool = true
 	for i in range(tracer_lines.size() - 1, -1, -1):
 		tracer_lines[i]["ttl"] = float(tracer_lines[i]["ttl"]) - delta
 		if float(tracer_lines[i]["ttl"]) <= 0.0:
@@ -275,16 +442,14 @@ func _process(delta: float) -> void:
 		if float(floating_texts[i]["ttl"]) <= 0.0:
 			floating_texts.remove_at(i)
 
-	# Update enemy projectiles
+	# Update enemy projectiles using exact alpha collision mask
 	if not GameState.is_world_paused():
 		for i in range(enemy_projectiles.size() - 1, -1, -1):
 			var pr: Dictionary = enemy_projectiles[i]
 			pr["ttl"] = float(pr["ttl"]) - delta
 			var ppos: Vector2 = (pr["pos"] as Vector2) + (pr["vel"] as Vector2) * delta
 			pr["pos"] = ppos
-			var tx: int = int(ppos.x / float(TILE_SIZE))
-			var ty: int = int(ppos.y / float(TILE_SIZE))
-			var hit_wall: bool = ty < 0 or ty >= map_rows or tx < 0 or tx >= map_cols or str(layout_rows[ty])[tx] == "#"
+			var hit_wall: bool = _is_point_blocked_by_mask(ppos)
 			if hit_wall or float(pr["ttl"]) <= 0.0:
 				enemy_projectiles.remove_at(i)
 				continue
@@ -298,7 +463,6 @@ func _process(delta: float) -> void:
 					EventBus.floating_text_requested.emit("ESQUIVOU!", player.global_position + Vector2(0, -52), Color(0.35, 0.95, 1.0))
 				enemy_projectiles.remove_at(i)
 
-	# Process sequential weapon burst shots (SMG / M93R / Rifle / Pistol)
 	if not GameState.is_world_paused():
 		for i in range(pending_burst_shots.size() - 1, -1, -1):
 			var shot: Dictionary = pending_burst_shots[i]
@@ -312,30 +476,52 @@ func _process(delta: float) -> void:
 
 
 func _update_nearby_interactable() -> void:
-	if GameState.is_world_paused():
+	if GameState.is_world_paused() or player.auto_walk_active:
 		if not nearby_interactable.is_empty():
 			nearby_interactable = {}
 			EventBus.interaction_prompt_changed.emit(false, "")
 		return
 
-	var found: Dictionary = {}
-	var best_dist: float = 78.0
+	# Re-arm door only after player leaves its rect (GUIA_JILL.md Section 9)
+	if retrigger_blocked_door_id != "":
+		var still_inside: bool = false
+		for door_v in active_doors:
+			var dd: Dictionary = door_v as Dictionary
+			if str(dd.get("id", "")) == retrigger_blocked_door_id:
+				var dr: Rect2 = _arr_to_rect2(dd.get("rect", []) as Array)
+				if dr.grow(6.0).has_point(player.global_position):
+					still_inside = true
+				break
+		if not still_inside:
+			retrigger_blocked_door_id = ""
 
+	var found: Dictionary = {}
+	var best_dist: float = 9999.0
+
+	# Pickups (logical pixels with optional interact_from & raio)
 	for p in active_pickups:
 		var pd: Dictionary = p as Dictionary
-		var pos: Vector2 = (pd["tile"] as Vector2) * float(TILE_SIZE)
+		if bool(pd.get("pendente", false)):
+			continue
+		var pos: Vector2 = _arr_to_vec2(pd.get("interact_from", pd.get("pos", [0, 0])) as Array)
+		var radius: float = float(pd.get("raio", 36.0))
 		var d: float = player.global_position.distance_to(pos)
-		if d < best_dist:
+		if d <= radius and d < best_dist:
 			best_dist = d
 			found = {"type": "pickup", "data": pd}
 
+	# Doors (logical pixel rects)
 	for door in active_doors:
 		var dd: Dictionary = door as Dictionary
-		var pos: Vector2 = (dd["tile"] as Vector2) * float(TILE_SIZE)
-		var d: float = player.global_position.distance_to(pos)
-		if d < best_dist:
-			best_dist = d
-			found = {"type": "door", "data": dd}
+		var did: String = str(dd.get("id", ""))
+		if did == retrigger_blocked_door_id:
+			continue
+		var drect: Rect2 = _arr_to_rect2(dd.get("rect", []) as Array)
+		if drect.grow(8.0).has_point(player.global_position):
+			var d_center: float = player.global_position.distance_to(drect.get_center())
+			if d_center < best_dist or found.is_empty():
+				best_dist = d_center
+				found = {"type": "door", "data": dd}
 
 	var prev_id: String = str(nearby_interactable.get("data", {}).get("id", ""))
 	var new_id: String = str(found.get("data", {}).get("id", ""))
@@ -346,13 +532,16 @@ func _update_nearby_interactable() -> void:
 		else:
 			var data: Dictionary = found["data"] as Dictionary
 			var lbl: String = str(data.get("label", "Interagir"))
-			if found["type"] == "door" and bool(data.get("requires_keycard", false)) and not GameState.has_keycard:
-				lbl = "TRANCADA (Precisa do Keycard)"
+			if found["type"] == "door":
+				if bool(data.get("requires_keycard", false)) and not GameState.has_keycard:
+					lbl = "TRANCADA (Precisa do Keycard)"
+				elif bool(data.get("locked", false)) and not GameState.gala_south_door_unlocked:
+					lbl = str(data.get("label", "Porta Trancada"))
 			EventBus.interaction_prompt_changed.emit(true, lbl)
 
 
 func trigger_interact() -> void:
-	if GameState.is_world_paused() or nearby_interactable.is_empty():
+	if GameState.is_world_paused() or player.auto_walk_active or nearby_interactable.is_empty():
 		return
 
 	var itype: String = str(nearby_interactable["type"])
@@ -411,6 +600,15 @@ func trigger_interact() -> void:
 		EventBus.interaction_prompt_changed.emit(false, "")
 
 	elif itype == "door":
+		if bool(data.get("locked", false)) and not GameState.gala_south_door_unlocked:
+			AudioManager.play_sfx("player_hurt", -6.0, 0.1)
+			var msg: String = str(data.get("locked_message", "Esta porta está trancada."))
+			EventBus.toast_message.emit(msg, Color(1.0, 0.55, 0.35))
+			return
+		if bool(data.get("sealed", false)):
+			AudioManager.play_sfx("player_hurt", -6.0, 0.1)
+			EventBus.toast_message.emit("Portas de evacuação seladas pelo sistema de contenção!", Color(1.0, 0.45, 0.35))
+			return
 		if GameState.current_room_id == "main_hall" and not GameState.defeated_enemy_keys.has("main_hall_boss"):
 			AudioManager.play_sfx("player_hurt", -6.0, 0.1)
 			EventBus.toast_message.emit("LOCKDOWN ATIVO! Derrote o Mutante Alfa para destrancar a saída!", Color(1.0, 0.35, 0.35))
@@ -419,16 +617,28 @@ func trigger_interact() -> void:
 			AudioManager.play_sfx("player_hurt", -6.0, 0.1)
 			EventBus.toast_message.emit("Porta selada! Encontre o Keycard de Evacuação no Corredor Leste.", Color(1.0, 0.45, 0.35))
 			return
+		var target_room_v: Variant = data.get("target_room", null)
+		if target_room_v == null or str(target_room_v) == "":
+			return
 		AudioManager.play_sfx("tactical_open", -3.0, 0.04)
-		var target_room: String = str(data["target_room"])
-		var target_spawn: Vector2 = data["target_spawn"] as Vector2
+		var target_room: String = str(target_room_v)
+		var target_spawn_name: String = str(data.get("target_spawn", "padrao"))
 		nearby_interactable = {}
 		EventBus.interaction_prompt_changed.emit(false, "")
-		load_room(target_room, target_spawn)
+		load_room(target_room, target_spawn_name)
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if GameState.is_game_over or GameState.is_victory or GameState.is_dialogue_open or GameState.is_menu_open:
+	if event is InputEventKey:
+		var kev: InputEventKey = event as InputEventKey
+		if kev.pressed and not kev.echo and kev.keycode == KEY_F3:
+			debug_draw_enabled = not debug_draw_enabled
+			EventBus.toast_message.emit("MODO DEBUG (F3): %s" % ("LIGADO" if debug_draw_enabled else "DESLIGADO"), Color(0.4, 1.0, 0.8))
+			fx_layer.queue_redraw()
+			get_viewport().set_input_as_handled()
+			return
+
+	if GameState.is_game_over or GameState.is_victory or GameState.is_dialogue_open or GameState.is_menu_open or player.auto_walk_active:
 		return
 
 	if event.is_action_pressed("reload") and not GameState.is_tactical_paused:
@@ -860,28 +1070,28 @@ func _on_enemy_projectile_spawned(origin: Vector2, dir: Vector2, damage: int, st
 func _on_enemy_defeated(e_name: String, exp_r: int, bp_r: int, pos: Vector2) -> void:
 	EventBus.toast_message.emit("%s eliminado! +%d EXP / +%d BP" % [e_name, exp_r, bp_r], Color(0.55, 1.0, 0.72))
 
-	# 60% chance to drop a glowing supply pickup on defeat
+	# 60% chance to drop a glowing supply pickup on defeat (logical pixels)
 	if randf() < 0.60:
-		var drop_tile: Vector2 = pos / float(TILE_SIZE)
+		var drop_pos: Array = [pos.x, pos.y]
 		var drop_id: String = "drop_%d_%d" % [int(pos.x), Time.get_ticks_msec()]
 		var roll: float = randf()
 		if roll < 0.55:
 			var cal: String = GameState.get_equipped_weapon().caliber
 			active_pickups.append({
-				"id": drop_id, "tile": drop_tile, "kind": "supply",
+				"id": drop_id, "pos": drop_pos, "raio": 34.0, "kind": "supply",
 				"label": "Pegar Drop: Munição %s" % cal,
 				"ammo_caliber": cal, "ammo_amount": 18,
 				"color": Color(1.0, 0.85, 0.25),
 			})
 		elif roll < 0.85:
 			active_pickups.append({
-				"id": drop_id, "tile": drop_tile, "kind": "supply",
+				"id": drop_id, "pos": drop_pos, "raio": 34.0, "kind": "supply",
 				"label": "Pegar Drop: Medkit",
 				"medkits": 1, "color": Color(0.35, 1.0, 0.6),
 			})
 		else:
 			active_pickups.append({
-				"id": drop_id, "tile": drop_tile, "kind": "supply",
+				"id": drop_id, "pos": drop_pos, "raio": 34.0, "kind": "supply",
 				"label": "Pegar Drop: Weapon Tool",
 				"tools": 1, "color": Color(0.95, 0.68, 0.25),
 			})
@@ -908,75 +1118,26 @@ func _on_dialogue_finished() -> void:
 
 
 func _draw() -> void:
-	if ground_tex == null or struct_tex == null:
-		return
-	var s: float = float(src_tile_size)
-
-	for y in range(map_rows):
-		var row: String = str(layout_rows[y])
-		for x in range(map_cols):
-			var ch: String = row[x]
-			var dst := Rect2(x * TILE_SIZE, y * TILE_SIZE, TILE_SIZE, TILE_SIZE)
-			var ground_src: Rect2 = Rect2(0, 0, s, s)
-
-			if ch == "C":
-				ground_src = Rect2(5 * s, 0, s, s)
-			elif ch == "X":
-				ground_src = Rect2(2 * s, 0, s, s)
-			elif ch == "S":
-				ground_src = Rect2(3 * s, 0, s, s)
-			elif (x + y) % 5 == 0:
-				ground_src = Rect2(1 * s, 0, s, s)
-
-			draw_texture_rect_region(ground_tex, dst, ground_src)
-
-			if ch == "S":
-				draw_rect(dst, Color(0.1, 0.85, 0.45, 0.14))
-			elif ch == "D":
-				var door_src := Rect2(4 * s, 1 * s, s, s)
-				draw_texture_rect_region(struct_tex, dst, door_src)
-			elif ch == "#":
-				var wall_src: Rect2 = Rect2(0, 0, s, s)
-				if y == 0 and x % 4 == 2:
-					wall_src = Rect2(0, 1 * s, s, s)
-				elif y == 4 and (x == 4 or x == 17):
-					wall_src = Rect2(6 * s, 1 * s, s, s)
-				draw_texture_rect_region(struct_tex, dst, wall_src)
-
-	if props_tex != null:
-		for prop in (current_room.get("props", []) as Array):
-			var pd: Dictionary = prop as Dictionary
-			var pt: Vector2 = pd["tile"] as Vector2
-			var ps: Vector2 = pd["src"] as Vector2
-			draw_texture_rect_region(
-				props_tex,
-				Rect2(pt.x * TILE_SIZE, pt.y * TILE_SIZE, TILE_SIZE, TILE_SIZE),
-				Rect2(ps.x * 48.0, ps.y * 48.0, 48.0, 48.0)
-			)
+	# Dark surround backdrop for narrow rooms (Corridor 512px, Main Hall 480px)
+	draw_rect(Rect2(-600, -400, room_size.x + 1200, room_size.y + 800), Color(0.04, 0.04, 0.06, 1.0))
 
 
 func draw_fx_layer() -> void:
 	var pulse: float = 0.6 + 0.4 * sin(emergency_time * 1.8)
-
-	# Door interaction beacons
-	for door in active_doors:
-		var dd: Dictionary = door as Dictionary
-		var pos: Vector2 = (dd["tile"] as Vector2) * float(TILE_SIZE)
-		var locked: bool = bool(dd.get("requires_keycard", false)) and not GameState.has_keycard
-		var col: Color = Color(1.0, 0.35, 0.28, 0.85 * pulse) if locked else Color(0.25, 0.92, 1.0, 0.85 * pulse)
-		fx_layer.draw_arc(pos, 18.0 + 4.0 * pulse, 0.0, TAU, 28, col, 2.5, true)
-
-	# Glowing pickup items on floor
 	var fx_font: Font = ThemeDB.fallback_font
+
+	# Subtle pickup markers on floor (skip pending items unless in debug mode)
 	for p in active_pickups:
 		var pd: Dictionary = p as Dictionary
-		var pos: Vector2 = (pd["tile"] as Vector2) * float(TILE_SIZE)
+		if bool(pd.get("pendente", false)):
+			continue
+		var pos: Vector2 = _arr_to_vec2(pd.get("pos", [0, 0]) as Array)
+		var kind: String = str(pd.get("kind", ""))
 		var col: Color = pd.get("color", Color(0.4, 1.0, 0.7)) as Color
-		fx_layer.draw_circle(pos, 10.0, Color(col.r, col.g, col.b, 0.35 * pulse))
-		fx_layer.draw_circle(pos, 5.5, Color(col.r, col.g, col.b, 0.95))
-		fx_layer.draw_arc(pos, 14.0 + 3.0 * pulse, 0.0, TAU, 24, Color(col.r, col.g, col.b, 0.85), 2.0, true)
-		if str(pd.get("kind", "")) == "char_switcher":
-			fx_layer.draw_string(fx_font, pos + Vector2(-58, -22), "TROCAR PERSONAGEM", HORIZONTAL_ALIGNMENT_CENTER, 116, 11, Color(1.0, 0.9, 0.35, 0.95))
+		fx_layer.draw_circle(pos, 7.0, Color(col.r, col.g, col.b, 0.28 * pulse))
+		fx_layer.draw_arc(pos, 11.0 + 2.5 * pulse, 0.0, TAU, 24, Color(col.r, col.g, col.b, 0.78), 1.8, true)
+		if kind == "char_switcher":
+			fx_layer.draw_string(fx_font, pos + Vector2(-58, -18), "TROCAR PERSONAGEM", HORIZONTAL_ALIGNMENT_CENTER, 116, 11, Color(1.0, 0.9, 0.35, 0.95))
 
 	# Weapon tracers + muzzle flash & impact burst
 	for line_data in tracer_lines:
@@ -999,12 +1160,50 @@ func draw_fx_layer() -> void:
 		fx_layer.draw_arc(ppos, 9.0, 0.0, TAU, 16, Color.WHITE, 1.2, true)
 
 	# Floating combat numbers
-	var font: Font = ThemeDB.fallback_font
 	for ft in floating_texts:
 		var alpha: float = clampf(float(ft["ttl"]) / 0.35, 0.0, 1.0)
 		var col: Color = ft["color"] as Color
 		col.a = alpha
 		var pos: Vector2 = ft["pos"] as Vector2
 		var txt: String = str(ft["text"])
-		fx_layer.draw_string(font, pos + Vector2(1, 1), txt, HORIZONTAL_ALIGNMENT_CENTER, -1, 16, Color(0, 0, 0, alpha * 0.85))
-		fx_layer.draw_string(font, pos, txt, HORIZONTAL_ALIGNMENT_CENTER, -1, 16, col)
+		fx_layer.draw_string(fx_font, pos + Vector2(1, 1), txt, HORIZONTAL_ALIGNMENT_CENTER, -1, 16, Color(0, 0, 0, alpha * 0.85))
+		fx_layer.draw_string(fx_font, pos, txt, HORIZONTAL_ALIGNMENT_CENTER, -1, 16, col)
+
+	# Debug Mode Overlay (F3) per GUIA_JILL.md Section 13
+	if debug_draw_enabled:
+		# Collision polygons (red)
+		for poly in debug_collision_polys:
+			if poly.size() >= 2:
+				var closed := poly.duplicate()
+				closed.append(poly[0])
+				fx_layer.draw_polyline(closed, Color(1.0, 0.25, 0.25, 0.85), 1.5, true)
+		# Doors (cyan / orange if locked/sealed)
+		for door in active_doors:
+			var dd: Dictionary = door as Dictionary
+			var drect: Rect2 = _arr_to_rect2(dd.get("rect", []) as Array)
+			var is_lck: bool = bool(dd.get("locked", false)) or bool(dd.get("sealed", false))
+			var dcol: Color = Color(1.0, 0.55, 0.15, 0.9) if is_lck else Color(0.2, 0.95, 1.0, 0.9)
+			fx_layer.draw_rect(drect, Color(dcol.r, dcol.g, dcol.b, 0.22), true)
+			fx_layer.draw_rect(drect, dcol, false, 1.5)
+			fx_layer.draw_string(fx_font, drect.position + Vector2(2, -4), str(dd.get("id", "")), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, dcol)
+		# Items + interaction radii (green / yellow for pending)
+		for p in active_pickups:
+			var pd: Dictionary = p as Dictionary
+			var pos: Vector2 = _arr_to_vec2(pd.get("interact_from", pd.get("pos", [0, 0])) as Array)
+			var rad: float = float(pd.get("raio", 30.0))
+			var icol: Color = Color(1.0, 0.8, 0.2, 0.7) if bool(pd.get("pendente", false)) else Color(0.3, 1.0, 0.5, 0.85)
+			fx_layer.draw_arc(pos, rad, 0.0, TAU, 24, icol, 1.2, true)
+			fx_layer.draw_string(fx_font, pos + Vector2(4, -4), str(pd.get("id", "")), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, icol)
+		# Spawns (white crosses)
+		var spawns: Dictionary = current_room.get("spawns", {}) as Dictionary
+		for sk in spawns.keys():
+			var sp: Vector2 = _arr_to_vec2(spawns[sk] as Array)
+			fx_layer.draw_line(sp + Vector2(-6, 0), sp + Vector2(6, 0), Color.WHITE, 1.5)
+			fx_layer.draw_line(sp + Vector2(0, -6), sp + Vector2(0, 6), Color.WHITE, 1.5)
+			fx_layer.draw_string(fx_font, sp + Vector2(6, -4), str(sk), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color.WHITE)
+		# Safe room (emerald)
+		if safe_room_rect.size.x > 0.0:
+			fx_layer.draw_rect(safe_room_rect, Color(0.2, 1.0, 0.5, 0.16), true)
+			fx_layer.draw_rect(safe_room_rect, Color(0.2, 1.0, 0.5, 0.85), false, 1.5)
+		# Player 8px foot collider circle (magenta)
+		fx_layer.draw_arc(player.global_position, 8.0, 0.0, TAU, 20, Color(1.0, 0.3, 1.0, 0.95), 1.5, true)

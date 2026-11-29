@@ -4,7 +4,7 @@
 [ext_resource type="Texture2D" path="res://assets/sprites/deformed_common_sheet.png" id="2_sheet"]
 
 [sub_resource type="CircleShape2D" id="CircleShape2D_enemy"]
-radius = 15.0
+radius = 8.0
 
 [node name="DeformedCommon" type="CharacterBody2D"]
 y_sort_enabled = true
@@ -24,6 +24,6 @@ frame = 0
 shape = SubResource("CircleShape2D_enemy")
 
 [node name="NavigationAgent2D" type="NavigationAgent2D" parent="."]
-path_desired_distance = 12.0
-target_desired_distance = 16.0
-radius = 16.0
+path_desired_distance = 10.0
+target_desired_distance = 14.0
+radius = 8.0

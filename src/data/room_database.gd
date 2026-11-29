@@ -1,234 +1,88 @@
 class_name RoomDatabase
 extends RefCounted
 
-## Data-driven room definitions and story dialogues for the Children First NGO Prologue.
+## Data-driven room loader backed by res://assets/rooms/dados/<room_id>.json (logical pixels, 0.5x art).
+
+const ROOM_META: Dictionary = {
+	"gala_hall": {
+		"title": "ONG Children First — Salão de Gala",
+		"intro_dialogue": "intro_gala",
+		"ambient_color": Color(0.90, 0.90, 0.95, 1.0),
+	},
+	"corridor": {
+		"title": "Corredor Leste — Ala de Segurança",
+		"intro_dialogue": "enter_corridor",
+		"ambient_color": Color(0.88, 0.89, 0.94, 1.0),
+	},
+	"main_hall": {
+		"title": "Hall Principal — Rota de Evacuação",
+		"intro_dialogue": "boss_intro",
+		"ambient_color": Color(0.90, 0.89, 0.94, 1.0),
+	},
+}
+
+const ITEM_REWARDS: Dictionary = {
+	"gala_supply_crate": {
+		"medkits": 1,
+		"ammo_caliber": "9mm",
+		"ammo_amount": 40,
+		"color": Color(0.35, 1.0, 0.6),
+	},
+	"corridor_tool_box": {
+		"tools": 1,
+		"ammo_caliber": "12G",
+		"ammo_amount": 12,
+		"color": Color(0.95, 0.72, 0.3),
+	},
+	"main_hall_med": {
+		"medkits": 1,
+		"pe_lights": 1,
+		"color": Color(0.35, 1.0, 0.6),
+	},
+	"gala_save_terminal": {"color": Color(0.25, 0.85, 1.0)},
+	"gala_note": {"color": Color(0.45, 0.9, 1.0)},
+	"gala_char_switcher": {"color": Color(1.0, 0.85, 0.25)},
+	"corridor_keycard": {"color": Color(1.0, 0.85, 0.22)},
+}
+
 
 static func get_room(room_id: String) -> Dictionary:
-	match room_id:
-		"corridor":
-			return _corridor_room()
-		"main_hall":
-			return _main_hall_room()
-		_:
-			return _gala_hall_room()
+	var safe_id: String = room_id if ROOM_META.has(room_id) else "gala_hall"
+	var json_path: String = "res://assets/rooms/dados/%s.json" % safe_id
+	var data: Dictionary = {}
+	if FileAccess.file_exists(json_path):
+		var f := FileAccess.open(json_path, FileAccess.READ)
+		if f != null:
+			var parsed: Variant = JSON.parse_string(f.get_as_text())
+			f.close()
+			if parsed is Dictionary:
+				data = (parsed as Dictionary).duplicate(true)
 
+	var meta: Dictionary = ROOM_META[safe_id] as Dictionary
+	data["id"] = safe_id
+	data["title"] = str(meta["title"])
+	data["intro_dialogue"] = str(meta["intro_dialogue"])
+	data["ambient_color"] = meta["ambient_color"]
 
-static func _gala_hall_room() -> Dictionary:
-	return {
-		"id": "gala_hall",
-		"title": "ONG Children First — Salão de Gala",
-		"ground_tex": "res://assets/tilesets/hall_ground_48.png",
-		"struct_tex": "res://assets/tilesets/hall_structures_48.png",
-		"props_tex": "res://assets/tilesets/hall_props_48.png",
-		"src_tile_size": 48,
-		"ambient_color": Color(0.32, 0.36, 0.46, 1.0),
-		"emergency_pos": Vector2(11, 7.5),
-		"emergency_color": Color(1.0, 0.25, 0.25, 1.0),
-		"has_safe_room": true,
-		"safe_room_tiles": Rect2(1, 12, 3, 3),
-		"default_spawn": Vector2(10.5, 13.5),
-		"intro_dialogue": "intro_gala",
-		"layout": [
-			"#########DD###########",
-			"#....#..........#....#",
-			"#....#..........#....#",
-			"#....#..........#....#",
-			"##..###..CCCC..###..##",
-			"#.......CCCCCC.......#",
-			"#..E...XXXXXXXX...E..#",
-			"#......XXXXXXXX......#",
-			"#......XXXXXXXX......#",
-			"#......XXXXXXXX...E..#",
-			"#.......CCCCCC.......#",
-			"#####...CCCCCC...#####",
-			"#SSS#....CCCC........#",
-			"#SSS......P..........#",
-			"#SSS#................#",
-			"######################",
-		],
-		"doors": [
-			{
-				"id": "gala_to_corridor",
-				"tile": Vector2(10, 0.8),
-				"label": "Entrar no Corredor Leste",
-				"target_room": "corridor",
-				"target_spawn": Vector2(10.5, 11.8),
-				"requires_keycard": false,
-			}
-		],
-		"pickups": [
-			{
-				"id": "gala_char_switcher",
-				"tile": Vector2(8.0, 13.5),
-				"kind": "char_switcher",
-				"label": "Trocar Personagem (Teste)",
-				"color": Color(1.0, 0.85, 0.25),
-			},
-			{
-				"id": "gala_save_terminal",
-				"tile": Vector2(2.2, 13.5),
-				"kind": "save_terminal",
-				"label": "Terminal de Save (Salvar Jogo)",
-				"color": Color(0.25, 0.85, 1.0),
-			},
-			{
-				"id": "gala_note",
-				"tile": Vector2(12.5, 12.5),
-				"kind": "dialogue",
-				"label": "Ler Bilhete no Chão",
-				"dialogue_id": "note_stranger",
-				"color": Color(0.45, 0.9, 1.0),
-			},
-			{
-				"id": "gala_supply_crate",
-				"tile": Vector2(2.5, 2.5),
-				"kind": "supply",
-				"label": "Pegar Suprimentos (Medkit + 9mm)",
-				"medkits": 1,
-				"ammo_caliber": "9mm",
-				"ammo_amount": 40,
-				"color": Color(0.35, 1.0, 0.6),
-			},
-		],
-		"props": [
-			{"tile": Vector2(19, 2), "src": Vector2(1, 0)},
-			{"tile": Vector2(18, 13), "src": Vector2(2, 0)},
-		],
-	}
+	# Normalize asset paths to res://assets/rooms/...
+	var bg_rel: String = str(data.get("fundo", "fundos/%s_bg.png" % safe_id))
+	var col_rel: String = str(data.get("colisao_mascara", "colisao/%s_colisao.png" % safe_id))
+	data["bg_path"] = "res://assets/rooms/%s" % bg_rel
+	data["collision_path"] = "res://assets/rooms/%s" % col_rel
 
+	# Enrich items with reward quantities & highlight colors
+	var items_arr: Array = data.get("itens", []) as Array
+	for item_v in items_arr:
+		if item_v is Dictionary:
+			var it: Dictionary = item_v as Dictionary
+			var iid: String = str(it.get("id", ""))
+			if ITEM_REWARDS.has(iid):
+				var rew: Dictionary = ITEM_REWARDS[iid] as Dictionary
+				for rk in rew.keys():
+					if not it.has(rk):
+						it[rk] = rew[rk]
 
-static func _corridor_room() -> Dictionary:
-	return {
-		"id": "corridor",
-		"title": "Corredor Leste — Ala de Segurança",
-		"ground_tex": "res://assets/tilesets/corridor_ground_48.png",
-		"struct_tex": "res://assets/tilesets/corridor_structures_48.png",
-		"props_tex": "res://assets/tilesets/corridor_props_48.png",
-		"src_tile_size": 48,
-		"ambient_color": Color(0.24, 0.28, 0.38, 1.0),
-		"emergency_pos": Vector2(11, 6.5),
-		"emergency_color": Color(1.0, 0.45, 0.18, 1.0),
-		"has_safe_room": false,
-		"safe_room_tiles": Rect2(0, 0, 0, 0),
-		"default_spawn": Vector2(10.5, 11.8),
-		"intro_dialogue": "enter_corridor",
-		"layout": [
-			"#########DD###########",
-			"#.......CCCC.........#",
-			"#..E....CCCC....#....#",
-			"#.......CCCC....#....#",
-			"####..######....###..#",
-			"#....................#",
-			"#....#..........E....#",
-			"#....#...............#",
-			"#..###....CCCC..####.#",
-			"#.........CCCC.......#",
-			"#...E.....CCCC.......#",
-			"#.........CCCC.......#",
-			"#....................#",
-			"#########DD###########",
-		],
-		"doors": [
-			{
-				"id": "corridor_to_gala",
-				"tile": Vector2(10, 12.6),
-				"label": "Voltar ao Salão de Gala",
-				"target_room": "gala_hall",
-				"target_spawn": Vector2(10.5, 1.8),
-				"requires_keycard": false,
-			},
-			{
-				"id": "corridor_to_main_hall",
-				"tile": Vector2(10, 0.8),
-				"label": "Abrir Porta do Hall Principal",
-				"target_room": "main_hall",
-				"target_spawn": Vector2(10.5, 13.5),
-				"requires_keycard": true,
-			},
-		],
-		"pickups": [
-			{
-				"id": "corridor_keycard",
-				"tile": Vector2(19.0, 2.5),
-				"kind": "keycard",
-				"label": "Pegar Keycard de Evacuação",
-				"dialogue_id": "keycard_found",
-				"color": Color(1.0, 0.85, 0.22),
-			},
-			{
-				"id": "corridor_tool_box",
-				"tile": Vector2(2.2, 6.5),
-				"kind": "supply",
-				"label": "Pegar Tool + Munição 12G/5.56mm",
-				"tools": 1,
-				"ammo_caliber": "12G",
-				"ammo_amount": 12,
-				"color": Color(0.95, 0.72, 0.3),
-			},
-		],
-		"props": [
-			{"tile": Vector2(1, 1), "src": Vector2(0, 0)},
-			{"tile": Vector2(20, 11), "src": Vector2(1, 0)},
-		],
-	}
-
-
-static func _main_hall_room() -> Dictionary:
-	return {
-		"id": "main_hall",
-		"title": "Hall Principal — Rota de Evacuação",
-		"ground_tex": "res://assets/tilesets/hall_ground_64.png",
-		"struct_tex": "res://assets/tilesets/hall_structures_64_alpha.png",
-		"props_tex": "res://assets/tilesets/hall_props_48.png",
-		"src_tile_size": 64,
-		"ambient_color": Color(0.28, 0.24, 0.34, 1.0),
-		"emergency_pos": Vector2(11, 5.5),
-		"emergency_color": Color(1.0, 0.16, 0.22, 1.0),
-		"has_safe_room": false,
-		"safe_room_tiles": Rect2(0, 0, 0, 0),
-		"default_spawn": Vector2(10.5, 13.5),
-		"intro_dialogue": "boss_intro",
-		"layout": [
-			"######################",
-			"#....................#",
-			"#....#..........#....#",
-			"#....#....B.....#....#",
-			"#....................#",
-			"#.......XXXXXX.......#",
-			"#..E....XXXXXX....E..#",
-			"#.......XXXXXX.......#",
-			"#.......XXXXXX.......#",
-			"#....#..........#....#",
-			"#....#...CCCC...#....#",
-			"#........CCCC........#",
-			"#........CCCC........#",
-			"#........CCCC........#",
-			"#....................#",
-			"#########DD###########",
-		],
-		"doors": [
-			{
-				"id": "main_hall_to_corridor",
-				"tile": Vector2(10, 14.6),
-				"label": "Voltar ao Corredor Leste",
-				"target_room": "corridor",
-				"target_spawn": Vector2(10.5, 1.8),
-				"requires_keycard": false,
-			},
-		],
-		"pickups": [
-			{
-				"id": "main_hall_med",
-				"tile": Vector2(2.5, 13.5),
-				"kind": "supply",
-				"label": "Pegar Medkit + PE Light",
-				"medkits": 1,
-				"pe_lights": 1,
-				"color": Color(0.35, 1.0, 0.6),
-			},
-		],
-		"props": [],
-	}
+	return data
 
 
 static func get_dialogue(dialogue_id: String) -> Array[Dictionary]:
@@ -250,12 +104,12 @@ static func get_dialogue(dialogue_id: String) -> Array[Dictionary]:
 			return [
 				{
 					"speaker": "Bilhete do Desconhecido",
-					"text": "\"Elisabeth, sua bio-ressonância celular está intacta. As portas do Hall Principal foram seladas — encontre o Keycard de Evacuação no Corredor Leste.\"",
+					"text": "\"Elisabeth, as portas do Hall Principal foram seladas — encontre o Keycard de Evacuação no Corredor Leste.\"",
 					"show_bust": false,
 				},
 				{
 					"speaker": "Elisabeth Shelley",
-					"text": "Bio-ressonância...? Seja quem for, ele sabe o que está causando isso. Vou pegar o Keycard no Corredor Leste!",
+					"text": "Seja quem for, ele sabe o que está causando isso. Vou pegar o Keycard no Corredor Leste!",
 					"show_bust": true,
 				},
 			]
@@ -283,8 +137,8 @@ static func get_dialogue(dialogue_id: String) -> Array[Dictionary]:
 					"show_bust": true,
 				},
 				{
-					"speaker": "Alerta Bio-Celular",
-					"text": "ANOMALIA CLASSE OMEGA DETECTADA: MUTANTE ALFA (ORGANISMUS PRIMUS). Prepare sua esfera tática ATB e sua Energia PE!",
+					"speaker": "Alerta de Segurança",
+					"text": "ANOMALIA CLASSE OMEGA DETECTADA: MUTANTE ALFA (ORGANISMUS PRIMUS). Prepare sua esfera tática ATB!",
 					"show_bust": false,
 				},
 			]

@@ -1,0 +1,418 @@
+{
+ "id": "main_hall",
+ "unidade": "px logicos (arte x 0.5). Origem no canto superior esquerdo do fundo.",
+ "fundo": "fundos/main_hall_bg.png",
+ "tamanho_logico": [
+  480,
+  697
+ ],
+ "escala_sprite_fundo": 0.5,
+ "colisao_mascara": "colisao/main_hall_colisao.png",
+ "colisao_nota": "alfa 255 = bloqueado, 0 = andavel; resolucao logica (1 px = 1 px do jogo)",
+ "y_scale_movimento": 0.8,
+ "raio_corpo_teste": 8,
+ "spawns": {
+  "padrao": [
+   243.8,
+   625.4
+  ],
+  "vindo_do_corredor": [
+   243.8,
+   657.5
+  ]
+ },
+ "chegada_andando_para": {
+  "vindo_do_corredor": [
+   243.8,
+   625.4
+  ]
+ },
+ "inimigos": [
+  [
+   100.1,
+   260.2
+  ],
+  [
+   382.9,
+   260.2
+  ]
+ ],
+ "portas": [
+  {
+   "id": "main_hall_to_corridor",
+   "rect": [
+    220.2,
+    650.5,
+    266.3,
+    670.5
+   ],
+   "label": "Voltar ao Corredor Leste",
+   "target_room": "corridor",
+   "target_spawn": "vindo_do_hall",
+   "requires_keycard": false
+  },
+  {
+   "id": "evac_door",
+   "rect": [
+    180.2,
+    131.1,
+    320.3,
+    155.1
+   ],
+   "label": "Portas de Evacuacao (seladas)",
+   "target_room": null,
+   "sealed": true
+  }
+ ],
+ "itens": [
+  {
+   "id": "main_hall_med",
+   "kind": "supply",
+   "pos": [
+    66.1,
+    634.5
+   ],
+   "label": "Pegar Medkit + PE Light",
+   "raio": 32.5
+  }
+ ],
+ "zona_segura": null,
+ "luzes": [
+  {
+   "pos": [
+    240.3,
+    9.0
+   ],
+   "cor": [
+    1.0,
+    0.16,
+    0.22
+   ],
+   "tipo": "emergencia"
+  },
+  {
+   "pos": [
+    50.1,
+    62.5
+   ],
+   "cor": [
+    1.0,
+    0.16,
+    0.22
+   ],
+   "tipo": "emergencia"
+  },
+  {
+   "pos": [
+    42.5,
+    205.1
+   ],
+   "cor": [
+    1.0,
+    0.16,
+    0.22
+   ],
+   "tipo": "emergencia"
+  },
+  {
+   "pos": [
+    42.5,
+    360.3
+   ],
+   "cor": [
+    1.0,
+    0.16,
+    0.22
+   ],
+   "tipo": "emergencia"
+  },
+  {
+   "pos": [
+    42.5,
+    520.4
+   ],
+   "cor": [
+    1.0,
+    0.16,
+    0.22
+   ],
+   "tipo": "emergencia"
+  },
+  {
+   "pos": [
+    430.4,
+    62.5
+   ],
+   "cor": [
+    1.0,
+    0.16,
+    0.22
+   ],
+   "tipo": "emergencia"
+  },
+  {
+   "pos": [
+    439.0,
+    205.1
+   ],
+   "cor": [
+    1.0,
+    0.16,
+    0.22
+   ],
+   "tipo": "emergencia"
+  },
+  {
+   "pos": [
+    439.0,
+    362.8
+   ],
+   "cor": [
+    1.0,
+    0.16,
+    0.22
+   ],
+   "tipo": "emergencia"
+  },
+  {
+   "pos": [
+    439.0,
+    520.4
+   ],
+   "cor": [
+    1.0,
+    0.16,
+    0.22
+   ],
+   "tipo": "emergencia"
+  }
+ ],
+ "retangulos_andaveis": [
+  [
+   57.6,
+   127.6,
+   424.4,
+   150.1
+  ],
+  [
+   52.6,
+   150.1,
+   427.9,
+   567.9
+  ],
+  [
+   52.6,
+   567.9,
+   427.9,
+   645.5
+  ],
+  [
+   220.2,
+   645.5,
+   266.3,
+   668.5
+  ]
+ ],
+ "recortes_andaveis_removidos": [],
+ "obstaculos_base": {
+  "balcao_central": [
+   [
+    175.2,
+    224.2
+   ],
+   [
+    312.8,
+    224.2
+   ],
+   [
+    330.3,
+    240.2
+   ],
+   [
+    330.3,
+    305.2
+   ],
+   [
+    157.7,
+    305.2
+   ],
+   [
+    157.7,
+    240.2
+   ]
+  ],
+  "flores_balcao": [
+   [
+    223.7,
+    200.1
+   ],
+   [
+    253.8,
+    200.1
+   ],
+   [
+    253.8,
+    225.2
+   ],
+   [
+    223.7,
+    225.2
+   ]
+  ],
+  "batente_porta_esq": [
+   [
+    209.2,
+    569.4
+   ],
+   [
+    220.2,
+    569.4
+   ],
+   [
+    220.2,
+    668.5
+   ],
+   [
+    209.2,
+    668.5
+   ]
+  ],
+  "batente_porta_dir": [
+   [
+    266.3,
+    569.4
+   ],
+   [
+    278.3,
+    569.4
+   ],
+   [
+    278.3,
+    668.5
+   ],
+   [
+    266.3,
+    668.5
+   ]
+  ],
+  "armario_primeiros_socorros": [
+   [
+    54.1,
+    625.4
+   ],
+   [
+    78.1,
+    625.4
+   ],
+   [
+    78.1,
+    644.5
+   ],
+   [
+    54.1,
+    644.5
+   ]
+  ]
+ },
+ "ocluidores": {
+  "balcao_central": {
+   "sort_y": 305.2,
+   "poligono": [
+    [
+     223.7,
+     199.1
+    ],
+    [
+     253.8,
+     199.1
+    ],
+    [
+     253.8,
+     224.2
+    ],
+    [
+     312.8,
+     224.2
+    ],
+    [
+     330.3,
+     239.2
+    ],
+    [
+     330.3,
+     305.2
+    ],
+    [
+     157.7,
+     305.2
+    ],
+    [
+     157.7,
+     239.2
+    ],
+    [
+     175.2,
+     224.2
+    ],
+    [
+     223.7,
+     224.2
+    ]
+   ]
+  },
+  "porta_sul": {
+   "sort_y": 670.5,
+   "poligono": [
+    [
+     209.2,
+     567.9
+    ],
+    [
+     278.3,
+     567.9
+    ],
+    [
+     278.3,
+     697.0
+    ],
+    [
+     209.2,
+     697.0
+    ]
+   ]
+  },
+  "armario_primeiros_socorros": {
+   "sort_y": 644.5,
+   "poligono": [
+    [
+     54.1,
+     605.4
+    ],
+    [
+     78.1,
+     605.4
+    ],
+    [
+     78.1,
+     644.5
+    ],
+    [
+     54.1,
+     644.5
+    ]
+   ]
+  }
+ },
+ "chefe": {
+  "pos": [
+   240.3,
+   172.6
+  ],
+  "area_livre": [
+   65.1,
+   135.1,
+   415.4,
+   220.2
+  ]
+ }
+}

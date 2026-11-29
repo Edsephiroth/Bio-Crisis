@@ -1,0 +1,479 @@
+{
+ "id": "corridor",
+ "unidade": "px logicos (arte x 0.5). Origem no canto superior esquerdo do fundo.",
+ "fundo": "fundos/corridor_bg.png",
+ "tamanho_logico": [
+  512,
+  768
+ ],
+ "escala_sprite_fundo": 0.5,
+ "colisao_mascara": "colisao/corridor_colisao.png",
+ "colisao_nota": "alfa 255 = bloqueado, 0 = andavel; resolucao logica (1 px = 1 px do jogo)",
+ "y_scale_movimento": 0.8,
+ "raio_corpo_teste": 8,
+ "spawns": {
+  "padrao": [
+   237.5,
+   720.0
+  ],
+  "vindo_do_salao": [
+   237.5,
+   739.0
+  ],
+  "vindo_do_hall": [
+   232.5,
+   165.0
+  ]
+ },
+ "chegada_andando_para": {
+  "vindo_do_salao": [
+   237.5,
+   720.0
+  ]
+ },
+ "inimigos": [
+  [
+   110.0,
+   215.0
+  ],
+  [
+   280.0,
+   320.0
+  ],
+  [
+   395.0,
+   450.0
+  ]
+ ],
+ "portas": [
+  {
+   "id": "corridor_to_gala",
+   "rect": [
+    205.0,
+    733.0,
+    270.0,
+    751.0
+   ],
+   "label": "Voltar ao Salao de Gala",
+   "target_room": "gala_hall",
+   "target_spawn": "vindo_do_corredor",
+   "requires_keycard": false
+  },
+  {
+   "id": "corridor_to_main_hall",
+   "rect": [
+    200.0,
+    131.0,
+    265.0,
+    170.0
+   ],
+   "label": "Abrir Porta do Hall Principal",
+   "target_room": "main_hall",
+   "target_spawn": "vindo_do_corredor",
+   "requires_keycard": true
+  }
+ ],
+ "itens": [
+  {
+   "id": "corridor_keycard",
+   "kind": "keycard",
+   "pos": [
+    425.0,
+    172.5
+   ],
+   "interact_from": [
+    385.0,
+    200.0
+   ],
+   "label": "Pegar Keycard de Evacuacao",
+   "dialogue_id": "keycard_found",
+   "raio": 55.0
+  },
+  {
+   "id": "corridor_tool_box",
+   "kind": "supply",
+   "pos": [
+    60.0,
+    452.5
+   ],
+   "label": "Pegar Tool + Municao",
+   "pendente": true,
+   "nota": "Bau/objeto sera criado depois; hoje o fundo tem um bau de ferramentas vermelho.",
+   "raio": 35.0
+  }
+ ],
+ "zona_segura": null,
+ "luzes": [
+  {
+   "pos": [
+    232.5,
+    20.0
+   ],
+   "cor": [
+    1.0,
+    0.45,
+    0.18
+   ],
+   "tipo": "emergencia"
+  },
+  {
+   "pos": [
+    32.5,
+    177.5
+   ],
+   "cor": [
+    1.0,
+    0.45,
+    0.18
+   ],
+   "tipo": "emergencia"
+  },
+  {
+   "pos": [
+    352.5,
+    345.0
+   ],
+   "cor": [
+    1.0,
+    0.45,
+    0.18
+   ],
+   "tipo": "emergencia"
+  },
+  {
+   "pos": [
+    116.0,
+    557.5
+   ],
+   "cor": [
+    1.0,
+    0.45,
+    0.18
+   ],
+   "tipo": "emergencia"
+  },
+  {
+   "pos": [
+    355.0,
+    557.5
+   ],
+   "cor": [
+    1.0,
+    0.45,
+    0.18
+   ],
+   "tipo": "emergencia"
+  }
+ ],
+ "retangulos_andaveis": [
+  [
+   31.0,
+   139.0,
+   325.0,
+   260.0
+  ],
+  [
+   340.0,
+   139.0,
+   486.5,
+   259.0
+  ],
+  [
+   324.0,
+   182.0,
+   342.0,
+   243.0
+  ],
+  [
+   149.0,
+   260.0,
+   329.0,
+   400.0
+  ],
+  [
+   31.0,
+   400.0,
+   329.0,
+   420.0
+  ],
+  [
+   31.0,
+   420.0,
+   452.5,
+   482.5
+  ],
+  [
+   129.0,
+   482.5,
+   345.0,
+   637.5
+  ],
+  [
+   129.0,
+   637.5,
+   192.5,
+   672.5
+  ],
+  [
+   282.5,
+   637.5,
+   345.0,
+   672.5
+  ],
+  [
+   62.5,
+   672.5,
+   192.5,
+   737.5
+  ],
+  [
+   282.5,
+   672.5,
+   427.5,
+   737.5
+  ],
+  [
+   205.0,
+   637.5,
+   270.0,
+   751.0
+  ]
+ ],
+ "recortes_andaveis_removidos": [
+  [
+   31.0,
+   139.0,
+   76.0,
+   160.0
+  ]
+ ],
+ "obstaculos_base": {
+  "bau_ferramentas": [
+   [
+    37.0,
+    415.0
+   ],
+   [
+    84.0,
+    415.0
+   ],
+   [
+    84.0,
+    441.0
+   ],
+   [
+    37.0,
+    441.0
+   ]
+  ],
+  "caixa_papelao": [
+   [
+    88.0,
+    407.5
+   ],
+   [
+    122.0,
+    407.5
+   ],
+   [
+    122.0,
+    424.0
+   ],
+   [
+    88.0,
+    424.0
+   ]
+  ],
+  "mesa_escritorio": [
+   [
+    404.0,
+    149.0
+   ],
+   [
+    448.5,
+    149.0
+   ],
+   [
+    448.5,
+    248.5
+   ],
+   [
+    404.0,
+    248.5
+   ]
+  ],
+  "cadeira": [
+   [
+    450.0,
+    142.5
+   ],
+   [
+    486.0,
+    142.5
+   ],
+   [
+    486.0,
+    210.0
+   ],
+   [
+    450.0,
+    210.0
+   ]
+  ],
+  "batente_bloco_esq": [
+   [
+    126.0,
+    244.0
+   ],
+   [
+    146.0,
+    244.0
+   ],
+   [
+    146.0,
+    274.0
+   ],
+   [
+    126.0,
+    274.0
+   ]
+  ],
+  "vao_atras_da_mesa": [
+   [
+    449.0,
+    210.0
+   ],
+   [
+    487.5,
+    210.0
+   ],
+   [
+    487.5,
+    260.0
+   ],
+   [
+    449.0,
+    260.0
+   ]
+  ]
+ },
+ "ocluidores": {
+  "mesa_escritorio": {
+   "sort_y": 248.5,
+   "poligono": [
+    [
+     404.0,
+     149.0
+    ],
+    [
+     447.5,
+     149.0
+    ],
+    [
+     448.5,
+     248.5
+    ],
+    [
+     406.0,
+     248.5
+    ],
+    [
+     406.0,
+     220.0
+    ],
+    [
+     404.0,
+     220.0
+    ]
+   ]
+  },
+  "cadeira": {
+   "sort_y": 209.0,
+   "poligono": [
+    [
+     450.0,
+     140.0
+    ],
+    [
+     487.5,
+     142.5
+    ],
+    [
+     487.5,
+     200.0
+    ],
+    [
+     479.0,
+     209.0
+    ],
+    [
+     450.0,
+     209.0
+    ]
+   ]
+  },
+  "porta_sul": {
+   "sort_y": 756.0,
+   "poligono": [
+    [
+     192.5,
+     637.5
+    ],
+    [
+     282.5,
+     637.5
+    ],
+    [
+     282.5,
+     756.0
+    ],
+    [
+     192.5,
+     756.0
+    ]
+   ]
+  },
+  "bau_ferramentas": {
+   "sort_y": 441.0,
+   "poligono": [
+    [
+     36.0,
+     379.0
+    ],
+    [
+     84.0,
+     379.0
+    ],
+    [
+     84.0,
+     441.0
+    ],
+    [
+     36.0,
+     441.0
+    ]
+   ]
+  },
+  "caixa_papelao": {
+   "sort_y": 424.0,
+   "poligono": [
+    [
+     88.0,
+     376.0
+    ],
+    [
+     122.0,
+     376.0
+    ],
+    [
+     122.0,
+     424.0
+    ],
+    [
+     88.0,
+     424.0
+    ]
+   ]
+  }
+ }
+}

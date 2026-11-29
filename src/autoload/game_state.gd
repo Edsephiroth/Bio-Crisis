@@ -51,6 +51,7 @@ var current_room_id: String = "gala_hall"
 var saved_player_pos: Vector2 = Vector2(-1, -1)
 var pending_load_from_save: bool = false
 var has_keycard: bool = false
+var gala_south_door_unlocked: bool = false
 var collected_pickups: Dictionary = {}
 var defeated_enemy_keys: Dictionary = {}
 var seen_dialogues: Dictionary = {}
@@ -167,6 +168,7 @@ func reset_run() -> void:
 	current_room_id = "gala_hall"
 	saved_player_pos = Vector2(-1, -1)
 	has_keycard = false
+	gala_south_door_unlocked = false
 	collected_pickups = {}
 	defeated_enemy_keys = {}
 	seen_dialogues = {}
@@ -635,7 +637,7 @@ func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
 
 	var room_data: Dictionary = RoomDatabase.get_room(current_room_id)
 	var payload: Dictionary = {
-		"version": 1,
+		"version": 2,
 		"timestamp": Time.get_datetime_string_from_system(false, true),
 		"room_id": current_room_id,
 		"room_title": str(room_data.get("title", current_room_id)),
@@ -659,6 +661,7 @@ func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
 		"equipped_weapon_index": equipped_weapon_index,
 		"equipped_armor_index": equipped_armor_index,
 		"has_keycard": has_keycard,
+		"gala_south_door_unlocked": gala_south_door_unlocked,
 		"collected_pickups": collected_pickups,
 		"defeated_enemy_keys": defeated_enemy_keys,
 		"seen_dialogues": seen_dialogues,
@@ -686,7 +689,10 @@ func get_save_summary() -> Dictionary:
 	f.close()
 	var parsed: Variant = JSON.parse_string(text)
 	if parsed is Dictionary:
-		return parsed as Dictionary
+		var d: Dictionary = parsed as Dictionary
+		if int(d.get("version", 1)) < 2:
+			return {}
+		return d
 	return {}
 
 
@@ -737,6 +743,7 @@ func load_game() -> bool:
 	current_room_id = str(data.get("room_id", "gala_hall"))
 	saved_player_pos = Vector2(float(data.get("player_x", -1.0)), float(data.get("player_y", -1.0)))
 	has_keycard = bool(data.get("has_keycard", false))
+	gala_south_door_unlocked = bool(data.get("gala_south_door_unlocked", false))
 
 	if data.get("collected_pickups") is Dictionary:
 		collected_pickups = (data["collected_pickups"] as Dictionary).duplicate()

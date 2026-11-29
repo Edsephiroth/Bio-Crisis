@@ -1,0 +1,11 @@
+ANIMACAO DA LUZ DA CLARABOIA (parametros usados na previa; 12 fps)
+Fase A  0.0-1.6 s   FESTA: poca (normal) intensidade 0.40, coluna 0.30, poeira lenta.
+Fase Q  1.6-3.0 s   QUEDA: sombra escura (elipse) dentro da poca. Tamanho 0.55x -> 1.30x, desfoque 22 -> 3 px, escuridao 0.25 -> 0.97,
+                    curva ease^1.6 (acelera). Faixa escura (~120 px) desce pela coluna, de ~560 px acima ate a poca. A luz some onde a sombra passa.
+Fase I  3.0-3.2 s   IMPACTO: clarao curto (0.35 por ~1 quadro, depois 0.15), tremor de camera +-7 px.
+Fase P  3.2-4.0 s   luz cai para ~20% (poca 0.08, coluna 0.06); rajada radial de poeira; tremor decai.
+Fase B  4.0-8.4 s   POS-QUEDA: luz sobe em 0.8 s; usa poca QUEBRADA (luz_claraboia_poca_quebrada_*.png);
+                    PULSO tipo batimento: 0.9 Hz, dois picos por ciclo (fase 0.10 amp 0.55; fase 0.32 amp 0.40);
+                    intensidade = base * (0.82 + 0.36*pulso). Falha de luz rara: queda a 55% por 2 quadros a cada ~3 s.
+                    Brilhos de vidro: pontos que piscam perto da mesa.
+OBS: a previa NAO simula cacos, mesa danificada nem mancha de impacto; isso vem do fundo pos-queda a ser gerado.
