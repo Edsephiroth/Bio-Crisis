@@ -620,9 +620,17 @@ func has_save_file() -> bool:
 	return FileAccess.file_exists(SAVE_PATH)
 
 
+func get_perspective_distance(a: Vector2, b: Vector2, y_scale: float = 0.8) -> float:
+	var ys: float = maxf(0.1, y_scale)
+	return Vector2(a.x - b.x, (a.y - b.y) / ys).length()
+
+
 func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
 	var serialized_weapons: Array = []
 	for w in weapons:
+		var perks_arr: Array = []
+		for pk in w.perks:
+			perks_arr.append(str(pk))
 		serialized_weapons.append({
 			"id": w.id,
 			"display_name": w.display_name,
@@ -631,6 +639,10 @@ func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
 			"range_px": w.range_px,
 			"rate_of_fire": w.rate_of_fire,
 			"capacity": w.capacity,
+			"mag_current": w.mag_current,
+			"fire_pattern": w.fire_pattern,
+			"shot_interval": w.shot_interval,
+			"perks": perks_arr,
 			"icon_path": w.icon_path,
 			"description": w.description,
 		})
@@ -643,6 +655,7 @@ func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
 		"room_title": str(room_data.get("title", current_room_id)),
 		"player_x": player_world_pos.x,
 		"player_y": player_world_pos.y,
+		"active_character_index": active_character_index,
 		"level": level,
 		"exp": exp,
 		"exp_to_next": exp_to_next,
@@ -702,6 +715,7 @@ func load_game() -> bool:
 		return false
 
 	reset_run()
+	active_character_index = clampi(int(data.get("active_character_index", 0)), 0, PLAYABLE_CHARACTERS.size() - 1)
 	level = int(data.get("level", 1))
 	exp = int(data.get("exp", 0))
 	exp_to_next = int(data.get("exp_to_next", get_exp_for_next_level(level)))
@@ -720,20 +734,37 @@ func load_game() -> bool:
 		ammo_by_caliber = (data["ammo_by_caliber"] as Dictionary).duplicate()
 
 	if data.get("weapons") is Array:
+		var starter_catalog: Array[WeaponData] = BioDatabase.create_starter_weapons()
+		var catalog_by_id: Dictionary = {}
+		for sw in starter_catalog:
+			catalog_by_id[sw.id] = sw
+
 		var loaded_weapons: Array[WeaponData] = []
 		for wd in (data["weapons"] as Array):
 			if wd is Dictionary:
 				var d: Dictionary = wd as Dictionary
+				var wid: String = str(d.get("id", "m93r"))
+				var tmpl: WeaponData = catalog_by_id.get(wid, null) as WeaponData
 				var w := WeaponData.new()
-				w.id = str(d.get("id", "m93r"))
-				w.display_name = str(d.get("display_name", "M93R"))
-				w.caliber = str(d.get("caliber", "9mm"))
-				w.attack_bonus = int(d.get("attack_bonus", 15))
-				w.range_px = float(d.get("range_px", 230.0))
-				w.rate_of_fire = int(d.get("rate_of_fire", 2))
-				w.capacity = int(d.get("capacity", 15))
-				w.icon_path = str(d.get("icon_path", "res://assets/icons/Pe1_icon_inv_pistol.png"))
-				w.description = str(d.get("description", ""))
+				w.id = wid
+				w.display_name = str(d.get("display_name", tmpl.display_name if tmpl != null else "M93R"))
+				w.caliber = str(d.get("caliber", tmpl.caliber if tmpl != null else "9mm"))
+				w.attack_bonus = int(d.get("attack_bonus", tmpl.attack_bonus if tmpl != null else 15))
+				w.range_px = float(d.get("range_px", tmpl.range_px if tmpl != null else 230.0))
+				w.rate_of_fire = int(d.get("rate_of_fire", tmpl.rate_of_fire if tmpl != null else 2))
+				w.capacity = int(d.get("capacity", tmpl.capacity if tmpl != null else 15))
+				w.mag_current = clampi(int(d.get("mag_current", w.capacity)), 0, w.capacity)
+				w.fire_pattern = str(d.get("fire_pattern", tmpl.fire_pattern if tmpl != null else "single"))
+				w.shot_interval = float(d.get("shot_interval", tmpl.shot_interval if tmpl != null else 0.12))
+				if d.get("perks") is Array:
+					var pks := PackedStringArray()
+					for pv in (d["perks"] as Array):
+						pks.append(str(pv))
+					w.perks = pks
+				elif tmpl != null:
+					w.perks = tmpl.perks.duplicate()
+				w.icon_path = str(d.get("icon_path", tmpl.icon_path if tmpl != null else "res://assets/icons/Pe1_icon_inv_pistol.png"))
+				w.description = str(d.get("description", tmpl.description if tmpl != null else ""))
 				loaded_weapons.append(w)
 		if not loaded_weapons.is_empty():
 			weapons = loaded_weapons

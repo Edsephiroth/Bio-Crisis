@@ -153,9 +153,9 @@ func _process(delta: float) -> void:
 		sprite.modulate = Color.WHITE
 
 	if GameState.is_tactical_paused:
-		var player: Node2D = _get_player()
+		var player: ElisabethPlayer = _get_player()
 		if player != null:
-			var dist: float = global_position.distance_to(player.global_position)
+			var dist: float = GameState.get_perspective_distance(global_position, player.global_position, player.y_scale_movimento)
 			is_in_tactical_range = dist <= GameState.get_current_range_px()
 		queue_redraw()
 	else:
@@ -178,7 +178,7 @@ func _physics_process(delta: float) -> void:
 		return
 
 	var to_player: Vector2 = player.global_position - global_position
-	var dist: float = to_player.length()
+	var dist: float = GameState.get_perspective_distance(global_position, player.global_position, player.y_scale_movimento)
 
 	if spit_cooldown > 0.0:
 		spit_cooldown -= delta
@@ -233,7 +233,7 @@ func _physics_process(delta: float) -> void:
 
 				var spd: float = move_speed * (1.28 if (is_boss and boss_phase == 2) else 1.0)
 				var slow_mult: float = 0.52 if (GameState.slow_timer > 0.0 or frost_timer > 0.0) else 1.0
-				velocity = dir * spd * slow_mult
+				velocity = Vector2(dir.x, dir.y * player.y_scale_movimento) * spd * slow_mult
 				move_and_slide()
 
 				if atlas != null:

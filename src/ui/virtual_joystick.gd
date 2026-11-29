@@ -1,28 +1,41 @@
 class_name VirtualJoystick
 extends Control
 
+## True multi-touch virtual joystick (tracks its own finger index via _input so the player
+## can walk/run with the left thumb and tap DASH / RELOAD / TACTICAL simultaneously on mobile).
+
 @export var max_radius: float = 52.0
 
 var active_touch_index: int = -1
 var knob_offset: Vector2 = Vector2.ZERO
+var _last_touch_ms: int = 0
 
 
-func _gui_input(event: InputEvent) -> void:
+func _input(event: InputEvent) -> void:
+	var inv: Transform2D = get_global_transform_with_canvas().affine_inverse()
 	if event is InputEventScreenTouch:
 		var touch: InputEventScreenTouch = event as InputEventScreenTouch
+		var local_pos: Vector2 = inv * touch.position
 		if touch.pressed and active_touch_index == -1:
-			active_touch_index = touch.index
-			_update_knob(touch.position)
-			accept_event()
+			if Rect2(Vector2(-16, -16), size + Vector2(32, 32)).has_point(local_pos):
+				active_touch_index = touch.index
+				_last_touch_ms = Time.get_ticks_msec()
+				_update_knob(local_pos)
 		elif not touch.pressed and touch.index == active_touch_index:
 			_reset_knob()
-			accept_event()
 	elif event is InputEventScreenDrag:
 		var drag: InputEventScreenDrag = event as InputEventScreenDrag
 		if drag.index == active_touch_index:
-			_update_knob(drag.position)
-			accept_event()
-	elif event is InputEventMouseButton:
+			_last_touch_ms = Time.get_ticks_msec()
+			var local_pos: Vector2 = inv * drag.position
+			_update_knob(local_pos)
+
+
+func _gui_input(event: InputEvent) -> void:
+	# Desktop mouse fallback only when touch is not active
+	if Time.get_ticks_msec() - _last_touch_ms < 400:
+		return
+	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:

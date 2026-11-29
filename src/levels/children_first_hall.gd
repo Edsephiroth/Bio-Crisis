@@ -26,6 +26,10 @@ var collision_img: Image = null
 var debug_collision_polys: Array[PackedVector2Array] = []
 var room_lights: Array[PointLight2D] = []
 var foreground_occluders: Array[Node2D] = []
+var skylight_puddle: PointLight2D = null
+var skylight_beam: Sprite2D = null
+var skylight_dust: CPUParticles2D = null
+var skylight_time: float = 0.0
 var debug_draw_enabled: bool = false
 
 var safe_room_rect: Rect2 = Rect2()
@@ -49,6 +53,8 @@ func _ready() -> void:
 		loaded_from_save = GameState.load_game()
 	if not loaded_from_save:
 		GameState.reset_run()
+
+	player.apply_active_character()
 
 	bg_sprite = Sprite2D.new()
 	bg_sprite.name = "RoomBackground"
@@ -131,6 +137,15 @@ func load_room(room_id: String, spawn_name: String = "padrao", custom_world_pos:
 		if is_instance_valid(lt):
 			lt.queue_free()
 	room_lights.clear()
+	if is_instance_valid(skylight_puddle):
+		skylight_puddle.queue_free()
+	skylight_puddle = null
+	if is_instance_valid(skylight_beam):
+		skylight_beam.queue_free()
+	skylight_beam = null
+	if is_instance_valid(skylight_dust):
+		skylight_dust.queue_free()
+	skylight_dust = null
 	for node in get_tree().get_nodes_in_group("enemies"):
 		node.queue_free()
 
@@ -298,6 +313,61 @@ func _build_room_lights() -> void:
 		lights_root.add_child(pt)
 		room_lights.append(pt)
 
+	# Phase 5 Skylight (Claraboia) in Gala Hall per GUIA_JILL.md Section 10 & LEIA-ME_animacao.txt
+	var clar_raw: Variant = current_room.get("claraboia", null)
+	if clar_raw is Dictionary:
+		var cd: Dictionary = clar_raw as Dictionary
+		var cpos: Vector2 = _arr_to_vec2(cd.get("pos", [384.0, 350.0]) as Array)
+		var poca_sz: Vector2 = _arr_to_vec2(cd.get("poca_tamanho_logico", [206, 128]) as Array, Vector2(206, 128))
+		var feixe_sz: Vector2 = _arr_to_vec2(cd.get("feixe_tamanho_logico", [188, 400]) as Array, Vector2(188, 400))
+
+		var poca_tex: Texture2D = load("res://assets/rooms/luz/luz_claraboia_poca_quebrada_cookie.png") as Texture2D
+		if poca_tex != null:
+			skylight_puddle = PointLight2D.new()
+			skylight_puddle.name = "SkylightPuddle"
+			skylight_puddle.texture = poca_tex
+			skylight_puddle.position = cpos
+			skylight_puddle.texture_scale = poca_sz.x / float(poca_tex.get_width())
+			skylight_puddle.color = Color(0.88, 0.94, 1.0, 1.0)
+			skylight_puddle.energy = 0.36
+			lights_root.add_child(skylight_puddle)
+
+		var feixe_tex: Texture2D = load("res://assets/rooms/luz/luz_claraboia_feixe.png") as Texture2D
+		if feixe_tex != null:
+			skylight_beam = Sprite2D.new()
+			skylight_beam.name = "SkylightBeam"
+			skylight_beam.texture = feixe_tex
+			skylight_beam.position = cpos + Vector2(0.0, -feixe_sz.y * 0.45)
+			skylight_beam.scale = Vector2(feixe_sz.x / float(feixe_tex.get_width()), feixe_sz.y / float(feixe_tex.get_height()))
+			skylight_beam.z_index = 15
+			var mat := CanvasItemMaterial.new()
+			mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+			skylight_beam.material = mat
+			skylight_beam.modulate = Color(0.86, 0.93, 1.0, 0.24)
+			add_child(skylight_beam)
+
+		var dust_tex: Texture2D = load("res://assets/rooms/luz/poeira_particula.png") as Texture2D
+		if dust_tex != null:
+			skylight_dust = CPUParticles2D.new()
+			skylight_dust.name = "SkylightDust"
+			skylight_dust.texture = dust_tex
+			skylight_dust.position = cpos + Vector2(0.0, -110.0)
+			skylight_dust.z_index = 16
+			skylight_dust.amount = 18
+			skylight_dust.lifetime = 4.5
+			skylight_dust.preprocess = 2.0
+			skylight_dust.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+			skylight_dust.emission_rect_extents = Vector2(80.0, 130.0)
+			skylight_dust.direction = Vector2(0.2, 1.0)
+			skylight_dust.spread = 45.0
+			skylight_dust.gravity = Vector2(0.0, 2.0)
+			skylight_dust.initial_velocity_min = 3.0
+			skylight_dust.initial_velocity_max = 9.0
+			skylight_dust.scale_amount_min = 0.25
+			skylight_dust.scale_amount_max = 0.55
+			skylight_dust.color = Color(0.92, 0.96, 1.0, 0.35)
+			add_child(skylight_dust)
+
 
 func _bake_navigation_mesh() -> void:
 	var nav_poly := NavigationPolygon.new()
@@ -419,6 +489,20 @@ func _process(delta: float) -> void:
 	for lt in room_lights:
 		if is_instance_valid(lt):
 			lt.energy = pulse_energy
+
+	# Phase B Skylight heartbeat pulse (0.9 Hz dual-peak + rare 2-frame flicker every ~3s per LEIA-ME_animacao.txt)
+	if is_instance_valid(skylight_puddle) or is_instance_valid(skylight_beam):
+		skylight_time += delta
+		var cycle_phase: float = fmod(skylight_time * 0.9, 1.0)
+		var p1: float = 0.55 * exp(-pow((cycle_phase - 0.10) / 0.06, 2.0))
+		var p2: float = 0.40 * exp(-pow((cycle_phase - 0.32) / 0.07, 2.0))
+		var pulse_mult: float = 0.82 + 0.36 * (p1 + p2)
+		if fmod(skylight_time, 3.0) < 0.16:
+			pulse_mult *= 0.55
+		if is_instance_valid(skylight_puddle):
+			skylight_puddle.energy = 0.38 * pulse_mult
+		if is_instance_valid(skylight_beam):
+			skylight_beam.modulate.a = 0.24 * pulse_mult
 
 	# Check safe room
 	var now_safe: bool = safe_room_rect.size.x > 0.0 and safe_room_rect.has_point(player.global_position)
@@ -707,7 +791,7 @@ func get_nearest_enemy_in_range() -> EnemyBase:
 		var en: EnemyBase = node as EnemyBase
 		if en == null:
 			continue
-		var d: float = player.global_position.distance_to(en.global_position)
+		var d: float = GameState.get_perspective_distance(player.global_position, en.global_position, player.y_scale_movimento)
 		if d < best_dist:
 			best_dist = d
 			best = en
@@ -726,7 +810,7 @@ func execute_tactical_attack_on(target: EnemyBase) -> void:
 	if not GameState.is_atb_ready():
 		return
 
-	var dist: float = player.global_position.distance_to(target.global_position)
+	var dist: float = GameState.get_perspective_distance(player.global_position, target.global_position, player.y_scale_movimento)
 	var max_r: float = GameState.get_current_range_px()
 	var in_range: bool = dist <= max_r
 	var falloff_mult: float = 1.0 if in_range else clampf(1.0 - ((dist - max_r) / 220.0), 0.35, 0.82)
@@ -827,7 +911,8 @@ func execute_tactical_attack_on(target: EnemyBase) -> void:
 					if en == null:
 						continue
 					var rel: Vector2 = en.global_position - player.global_position
-					if rel.length() <= max_r + 36.0 and absf(pdir.angle_to(rel.normalized())) <= 0.19:
+					var pdist: float = GameState.get_perspective_distance(player.global_position, en.global_position, player.y_scale_movimento)
+					if pdist <= max_r + 36.0 and absf(pdir.angle_to(rel.normalized())) <= 0.19:
 						enemies_hit[en] = int(enemies_hit.get(en, 0)) + 1
 			if enemies_hit.is_empty():
 				enemies_hit[target] = 3
@@ -1012,7 +1097,7 @@ func cast_liberate() -> void:
 	var targets: Array[EnemyBase] = []
 	for node in get_tree().get_nodes_in_group("enemies"):
 		var en: EnemyBase = node as EnemyBase
-		if en != null and player.global_position.distance_to(en.global_position) <= max_r:
+		if en != null and GameState.get_perspective_distance(player.global_position, en.global_position, player.y_scale_movimento) <= max_r:
 			targets.append(en)
 	if targets.is_empty():
 		EventBus.toast_message.emit("Nenhum alvo próximo para LIBERATE!", Color(1.0, 0.7, 0.3))

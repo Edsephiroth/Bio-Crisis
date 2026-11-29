@@ -66,13 +66,13 @@ static func get_documents() -> Array[Dictionary]:
 			"id": "doc-2",
 			"title": "Bilhete Deixado pelo Desconhecido",
 			"date": "24/10/2026 21:30",
-			"content": "\"Elisabeth, você sobreviveu ao massacre inicial no salão principal porque sua bio-ressonância celular está intacta. As portas do complexo foram seladas pelo terminal central. Pegue este equipamento e os suprimentos médicos que encontrar. Cuidado com os deformados e alcance a rota de evacuação.\"",
+			"content": "\"Elisabeth, as portas do Hall Principal foram seladas pelo terminal central. Deixei com você esta arma e um cinto tático da divisão secreta da Children First. Encontre o Keycard de Evacuação no Corredor Leste e saia do edifício!\"",
 		},
 		{
 			"id": "doc-3",
-			"title": "Guia de Sobrevivência — Energia Bio-Celular (PE)",
+			"title": "Manual Técnico — Módulos Portáteis Children First",
 			"date": "24/10/2026 21:45",
-			"content": "Sob extrema adrenalina de perigo, a bio-energia celular pode ser despertada em impulsos defensivos: HEAL (Reparo Celular), HASTE (Aceleração Metabólica e ATB) e ENERGY SHOT (Descarga de Choque Bioelétrico perfurante).",
+			"content": "Protótipos táticos alimentados por Bateria de Alta Capacitância desenvolvidos secretamente nos laboratórios da ONG Children First: Injetor Nanomédico (HEAL), Estimulante Adrenal (HASTE), Pulso PEM / Taser Direcional (ENERGY SHOT), Escudo Defletor (BARRIER) e Emissor Criogênico (SLOW).",
 		},
 	]
 
@@ -81,11 +81,11 @@ static func get_bestiary_entries() -> Array[Dictionary]:
 	return [
 		{
 			"id": "deformed_common",
-			"name": "CONVIDADO DEFORMADO",
+			"name": "EXECUTIVA DEFORMADA",
 			"scientific": "Homo Aberrans",
 			"threat": "MÉDIO",
 			"weakness": "Cinético / Rajadas Rápidas",
-			"description": "Convidado ou funcionário da gala da ONG Children First corrompido pelo surto biológico súbito. Avança em perseguição implacável pelos corredores.",
+			"description": "Executiva ou convidada da gala da ONG Children First corrompida pelo surto biológico súbito. Avança em perseguição implacável pelos corredores.",
 		},
 		{
 			"id": "alpha_mutant",
