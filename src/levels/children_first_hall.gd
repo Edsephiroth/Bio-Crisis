@@ -60,7 +60,7 @@ func _ready() -> void:
 	bg_sprite.name = "RoomBackground"
 	bg_sprite.centered = false
 	bg_sprite.position = Vector2.ZERO
-	bg_sprite.z_index = -10
+	bg_sprite.z_index = 0
 	add_child(bg_sprite)
 	move_child(bg_sprite, 0)
 
@@ -1182,9 +1182,6 @@ func _on_enemy_defeated(e_name: String, exp_r: int, bp_r: int, pos: Vector2) -> 
 			})
 
 	call_deferred("_check_room_cleared")
-	if GameState.current_room_id == "main_hall" and GameState.defeated_enemy_keys.has("main_hall_boss"):
-		pending_victory_after_dialogue = true
-		call_deferred("_trigger_dialogue_by_id", "prologue_victory")
 
 
 func _check_room_cleared() -> void:
@@ -1193,6 +1190,9 @@ func _check_room_cleared() -> void:
 		EventBus.toast_message.emit("AFTERMATH: Área limpa! +15 BP bônus de sobrevivência.", Color(0.35, 1.0, 0.72))
 		GameState.bp += 15
 		EventBus.player_stats_changed.emit()
+		if GameState.current_room_id == "main_hall" and GameState.defeated_enemy_keys.has("main_hall_boss") and not pending_victory_after_dialogue and not GameState.is_victory:
+			pending_victory_after_dialogue = true
+			call_deferred("_trigger_dialogue_by_id", "prologue_victory")
 
 
 func _on_dialogue_finished() -> void:
@@ -1205,6 +1205,8 @@ func _on_dialogue_finished() -> void:
 func _draw() -> void:
 	# Dark surround backdrop for narrow rooms (Corridor 512px, Main Hall 480px)
 	draw_rect(Rect2(-600, -400, room_size.x + 1200, room_size.y + 800), Color(0.04, 0.04, 0.06, 1.0))
+	if bg_tex != null:
+		draw_texture_rect(bg_tex, Rect2(Vector2.ZERO, room_size), false)
 
 
 func draw_fx_layer() -> void:
