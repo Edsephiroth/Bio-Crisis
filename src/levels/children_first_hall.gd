@@ -249,17 +249,39 @@ func _build_collision_from_mask(mask_path: String) -> void:
 		push_warning("Collision mask not found: %s" % mask_path)
 		return
 	collision_img = mask_tex.get_image()
+	var w: int = collision_img.get_width()
+	var h: int = collision_img.get_height()
 	var bm := BitMap.new()
 	bm.create_from_image_alpha(collision_img, 0.5) # opaque (alpha 255) = blocked
-	var polys: Array[PackedVector2Array] = bm.opaque_to_polygons(Rect2i(Vector2i.ZERO, bm.get_size()), 1.0)
-	for p in polys:
-		if p.size() < 3:
-			continue
-		debug_collision_polys.append(p)
-		var cp := CollisionPolygon2D.new()
-		cp.build_mode = CollisionPolygon2D.BUILD_SEGMENTS
-		cp.polygon = p
-		walls_body.add_child(cp)
+
+	# Chunk into a 4x4 grid so the outer wall ring never encloses an untraced interior hole,
+	# and offset each polygon by the chunk's (x0, y0) origin using BUILD_SOLIDS.
+	var cols: int = 4
+	var rows: int = 4
+	var cw: int = int(ceil(float(w) / float(cols)))
+	var ch: int = int(ceil(float(h) / float(rows)))
+	for ry in range(rows):
+		for rx in range(cols):
+			var x0: int = rx * cw
+			var y0: int = ry * ch
+			var rw: int = mini(cw, w - x0)
+			var rh: int = mini(ch, h - y0)
+			if rw <= 0 or rh <= 0:
+				continue
+			var rect := Rect2i(x0, y0, rw, rh)
+			var polys: Array[PackedVector2Array] = bm.opaque_to_polygons(rect, 0.8)
+			var off := Vector2(float(x0), float(y0))
+			for p in polys:
+				if p.size() < 3:
+					continue
+				var shifted := PackedVector2Array()
+				for pt in p:
+					shifted.append(pt + off)
+				debug_collision_polys.append(shifted)
+				var cp := CollisionPolygon2D.new()
+				cp.build_mode = CollisionPolygon2D.BUILD_SOLIDS
+				cp.polygon = shifted
+				walls_body.add_child(cp)
 
 
 func _build_foreground_occluders() -> void:

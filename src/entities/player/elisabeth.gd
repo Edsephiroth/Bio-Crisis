@@ -175,18 +175,18 @@ func _render_pose(action: String, d8: int, elapsed: float, is_idle: bool, speed_
 		sprite.texture = fallback_walk_tex
 		sprite.hframes = 8
 		sprite.vframes = 8
-		sprite.centered = true
-		sprite.offset = Vector2.ZERO
+		sprite.centered = false
+		sprite.offset = Vector2(-48.0, -110.0)
 		sprite.flip_h = false
 		var fidx_fb: int = 0 if is_idle else (int(elapsed * 9.5 * speed_mult) % 8)
 		sprite.frame = d8 * 8 + fidx_fb
 		if is_idle:
 			var wave2: float = sin(idle_timer)
 			sprite.scale = Vector2(fallback_scale * (1.0 - 0.008 * wave2), fallback_scale * (1.0 + 0.018 * wave2))
-			sprite.position = Vector2(0.0, -34.0 - 0.6 * wave2)
+			sprite.position = Vector2(0.0, 4.0 - 0.6 * wave2)
 		else:
 			sprite.scale = Vector2(fallback_scale, fallback_scale)
-			sprite.position = Vector2(0.0, -34.0)
+			sprite.position = Vector2(0.0, 4.0)
 
 
 func _physics_process(delta: float) -> void:
