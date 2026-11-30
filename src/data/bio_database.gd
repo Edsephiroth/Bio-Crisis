@@ -166,34 +166,28 @@ static func create_starter_weapons() -> Array[WeaponData]:
 	var list: Array[WeaponData] = []
 
 	list.append(_make_weapon(
-		"m93r", "M93R", "9mm", 18, 230.0, 3, 18, "burst", 0.12,
-		"9mm_pb", "laser_sight", 4, PackedStringArray(["quickdraw"]),
-		"res://assets/icons/Pe1_icon_inv_pistol.png",
-		"Pistola italiana 9mm com rajada cadenciada de 3 tiros. Slot: Mira Laser | Perk: Quickdraw."
+		"kitchen_knife", "Faca de Cozinha (Aurelia)", "MELEE", 14, 62.0, 1, 0, "melee", 0.0,
+		"", "", false, true, 2, PackedStringArray([]),
+		"res://assets/icons/Pe1_icon_inv_club.png",
+		"Utensílio de aço escovado encontrado no buffet da Aurelia. Sem munição e sem trilho; golpe rápido com bônus pelas costas (+35%) e em alvos em CRIO-SHOCK (+40%)."
 	))
 	list.append(_make_weapon(
-		"glock19", "Glock 19", "9mm", 15, 220.0, 2, 16, "semi", 0.20,
-		"9mm_hydra", "strobe_light", 4, PackedStringArray(["frost", "critup"]),
+		"tactical_9mm", "9mm Tática (Denunciante)", "9mm", 17, 230.0, 1, 15, "semi", 0.14,
+		"9mm_pb", "strobe_light", true, false, 4, PackedStringArray(["quickdraw"]),
 		"res://assets/icons/Pe1_icon_inv_pistol.png",
-		"Pistola semiautomática de alta precisão crítica. Slot: Lanterna Flash | Perks: Frost + Crit Up."
+		"Pistola 9mm equilibrada do cinto do denunciante. Foco Crítico rápido e trilho tático (Lanterna Flash / Mira Laser)."
 	))
 	list.append(_make_weapon(
-		"m870", "M870 Shotgun", "12G", 38, 165.0, 1, 7, "spread", 0.0,
-		"12g_buckshot", "tactical_bayonet", 4, PackedStringArray(["heat"]),
+		"m870", "Escopeta Pump (M870)", "12G", 38, 165.0, 1, 7, "spread", 0.0,
+		"12g_buckshot", "tactical_bayonet", true, false, 4, PackedStringArray(["heat"]),
 		"res://assets/icons/Pe1_icon_inv_shotgun.png",
-		"Escopeta 12G tática (Buckshot / Firefly / R.Slug). Slot: Baioneta M9 | Perk: Heat."
+		"Escopeta 12G da segurança da ONG (Buckshot / Firefly / R.Slug). Trilho tático: Baioneta M9 | Forte impacto a queima-roupa."
 	))
 	list.append(_make_weapon(
-		"mp5a5", "MP5A5 SMG", "9mm", 22, 225.0, 5, 30, "auto", 0.055,
-		"9mm_pb", "strobe_light", 4, PackedStringArray(["acid"]),
+		"mp5a5", "SMG Compacta 9mm (MP5)", "9mm", 19, 215.0, 4, 30, "auto", 0.06,
+		"9mm_pb", "strobe_light", true, false, 4, PackedStringArray([]),
 		"res://assets/icons/Pe1_icon_inv_smg.png",
-		"Submetralhadora SWAT (rajada de 5 tiros + Lanterna Estroboscópica acoplada). Perk: Acid."
-	))
-	list.append(_make_weapon(
-		"m4a1", "M4A1 Rifle", "5.56mm", 29, 300.0, 2, 24, "precision", 0.11,
-		"556_nato", "underbarrel_taser", 5, PackedStringArray(["2comm"]),
-		"res://assets/icons/Pe1_icon_inv_rifle.png",
-		"Carabina modular 5.56mm de longo alcance. Slot: Taser Sub-Cano (Hammer) | Perk: 2x Command."
+		"Submetralhadora 9mm compacta (compartilha munição com a pistola). Alta mobilidade e trilho tático para Lanterna Flash."
 	))
 	return list
 
@@ -292,7 +286,8 @@ static func get_bestiary_entries() -> Array[Dictionary]:
 
 static func _make_weapon(
 	id: String, dname: String, cal: String, atk: int, rng: float, rof: int, cap: int,
-	pattern: String, interval: float, ammo_type: String, att_id: String, max_p: int,
+	pattern: String, interval: float, ammo_type: String, att_id: String,
+	supports_att: bool, melee_flag: bool, max_p: int,
 	perks: PackedStringArray, icon: String, desc: String
 ) -> WeaponData:
 	var w := WeaponData.new()
@@ -308,6 +303,8 @@ static func _make_weapon(
 	w.shot_interval = interval
 	w.loaded_ammo_type = ammo_type
 	w.attachment_id = att_id
+	w.supports_attachment = supports_att
+	w.is_melee = melee_flag
 	w.max_perks = max_p
 	w.perks = perks
 	w.icon_path = icon

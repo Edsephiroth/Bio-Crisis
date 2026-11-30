@@ -271,28 +271,39 @@ func _refresh_hud() -> void:
 		status_badge.modulate = Color(0.4, 1.0, 0.75)
 
 	var weapon: WeaponData = GameState.get_equipped_weapon()
-	var ammo_info: Dictionary = BioDatabase.get_ammo_info(weapon.loaded_ammo_type)
-	var att_info: Dictionary = BioDatabase.get_attachment_info(weapon.attachment_id)
-	var ammo_short: String = str(ammo_info.get("short_name", weapon.caliber))
-	var att_short: String = str(att_info.get("short_name", "SLOT"))
+	var ammo_info: Dictionary = BioDatabase.get_ammo_info(weapon.loaded_ammo_type) if not weapon.is_melee else {}
+	var att_info: Dictionary = BioDatabase.get_attachment_info(weapon.attachment_id) if (weapon.supports_attachment and weapon.attachment_id != "") else {}
+	var ammo_short: String = "FACA" if weapon.is_melee else str(ammo_info.get("short_name", weapon.caliber))
+	var att_short: String = str(att_info.get("short_name", "SLOT")) if weapon.supports_attachment else "SEM TRILHO"
 
 	weapon_label.text = "%s [%s]" % [weapon.display_name, ammo_short]
-	ammo_label.text = "Pente: %d/%d  |  Res %s: %d" % [weapon.mag_current, weapon.capacity, ammo_short, GameState.get_current_ammo()]
+	if weapon.is_melee:
+		ammo_label.text = "Corpo a Corpo (Sem Munição)"
+	else:
+		ammo_label.text = "Pente: %d/%d  |  Res %s: %d" % [weapon.mag_current, weapon.capacity, ammo_short, GameState.get_current_ammo()]
 	if btn_ammo_cycle != null:
-		btn_ammo_cycle.text = "Mun: %s" % ammo_short
+		btn_ammo_cycle.disabled = weapon.is_melee
+		btn_ammo_cycle.text = "Corpo a Corpo" if weapon.is_melee else "Mun: %s" % ammo_short
 
-	btn_reload.disabled = GameState.is_reloading or weapon.mag_current >= weapon.capacity
-	btn_reload.text = "RECARG..." if GameState.is_reloading else "RECARREGAR"
+	btn_reload.disabled = weapon.is_melee or GameState.is_reloading or weapon.mag_current >= weapon.capacity
+	btn_reload.text = "SEM RECARGA" if weapon.is_melee else ("RECARG..." if GameState.is_reloading else "RECARREGAR")
 
 	if btn_rt_fire != null:
 		btn_rt_fire.disabled = GameState.is_reloading
-		var crit_tag: String = " [CRIT!]" if (GameState.focus_charge >= 85.0 or GameState.laser_crit_ready) else ""
-		btn_rt_fire.text = "RECARG...\n%.1fs" % GameState.reload_timer if GameState.is_reloading else ("ATIRAR%s\n[%s %d/%d]" % [crit_tag, ammo_short, weapon.mag_current, weapon.capacity])
+		if weapon.is_melee:
+			btn_rt_fire.text = "GOLPEAR\n[FACA]"
+		else:
+			var crit_tag: String = " [CRIT!]" if (GameState.focus_charge >= 85.0 or GameState.laser_crit_ready) else ""
+			btn_rt_fire.text = "RECARG...\n%.1fs" % GameState.reload_timer if GameState.is_reloading else ("ATIRAR%s\n[%s %d/%d]" % [crit_tag, ammo_short, weapon.mag_current, weapon.capacity])
 
 	if btn_attachment != null:
 		var acd: float = GameState.attachment_cooldown
-		btn_attachment.disabled = acd > 0.01 or GameState.is_world_paused()
-		btn_attachment.text = "%s\n(%.1fs)" % [att_short, acd] if acd > 0.01 else "SLOT (F)\n%s" % att_short
+		if not weapon.supports_attachment or weapon.attachment_id == "":
+			btn_attachment.disabled = true
+			btn_attachment.text = "SLOT\nSEM TRILHO"
+		else:
+			btn_attachment.disabled = acd > 0.01 or GameState.is_world_paused()
+			btn_attachment.text = "%s\n(%.1fs)" % [att_short, acd] if acd > 0.01 else "SLOT (F)\n%s" % att_short
 
 	btn_boss_part.visible = boss_bar_panel.visible
 	var part_names: Dictionary = {"body": "CORPO", "arms": "BRAÇOS", "core": "NÚCLEO"}

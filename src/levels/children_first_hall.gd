@@ -896,6 +896,9 @@ func execute_attachment_action() -> void:
 		return
 
 	var w: WeaponData = GameState.get_equipped_weapon()
+	if not w.supports_attachment or w.attachment_id == "":
+		EventBus.toast_message.emit("%s não possui trilho para acessório físico!" % w.display_name, Color(1.0, 0.72, 0.3))
+		return
 	var att_id: String = w.attachment_id
 	var att_info: Dictionary = BioDatabase.get_attachment_info(att_id)
 	var cd: float = float(att_info.get("cooldown", 3.0))
@@ -1056,8 +1059,30 @@ func execute_weapon_attack_on(target: EnemyBase) -> void:
 		player.facing_dir = shot_dir
 		player.dir8 = player._vec_to_dir8(shot_dir)
 
+	var weapon: WeaponData = GameState.get_equipped_weapon()
+	if weapon.is_melee:
+		if dist > max_r + 14.0:
+			EventBus.toast_message.emit("Aproxime-se para golpear com %s!" % weapon.display_name, Color(1.0, 0.75, 0.35))
+			return
+		var melee_dmg: float = float(GameState.get_total_attack()) * 0.92
+		var tags: String = ""
+		var is_back: bool = shot_dir.dot(target.get_facing_vector()) > 0.38
+		if is_back:
+			melee_dmg *= 1.35
+			tags += " [COSTAS +35%]"
+		var is_cryo_vuln: bool = target.is_chilled() or target.state == EnemyBase.AIState.SHOCK
+		if is_cryo_vuln:
+			melee_dmg *= 1.40
+			tags += " [CRIO +40%]"
+		AudioManager.play_sfx("player_hurt", -5.0, 0.25)
+		EventBus.screen_shake_requested.emit(3.5, 0.10)
+		target.take_damage(int(round(melee_dmg)), is_back or is_cryo_vuln, GameState.selected_boss_part, false, false, tags)
+		target.knockback_vel += shot_dir * 70.0
+		GameState.start_weapon_cooldown(weapon)
+		fx_layer.queue_redraw()
+		return
+
 	if true:
-		var weapon: WeaponData = GameState.get_equipped_weapon()
 		if weapon.mag_current <= 0:
 			GameState.reload_equipped_weapon(false)
 			return

@@ -185,7 +185,7 @@ func get_balance(section: String, key: String, fallback: float) -> float:
 func reset_run() -> void:
 	weapons = BioDatabase.create_starter_weapons()
 	armors = BioDatabase.create_starter_armors()
-	equipped_weapon_index = 0
+	equipped_weapon_index = 1 if weapons.size() > 1 else 0
 	equipped_armor_index = 0
 
 	level = 1
@@ -272,7 +272,7 @@ func get_equipped_weapon() -> WeaponData:
 		weapons = BioDatabase.create_starter_weapons()
 	equipped_weapon_index = clampi(equipped_weapon_index, 0, weapons.size() - 1)
 	var w: WeaponData = weapons[equipped_weapon_index]
-	if w.loaded_ammo_type == "" or not BioDatabase.AMMO_CATALOG.has(w.loaded_ammo_type):
+	if not w.is_melee and (w.loaded_ammo_type == "" or not BioDatabase.AMMO_CATALOG.has(w.loaded_ammo_type)):
 		var order: Array = BioDatabase.CALIBER_AMMO_ORDER.get(w.caliber, ["9mm_pb"]) as Array
 		w.loaded_ammo_type = str(order[0])
 	return w
@@ -388,6 +388,9 @@ func add_ammo(caliber_or_type: String, amount: int) -> String:
 
 func cycle_equipped_ammo_type() -> void:
 	var w: WeaponData = get_equipped_weapon()
+	if w.is_melee:
+		EventBus.toast_message.emit("Arma corpo a corpo não utiliza munição.", Color(0.75, 0.88, 1.0))
+		return
 	var order: Array = BioDatabase.CALIBER_AMMO_ORDER.get(w.caliber, ["9mm_pb"]) as Array
 	if order.size() <= 1:
 		return
@@ -426,6 +429,8 @@ func get_weapon_reload_duration(w: WeaponData) -> float:
 
 func reload_equipped_weapon(instant: bool = false) -> bool:
 	var w: WeaponData = get_equipped_weapon()
+	if w.is_melee:
+		return false
 	if is_reloading and not instant:
 		return false
 	var needed: int = w.capacity - w.mag_current
@@ -509,6 +514,7 @@ func consume_mag_ammo(count: int) -> int:
 func start_weapon_cooldown(w: WeaponData) -> void:
 	var base_cd: float = 0.58
 	match w.fire_pattern:
+		"melee": base_cd = 0.36
 		"spread": base_cd = 0.88
 		"auto": base_cd = 0.48
 		"burst": base_cd = 0.60
@@ -1128,6 +1134,8 @@ func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
 			"shot_interval": w.shot_interval,
 			"loaded_ammo_type": w.loaded_ammo_type,
 			"attachment_id": w.attachment_id,
+			"supports_attachment": w.supports_attachment,
+			"is_melee": w.is_melee,
 			"max_perks": w.max_perks,
 			"perks": perks_arr,
 			"icon_path": w.icon_path,
@@ -1282,7 +1290,9 @@ func load_game() -> bool:
 				w.fire_pattern = str(d.get("fire_pattern", tmpl.fire_pattern if tmpl != null else "burst"))
 				w.shot_interval = float(d.get("shot_interval", tmpl.shot_interval if tmpl != null else 0.12))
 				w.loaded_ammo_type = str(d.get("loaded_ammo_type", tmpl.loaded_ammo_type if tmpl != null else "9mm_pb"))
-				w.attachment_id = str(d.get("attachment_id", tmpl.attachment_id if tmpl != null else "laser_sight"))
+				w.attachment_id = str(d.get("attachment_id", tmpl.attachment_id if tmpl != null else "strobe_light"))
+				w.supports_attachment = bool(d.get("supports_attachment", tmpl.supports_attachment if tmpl != null else true))
+				w.is_melee = bool(d.get("is_melee", tmpl.is_melee if tmpl != null else false))
 				w.max_perks = int(d.get("max_perks", tmpl.max_perks if tmpl != null else 4))
 				if d.get("perks") is Array:
 					var pks := PackedStringArray()
