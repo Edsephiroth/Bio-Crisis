@@ -44,6 +44,8 @@ var enemy_projectiles: Array[Dictionary] = []
 var pending_burst_shots: Array[Dictionary] = []
 var emergency_time: float = 0.0
 var pending_victory_after_dialogue: bool = false
+var locked_target: EnemyBase = null
+
 
 
 func _ready() -> void:
@@ -504,7 +506,9 @@ func _is_point_blocked_by_mask(pos: Vector2) -> bool:
 
 
 func _process(delta: float) -> void:
-	GameState.tick_realtime(delta)
+	var is_moving_fast: bool = player != null and player.velocity.length() > 80.0
+	GameState.tick_realtime(delta, is_moving_fast)
+	_update_locked_target()
 
 	emergency_time += delta * 2.8
 	var pulse_energy: float = 0.20 + 0.14 * sin(emergency_time)
@@ -532,7 +536,7 @@ func _process(delta: float) -> void:
 		GameState.in_safe_room = now_safe
 		EventBus.safe_room_state_changed.emit(now_safe)
 		if now_safe:
-			EventBus.toast_message.emit("SAFE ROOM: Recuperando HP e PE...", Color(0.3, 1.0, 0.55))
+			EventBus.toast_message.emit("SAFE ROOM: Recuperando HP, Bateria e resfriando módulos...", Color(0.3, 1.0, 0.55))
 
 	_update_nearby_interactable()
 
@@ -579,6 +583,33 @@ func _process(delta: float) -> void:
 
 	if redraw_fx:
 		fx_layer.queue_redraw()
+
+
+func _update_locked_target() -> void:
+	if locked_target != null and (not is_instance_valid(locked_target) or locked_target.hp <= 0):
+		locked_target = null
+	if locked_target == null:
+		locked_target = get_nearest_enemy_in_range()
+	for node in get_tree().get_nodes_in_group("enemies"):
+		var en: EnemyBase = node as EnemyBase
+		if en != null:
+			en.is_locked_target = (en == locked_target)
+
+
+func cycle_locked_target() -> void:
+	var enemies: Array[EnemyBase] = []
+	for node in get_tree().get_nodes_in_group("enemies"):
+		var en: EnemyBase = node as EnemyBase
+		if en != null and en.hp > 0:
+			enemies.append(en)
+	if enemies.is_empty():
+		locked_target = null
+		return
+	var cur_idx: int = enemies.find(locked_target)
+	locked_target = enemies[(cur_idx + 1) % enemies.size()]
+	_update_locked_target()
+	AudioManager.play_sfx("atb_ready", -6.0, 0.08)
+	EventBus.toast_message.emit("Mira travada: %s (%d/%d HP)" % [locked_target.enemy_name, locked_target.hp, locked_target.max_hp], Color(0.35, 0.95, 1.0))
 
 
 func _update_nearby_interactable() -> void:
@@ -690,15 +721,23 @@ func trigger_interact() -> void:
 				parts.append("+%d Medkit" % int(data["medkits"]))
 			if data.has("pe_lights"):
 				GameState.pe_lights += int(data["pe_lights"])
-				parts.append("+%d PE Light" % int(data["pe_lights"]))
+				parts.append("+%d Célula BAT" % int(data["pe_lights"]))
 			if data.has("tools"):
 				GameState.tools += int(data["tools"])
 				parts.append("+%d Tool" % int(data["tools"]))
-			if data.has("ammo_caliber"):
+			if data.has("super_tools"):
+				GameState.super_tools += int(data["super_tools"])
+				parts.append("+%d SuperTool" % int(data["super_tools"]))
+			if data.has("ammo_type"):
+				var atype: String = str(data["ammo_type"])
+				var aamt: int = int(data.get("ammo_amount", 12))
+				var aname: String = GameState.add_ammo(atype, aamt)
+				parts.append("+%d %s" % [aamt, aname])
+			elif data.has("ammo_caliber"):
 				var cal: String = str(data["ammo_caliber"])
 				var amt: int = int(data["ammo_amount"])
-				GameState.ammo_by_caliber[cal] = int(GameState.ammo_by_caliber.get(cal, 0)) + amt
-				parts.append("+%d Mun %s" % [amt, cal])
+				var aname2: String = GameState.add_ammo(cal, amt)
+				parts.append("+%d %s" % [amt, aname2])
 			AudioManager.play_sfx("heal", -4.0, 0.05)
 			EventBus.player_stats_changed.emit()
 			EventBus.toast_message.emit("Coletado: %s" % ", ".join(parts), Color(0.4, 1.0, 0.65))
@@ -743,12 +782,25 @@ func _unhandled_input(event: InputEvent) -> void:
 			fx_layer.queue_redraw()
 			get_viewport().set_input_as_handled()
 			return
+		if kev.pressed and not kev.echo and not GameState.is_world_paused() and not player.auto_walk_active:
+			if kev.keycode == KEY_F:
+				execute_attachment_action()
+				get_viewport().set_input_as_handled()
+				return
+			elif kev.keycode == KEY_V:
+				GameState.cycle_equipped_ammo_type()
+				get_viewport().set_input_as_handled()
+				return
+			elif kev.keycode == KEY_TAB:
+				cycle_locked_target()
+				get_viewport().set_input_as_handled()
+				return
 
 	if GameState.is_game_over or GameState.is_victory or GameState.is_dialogue_open or GameState.is_menu_open or player.auto_walk_active:
 		return
 
 	if event.is_action_pressed("reload") and not GameState.is_tactical_paused:
-		GameState.reload_equipped_weapon()
+		GameState.reload_equipped_weapon(false)
 		get_viewport().set_input_as_handled()
 		return
 
@@ -758,10 +810,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if event.is_action_pressed("tactical_toggle"):
-		if GameState.is_tactical_paused:
-			GameState.set_tactical_pause(false)
+		# PE2 Real-Time Combat: Space fires directly in real time if enemies are present!
+		if not GameState.is_tactical_paused and not get_tree().get_nodes_in_group("enemies").is_empty():
+			execute_quick_tactical_fire()
 		else:
-			GameState.set_tactical_pause(true, "attack")
+			GameState.set_tactical_pause(not GameState.is_tactical_paused, "attack")
 		get_viewport().set_input_as_handled()
 		return
 
@@ -776,20 +829,19 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if event.is_action_pressed("pe_energy_shot"):
-		if GameState.pe < 30.0:
-			EventBus.toast_message.emit("PE insuficiente para Energy Shot (30 PE).", Color(1.0, 0.5, 0.5))
-		else:
-			GameState.set_tactical_pause(true, "energy_shot")
+		execute_pem_pulse()
 		get_viewport().set_input_as_handled()
 		return
 
-	if GameState.is_tactical_paused:
-		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-			var world_pos: Vector2 = get_global_mouse_position()
-			var target: EnemyBase = _find_enemy_near_point(world_pos, 56.0)
-			if target != null:
-				execute_tactical_attack_on(target)
-				get_viewport().set_input_as_handled()
+	# Clicking/tapping directly on an enemy locks on and fires in real-time (or from Battle Menu)
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		var world_pos: Vector2 = get_global_mouse_position()
+		var target: EnemyBase = _find_enemy_near_point(world_pos, 58.0)
+		if target != null:
+			locked_target = target
+			_update_locked_target()
+			execute_tactical_attack_on(target)
+			get_viewport().set_input_as_handled()
 
 
 func _find_enemy_near_point(world_pos: Vector2, pick_radius: float) -> EnemyBase:
@@ -811,7 +863,7 @@ func get_nearest_enemy_in_range() -> EnemyBase:
 	var best_dist: float = 99999.0
 	for node in get_tree().get_nodes_in_group("enemies"):
 		var en: EnemyBase = node as EnemyBase
-		if en == null:
+		if en == null or en.hp <= 0:
 			continue
 		var d: float = GameState.get_perspective_distance(player.global_position, en.global_position, player.y_scale_movimento)
 		if d < best_dist:
@@ -821,93 +873,299 @@ func get_nearest_enemy_in_range() -> EnemyBase:
 
 
 func execute_quick_tactical_fire() -> void:
-	var target: EnemyBase = get_nearest_enemy_in_range()
+	if GameState.is_dialogue_open or GameState.is_menu_open or GameState.is_game_over or GameState.is_victory:
+		return
+	_update_locked_target()
+	var target: EnemyBase = locked_target if (locked_target != null and is_instance_valid(locked_target) and locked_target.hp > 0) else get_nearest_enemy_in_range()
 	if target == null:
 		EventBus.toast_message.emit("Nenhuma ameaça na sala!", Color(1.0, 0.72, 0.3))
 		return
+	locked_target = target
+	_update_locked_target()
 	execute_tactical_attack_on(target)
 
 
-func execute_tactical_attack_on(target: EnemyBase) -> void:
-	if not GameState.is_atb_ready():
+
+func execute_pem_pulse() -> void:
+	if not GameState.can_use_tech_module(30.0):
 		return
+	_update_locked_target()
+	var target: EnemyBase = locked_target if (locked_target != null and is_instance_valid(locked_target)) else get_nearest_enemy_in_range()
+	if target == null:
+		EventBus.toast_message.emit("Nenhum alvo para Pulso PEM!", Color(1.0, 0.72, 0.3))
+		return
+	GameState.tactical_action_mode = "energy_shot"
+	execute_tactical_attack_on(target)
+	GameState.tactical_action_mode = "attack"
+
+
+func execute_attachment_action() -> void:
+	if GameState.is_world_paused() or player.auto_walk_active:
+		return
+	if GameState.attachment_cooldown > 0.01:
+		EventBus.toast_message.emit("Acessório recarregando (%.1fs)..." % GameState.attachment_cooldown, Color(1.0, 0.72, 0.3))
+		return
+
+	var w: WeaponData = GameState.get_equipped_weapon()
+	var att_id: String = w.attachment_id
+	var att_info: Dictionary = BioDatabase.get_attachment_info(att_id)
+	var cd: float = float(att_info.get("cooldown", 3.0))
+
+	_update_locked_target()
+	var target: EnemyBase = locked_target if (locked_target != null and is_instance_valid(locked_target)) else get_nearest_enemy_in_range()
+	var aim_dir: Vector2 = (target.global_position - player.global_position).normalized() if target != null else player.facing_dir
+	if aim_dir.length_squared() < 0.01:
+		aim_dir = Vector2.DOWN
+	player.facing_dir = aim_dir
+	player.dir8 = player._vec_to_dir8(aim_dir)
+
+	match att_id:
+		"strobe_light":
+			# PE2 Strobe Flashlight: blinds & stuns all enemies in frontal cone without spending ammo!
+			GameState.attachment_cooldown = cd
+			AudioManager.play_sfx("atb_ready", -1.5, 0.14)
+			EventBus.screen_shake_requested.emit(3.5, 0.12)
+			for ang in [-0.36, -0.18, 0.0, 0.18, 0.36]:
+				var ray_end: Vector2 = player.global_position + aim_dir.rotated(ang) * 165.0
+				tracer_lines.append({
+					"from": player.global_position + Vector2(0, -22),
+					"to": ray_end + Vector2(0, -22),
+					"color": Color(0.92, 0.98, 1.0, 0.95),
+					"width": 3.5,
+					"ttl": 0.18,
+				})
+			var stunned_count: int = 0
+			for node in get_tree().get_nodes_in_group("enemies"):
+				var en: EnemyBase = node as EnemyBase
+				if en == null or en.hp <= 0:
+					continue
+				var rel: Vector2 = en.global_position - player.global_position
+				var dist: float = GameState.get_perspective_distance(player.global_position, en.global_position, player.y_scale_movimento)
+				if dist <= 175.0 and (dist <= 48.0 or absf(aim_dir.angle_to(rel.normalized())) <= 0.68):
+					en.apply_stun_knockdown(2.4, aim_dir * 95.0, "FLASH STUN!")
+					stunned_count += 1
+			EventBus.floating_text_requested.emit("LANTERNA FLASH!", player.global_position + Vector2(0, -58), Color(0.85, 0.98, 1.0))
+			if stunned_count > 0:
+				EventBus.toast_message.emit("Lanterna Estroboscópica: %d ameaça(s) ofuscada(s) (+25%% dano)!" % stunned_count, Color(0.65, 0.95, 1.0))
+			fx_layer.queue_redraw()
+
+		"tactical_bayonet":
+			# PE2 M9 Bayonet / Buttstock strike: physical close-quarters strike + knockback
+			GameState.attachment_cooldown = cd
+			AudioManager.play_sfx("hit_enemy", -1.5, 0.12)
+			EventBus.screen_shake_requested.emit(4.5, 0.14)
+			var slash_end: Vector2 = player.global_position + aim_dir * 78.0
+			tracer_lines.append({
+				"from": player.global_position + Vector2(0, -22),
+				"to": slash_end + Vector2(0, -22),
+				"color": Color(1.0, 0.85, 0.45, 0.95),
+				"width": 4.2,
+				"ttl": 0.14,
+			})
+			var base_melee: int = int(round(float(GameState.get_total_attack()) * 1.15))
+			var hit_any: bool = false
+			for node in get_tree().get_nodes_in_group("enemies"):
+				var en: EnemyBase = node as EnemyBase
+				if en == null or en.hp <= 0:
+					continue
+				var rel: Vector2 = en.global_position - player.global_position
+				var dist: float = GameState.get_perspective_distance(player.global_position, en.global_position, player.y_scale_movimento)
+				if dist <= 94.0 and (dist <= 44.0 or absf(aim_dir.angle_to(rel.normalized())) <= 0.78):
+					en.apply_stun_knockdown(1.4, aim_dir * 235.0, "EMPURRÃO!")
+					en.take_damage(base_melee, false, "body", false, true, " [BAIONETA]")
+					hit_any = true
+			if not hit_any:
+				EventBus.floating_text_requested.emit("GOLPE BAIONETA!", player.global_position + Vector2(0, -56), Color(1.0, 0.85, 0.4))
+			fx_layer.queue_redraw()
+
+		"laser_sight":
+			# Laser Sight Active Lock: 100% critical lock + weakpoint scan mark
+			GameState.attachment_cooldown = cd
+			GameState.laser_crit_ready = true
+			GameState.focus_charge = 100.0
+			AudioManager.play_sfx("atb_ready", -2.5, 0.06)
+			if target != null:
+				target.scanned_marked = true
+				tracer_lines.append({
+					"from": player.global_position + Vector2(0, -24),
+					"to": target.global_position + Vector2(0, -26),
+					"color": Color(1.0, 0.18, 0.25, 0.95),
+					"width": 1.8,
+					"ttl": 0.28,
+				})
+			EventBus.floating_text_requested.emit("MIRA LASER: 100% CRIT!", player.global_position + Vector2(0, -58), Color(1.0, 0.35, 0.35))
+			EventBus.player_stats_changed.emit()
+			fx_layer.queue_redraw()
+
+		"underbarrel_taser":
+			# PE2 Hammer Underbarrel Taser: consumes 14% Battery, high voltage stun + Thermal Shock combo
+			if not GameState.can_use_tech_module(14.0):
+				return
+			if target == null:
+				EventBus.toast_message.emit("Nenhum alvo para o Taser Sub-Cano!", Color(1.0, 0.7, 0.3))
+				return
+			GameState.attachment_cooldown = cd
+			GameState.consume_battery_and_add_heat(14.0, 22.0, player.global_position)
+			AudioManager.play_sfx("energy_shot", -2.0, 0.14)
+			EventBus.screen_shake_requested.emit(5.2, 0.18)
+			tracer_lines.append({
+				"from": player.global_position + Vector2(0, -24),
+				"to": target.global_position + Vector2(0, -24),
+				"color": Color(0.35, 0.95, 1.0, 1.0),
+				"width": 4.2,
+				"ttl": 0.22,
+			})
+			var taser_dmg: float = float(GameState.get_total_attack()) * 1.35
+			var tag: String = " [TASER]"
+			if target.is_chilled():
+				taser_dmg *= 1.5
+				tag = " [CHOQUE TÉRMICO +50%]"
+			target.apply_stun_knockdown(2.2, aim_dir * 120.0, "PARALISADO!")
+			target.take_damage(int(round(taser_dmg)), true, GameState.selected_boss_part, false, true, tag)
+			fx_layer.queue_redraw()
+
+		"ext_mag":
+			# Fast-Mag Eject & Instant Tactical Reload
+			GameState.attachment_cooldown = cd
+			if GameState.reload_equipped_weapon(true):
+				GameState.focus_charge = 100.0
+				EventBus.floating_text_requested.emit("FAST-MAG RELOAD!", player.global_position + Vector2(0, -58), Color(0.45, 0.95, 1.0))
+
+
+func _compute_pe2_attenuation(dist: float, max_r: float) -> float:
+	# PE2 5-band attenuation + Point-Blank bonus (<= 68 px)
+	if dist <= 68.0:
+		return 1.25 # Point-Blank bonus!
+	elif dist <= max_r * 0.65:
+		return 1.05
+	elif dist <= max_r:
+		return 1.0
+	elif dist <= max_r * 1.25:
+		return 0.82
+	elif dist <= max_r * 1.55:
+		return 0.64
+	else:
+		return 0.45
+
+
+func execute_tactical_attack_on(target: EnemyBase) -> void:
+	if target == null or not is_instance_valid(target) or target.hp <= 0:
+		return
+	var is_energy: bool = GameState.tactical_action_mode == "energy_shot"
+
+	if not is_energy:
+		if GameState.is_reloading:
+			EventBus.toast_message.emit("Aguarde a recarga terminar (%.1fs)!" % GameState.reload_timer, Color(1.0, 0.75, 0.3))
+			return
+		if GameState.weapon_cooldown > 0.02 and not GameState.is_tactical_paused:
+			return
 
 	var dist: float = GameState.get_perspective_distance(player.global_position, target.global_position, player.y_scale_movimento)
 	var max_r: float = GameState.get_current_range_px()
 	var in_range: bool = dist <= max_r
-	var falloff_mult: float = 1.0 if in_range else clampf(1.0 - ((dist - max_r) / 220.0), 0.35, 0.82)
-	var is_energy: bool = GameState.tactical_action_mode == "energy_shot"
+	var is_point_blank: bool = dist <= 68.0
+	var falloff_mult: float = _compute_pe2_attenuation(dist, max_r)
+	var shot_dir: Vector2 = (target.global_position - player.global_position).normalized()
+	if shot_dir.length_squared() > 0.01:
+		player.facing_dir = shot_dir
+		player.dir8 = player._vec_to_dir8(shot_dir)
 
 	if is_energy:
-		if GameState.pe < 30.0:
-			EventBus.toast_message.emit("PE insuficiente (precisa de 30 PE).", Color(1.0, 0.45, 0.45))
+		# CHILDREN FIRST TECH MODULE: Pulso PEM Direcional (Linear Electromagnetic Pulse)
+		if not GameState.can_use_tech_module(30.0):
 			return
-		GameState.pe -= 30.0
-		var dir: Vector2 = (target.global_position - player.global_position).normalized()
-		var beam_end: Vector2 = player.global_position + dir * (max_r + 60.0)
+		GameState.consume_battery_and_add_heat(30.0, 44.0, player.global_position)
+		var beam_end: Vector2 = player.global_position + shot_dir * (max_r + 60.0)
 		EventBus.weapon_fired.emit(player.global_position + Vector2(0, -24), beam_end + Vector2(0, -24), true)
 		EventBus.screen_shake_requested.emit(6.5, 0.2)
 
 		var hit_enemies: Array[EnemyBase] = []
 		for node in get_tree().get_nodes_in_group("enemies"):
 			var en: EnemyBase = node as EnemyBase
-			if en == null:
+			if en == null or en.hp <= 0:
 				continue
 			var rel: Vector2 = en.global_position - player.global_position
-			var proj: float = rel.dot(dir)
+			var proj: float = rel.dot(shot_dir)
 			if proj > 0.0 and proj <= max_r + 80.0:
-				var perp: float = absf(rel.cross(dir))
+				var perp: float = absf(rel.cross(shot_dir))
 				if perp <= 42.0:
 					hit_enemies.append(en)
 		hit_enemies.sort_custom(func(a: EnemyBase, b: EnemyBase) -> bool:
 			return player.global_position.distance_squared_to(a.global_position) < player.global_position.distance_squared_to(b.global_position)
 		)
-		var falloff: Array[float] = [1.0, 0.6, 0.4, 0.2]
-		var base_pwr: float = float(GameState.get_total_attack()) * 1.65
+		var falloff: Array[float] = [1.0, 0.7, 0.5, 0.35]
+		var base_pwr: float = float(GameState.get_total_attack()) * 1.68
 		for i in range(hit_enemies.size()):
 			var en: EnemyBase = hit_enemies[i]
 			var mult: float = falloff[mini(i, falloff.size() - 1)]
-			# BIO-RESONANCE COMBO: Chilled/Slowed enemy hit by Energy Shot takes +50% bonus!
+			var combo_tag: String = " [PEM]"
+			# ENGENHARIA CHILDREN FIRST: Choque Térmico (Criogenia + Pulso PEM = +50% dano + Stun!)
 			if en.is_chilled():
 				mult *= 1.5
-				EventBus.floating_text_requested.emit("BIO-RESSONÂNCIA +50%!", en.global_position + Vector2(0, -76), Color(0.45, 0.95, 1.0))
-			en.take_damage(int(round(base_pwr * mult)), i == 0, GameState.selected_boss_part)
-		GameState.consume_atb()
+				combo_tag = " [CHOQUE TÉRMICO +50%]"
+				EventBus.floating_text_requested.emit("CHOQUE TÉRMICO +50%!", en.global_position + Vector2(0, -76), Color(0.45, 0.95, 1.0))
+			en.take_damage(int(round(base_pwr * mult)), i == 0, GameState.selected_boss_part, false, true, combo_tag)
+		GameState.start_weapon_cooldown(GameState.get_equipped_weapon())
 	else:
 		var weapon: WeaponData = GameState.get_equipped_weapon()
 		if weapon.mag_current <= 0:
-			if GameState.reload_equipped_weapon():
-				GameState.consume_atb()
-				GameState.set_tactical_pause(false)
+			GameState.reload_equipped_weapon(false)
+			GameState.set_tactical_pause(false)
 			return
 		var shots: int = GameState.consume_mag_ammo(weapon.rate_of_fire)
 		if GameState.darkness_timer > 0.0 and randf() < 0.35:
 			EventBus.weapon_fired.emit(player.global_position + Vector2(0, -24), target.global_position + Vector2(24, -40), false)
 			EventBus.floating_text_requested.emit("ERROU (DARKNESS)!", target.global_position + Vector2(0, -56), Color(0.65, 0.55, 0.9))
-			GameState.consume_atb()
+			GameState.start_weapon_cooldown(weapon)
 			GameState.set_tactical_pause(false)
 			return
 
-		var crit_chance: float = 0.45 if GameState.level >= 5 else 0.15
+		var ammo_info: Dictionary = BioDatabase.get_ammo_info(weapon.loaded_ammo_type)
+		var ammo_dmg_mult: float = float(ammo_info.get("dmg_mult", 1.0))
+		var ammo_crit_bonus: float = float(ammo_info.get("crit_bonus", 0.0))
+		var ammo_stagger_chance: float = float(ammo_info.get("stagger_chance", 0.25))
+		var ammo_burn: bool = bool(ammo_info.get("burn", false))
+		var ammo_pierce_line: bool = bool(ammo_info.get("pierce_line", false))
+		var ammo_color: Color = ammo_info.get("color", Color(1.0, 0.92, 0.55, 1.0)) as Color
+
+		# PE2 Back Attack detection: shooting from behind enemy's facing direction deals +35% damage & knocks down!
+		var is_back_attack: bool = shot_dir.dot(target.get_facing_vector()) > 0.38
+		var back_mult: float = 1.35 if is_back_attack else 1.0
+
+		# PE2 Critical Focus Ring + Weapon Perks + Scanner Mark
+		var focus_ready: bool = GameState.focus_charge >= 85.0 or GameState.laser_crit_ready
+		var crit_chance: float = (0.35 if GameState.level >= 5 else 0.16) + ammo_crit_bonus
 		if weapon.perks.has("critup"):
 			crit_chance += 0.22
 		if weapon.fire_pattern == "precision":
-			crit_chance += 0.12
+			crit_chance += 0.15
+		if target.scanned_marked:
+			crit_chance += 0.20
+		if focus_ready and in_range:
+			crit_chance += 0.55
+		if GameState.laser_crit_ready:
+			crit_chance = 1.0
+			GameState.laser_crit_ready = false
 
-		# Compute total expected burst damage and divide across individual shots/pellets
-		var base_total: float = float(GameState.get_total_attack()) * 1.45 * falloff_mult
+		var base_total: float = float(GameState.get_total_attack()) * 1.45 * falloff_mult * ammo_dmg_mult * back_mult
 		if weapon.perks.has("heat"):
-			base_total *= 1.25
-		if not in_range:
-			EventBus.floating_text_requested.emit("OUT OF RANGE", target.global_position + Vector2(0, -72), Color(1.0, 0.65, 0.25))
-		var hit_part: String = GameState.selected_boss_part if in_range else "body"
+			base_total *= 1.22
 
+		var hit_tags: String = ""
+		if is_back_attack:
+			hit_tags += " [COSTAS +35%]"
+		elif is_point_blank:
+			hit_tags += " [QUEIMA-ROUPA]"
+		elif not in_range:
+			EventBus.floating_text_requested.emit("ATENUAÇÃO (DISTÂNCIA)", target.global_position + Vector2(0, -72), Color(1.0, 0.65, 0.25))
+
+		var hit_part: String = GameState.selected_boss_part if (in_range or bool(ammo_info.get("armor_pierce", false))) else "body"
 		var fam: float = GameState.get_weapon_familiarity(weapon)
-		var shot_dir: Vector2 = (target.global_position - player.global_position).normalized()
+		var pellets_override: int = int(ammo_info.get("pellets", 5))
 
-		if weapon.fire_pattern == "spread":
-			# SHOTGUN: Heavy physical recoil & wider spread when inexperienced; tightens organically with practice
-			var pellet_count: int = 5
+		if weapon.fire_pattern == "spread" and pellets_override > 1:
+			# SHOTGUN (12G Buckshot / 12G Firefly): Wide cone + heavy physical recoil + point-blank knockdown
+			var pellet_count: int = pellets_override
 			var dmg_per_pellet: int = maxi(4, int(round(base_total / float(pellet_count))))
 			AudioManager.play_weapon_sfx(weapon.id, false)
 			var recoil_push: float = lerpf(265.0, 90.0, fam)
@@ -924,17 +1182,17 @@ func execute_tactical_attack_on(target: EnemyBase) -> void:
 				tracer_lines.append({
 					"from": player.global_position + Vector2(0, -24),
 					"to": end_p + Vector2(0, -24),
-					"color": Color(1.0, 0.65, 0.22, 1.0),
+					"color": ammo_color,
 					"width": 2.8,
 					"ttl": 0.18,
 				})
 				for node in get_tree().get_nodes_in_group("enemies"):
 					var en: EnemyBase = node as EnemyBase
-					if en == null:
+					if en == null or en.hp <= 0:
 						continue
 					var rel: Vector2 = en.global_position - player.global_position
 					var pdist: float = GameState.get_perspective_distance(player.global_position, en.global_position, player.y_scale_movimento)
-					if pdist <= max_r + 36.0 and absf(pdir.angle_to(rel.normalized())) <= 0.19:
+					if pdist <= max_r + 36.0 and absf(pdir.angle_to(rel.normalized())) <= 0.20:
 						enemies_hit[en] = int(enemies_hit.get(en, 0)) + 1
 			if enemies_hit.is_empty():
 				enemies_hit[target] = 3
@@ -944,30 +1202,35 @@ func execute_tactical_attack_on(target: EnemyBase) -> void:
 					var pellets_landed: int = int(enemies_hit[en_key])
 					var is_c: bool = in_range and (randf() < crit_chance)
 					var total_en_dmg: int = int(round(float(dmg_per_pellet * pellets_landed) * (1.45 if is_c else 1.0)))
-					en.take_damage(total_en_dmg, is_c, hit_part)
+					var stagger_hit: bool = is_point_blank or is_back_attack or (randf() < ammo_stagger_chance)
+					if is_point_blank:
+						en.apply_stun_knockdown(1.1, shot_dir * 165.0)
+					en.take_damage(total_en_dmg, is_c, hit_part, false, stagger_hit, hit_tags)
 					if is_instance_valid(en) and en.hp > 0:
+						if ammo_burn:
+							en.apply_burn(5.0)
 						en.apply_weapon_perks(weapon.perks)
 			GameState.record_weapon_fire(weapon)
 			fx_layer.queue_redraw()
 		else:
-			# SEQUENTIAL SHOTS (SMG 5x auto / M93R 3x burst / Rifle 2x precision / Pistol 2x semi)
-			var num_bullets: int = maxi(1, shots)
+			# SEQUENTIAL SHOTS (SMG 5x / M93R 3x / Rifle 2x / Pistol 2x / 12G R.Slug single heavy slug)
+			var num_bullets: int = 1 if weapon.loaded_ammo_type == "12g_rslug" else maxi(1, shots)
 			var per_bullet_base: float = base_total / float(num_bullets)
-			var tracer_col: Color = Color(1.0, 0.92, 0.55, 1.0)
-			if weapon.perks.has("frost"):
+			var tracer_col: Color = ammo_color
+			if weapon.perks.has("frost") and weapon.loaded_ammo_type == "9mm_pb":
 				tracer_col = Color(0.45, 0.9, 1.0, 1.0)
-			elif weapon.perks.has("acid"):
+			elif weapon.perks.has("acid") and weapon.loaded_ammo_type == "9mm_pb":
 				tracer_col = Color(0.6, 1.0, 0.35, 1.0)
-			elif weapon.fire_pattern == "precision":
-				tracer_col = Color(1.0, 0.98, 0.85, 1.0)
 
-			# Cadence steadies slightly (~18%) and spread tightens organically as Elisabeth gets used to the gun
-			var interval: float = maxf(0.055, weapon.shot_interval * lerpf(1.0, 0.82, fam))
-			var base_jit: float = 16.0 if weapon.fire_pattern == "auto" else (8.0 if weapon.fire_pattern == "burst" else 4.0)
-			var jit: float = base_jit * lerpf(1.25, 0.65, fam)
+			var interval: float = maxf(0.05, weapon.shot_interval * lerpf(1.0, 0.82, fam))
+			var base_jit: float = 15.0 if weapon.fire_pattern == "auto" else (7.0 if weapon.fire_pattern == "burst" else 3.0)
+			var jit: float = base_jit * lerpf(1.25, 0.60, fam)
 			var per_recoil: float = 0.0
 			var per_rec_t: float = 0.0
-			if weapon.fire_pattern == "precision":
+			if weapon.loaded_ammo_type == "12g_rslug":
+				per_recoil = lerpf(240.0, 85.0, fam)
+				per_rec_t = lerpf(0.28, 0.09, fam)
+			elif weapon.fire_pattern == "precision":
 				per_recoil = lerpf(115.0, 40.0, fam)
 				per_rec_t = lerpf(0.16, 0.05, fam)
 			elif weapon.fire_pattern == "auto":
@@ -975,8 +1238,9 @@ func execute_tactical_attack_on(target: EnemyBase) -> void:
 				per_rec_t = lerpf(0.06, 0.02, fam)
 
 			for b_i in range(num_bullets):
-				var is_c: bool = in_range and (randf() < crit_chance)
+				var is_c: bool = (in_range or bool(ammo_info.get("armor_pierce", false))) and (randf() < crit_chance)
 				var b_dmg: int = maxi(3, int(round(per_bullet_base * (1.45 if is_c else 1.0))))
+				var stagger_hit: bool = is_back_attack or (randf() < ammo_stagger_chance)
 				var bullet_data: Dictionary = {
 					"delay": float(b_i) * interval,
 					"target": target,
@@ -986,11 +1250,16 @@ func execute_tactical_attack_on(target: EnemyBase) -> void:
 					"perks": weapon.perks,
 					"weapon_id": weapon.id,
 					"color": tracer_col,
-					"width": 2.2 if weapon.fire_pattern == "precision" else 2.5,
+					"width": 3.8 if weapon.loaded_ammo_type == "12g_rslug" else (2.3 if weapon.fire_pattern == "precision" else 2.5),
 					"jitter": jit,
 					"recoil_push": per_recoil,
 					"recoil_rec": per_rec_t,
 					"apply_perks": b_i == num_bullets - 1,
+					"force_stagger": stagger_hit,
+					"bonus_tag": hit_tags if b_i == 0 else "",
+					"burn": ammo_burn,
+					"pierce_line": ammo_pierce_line,
+					"push_back": 150.0 if weapon.loaded_ammo_type == "12g_rslug" else (75.0 if weapon.loaded_ammo_type == "9mm_hydra" else 0.0),
 				}
 				if b_i == 0:
 					_execute_single_queued_bullet(bullet_data)
@@ -998,13 +1267,12 @@ func execute_tactical_attack_on(target: EnemyBase) -> void:
 					pending_burst_shots.append(bullet_data)
 			GameState.record_weapon_fire(weapon)
 
-		GameState.consume_atb()
-		if weapon.perks.has("2comm"):
-			GameState.atb = 45.0
-			EventBus.floating_text_requested.emit("2x COMMAND!", player.global_position + Vector2(0, -60), Color(1.0, 0.85, 0.3))
-			EventBus.player_stats_changed.emit()
+		# Firing resets Critical Focus Ring so steady shots are rewarded over blind button mashing
+		GameState.focus_charge = 25.0 if weapon.perks.has("quickdraw") else 10.0
+		GameState.start_weapon_cooldown(weapon)
 
-	GameState.set_tactical_pause(false)
+	if GameState.is_tactical_paused:
+		GameState.set_tactical_pause(false)
 
 
 func _execute_single_queued_bullet(shot: Dictionary) -> void:
@@ -1013,12 +1281,15 @@ func _execute_single_queued_bullet(shot: Dictionary) -> void:
 		return
 	var target: EnemyBase = target_var as EnemyBase
 	if target == null or target.hp <= 0:
-		return
+		# PE2 Autofire: automatically switch queued burst bullets to nearest remaining enemy if primary died mid-burst!
+		target = get_nearest_enemy_in_range()
+		if target == null:
+			return
 	var jit: float = float(shot.get("jitter", 5.0))
 	var offset := Vector2(randf_range(-jit, jit), randf_range(-jit, jit))
+	var sdir: Vector2 = (target.global_position - player.global_position).normalized()
 	var rec_push: float = float(shot.get("recoil_push", 0.0))
 	if rec_push > 0.0:
-		var sdir: Vector2 = (target.global_position - player.global_position).normalized()
 		player.apply_recoil(sdir, rec_push, float(shot.get("recoil_rec", 0.04)))
 	AudioManager.play_weapon_sfx(str(shot.get("weapon_id", "m93r")), false)
 	EventBus.screen_shake_requested.emit(2.6, 0.08)
@@ -1029,110 +1300,131 @@ func _execute_single_queued_bullet(shot: Dictionary) -> void:
 		"width": float(shot.get("width", 2.4)),
 		"ttl": 0.12,
 	})
-	target.take_damage(int(shot["damage"]), bool(shot["is_crit"]), str(shot["hit_part"]))
-	if bool(shot.get("apply_perks", false)) and is_instance_valid(target) and target.hp > 0:
-		target.apply_weapon_perks(shot["perks"] as PackedStringArray)
+	var push_back: float = float(shot.get("push_back", 0.0))
+	if push_back > 0.0 and bool(shot.get("force_stagger", false)):
+		target.apply_stun_knockdown(0.85, sdir * push_back)
+	target.take_damage(
+		int(shot["damage"]),
+		bool(shot["is_crit"]),
+		str(shot["hit_part"]),
+		false,
+		bool(shot.get("force_stagger", false)),
+		str(shot.get("bonus_tag", ""))
+	)
+	if is_instance_valid(target) and target.hp > 0:
+		if bool(shot.get("burn", false)):
+			target.apply_burn(5.0)
+		if bool(shot.get("apply_perks", false)):
+			target.apply_weapon_perks(shot["perks"] as PackedStringArray)
+
+	# 5.56mm Tungsten AP: Pierces through the primary target to hit enemies behind in line!
+	if bool(shot.get("pierce_line", false)):
+		for node in get_tree().get_nodes_in_group("enemies"):
+			var other: EnemyBase = node as EnemyBase
+			if other == null or other == target or other.hp <= 0:
+				continue
+			var rel: Vector2 = other.global_position - player.global_position
+			var proj: float = rel.dot(sdir)
+			if proj > 20.0 and proj <= GameState.get_current_range_px() + 60.0 and absf(rel.cross(sdir)) <= 32.0:
+				other.take_damage(int(round(float(shot["damage"]) * 0.72)), bool(shot["is_crit"]), "body", false, true, " [AP PERFUROU]")
 	fx_layer.queue_redraw()
 
 
 func cast_detox() -> void:
-	if GameState.pe < 20.0:
-		EventBus.toast_message.emit("PE insuficiente para DETOX (20 PE).", Color(1.0, 0.5, 0.5))
+	if not GameState.can_use_tech_module(20.0):
 		return
-	GameState.pe -= 20.0
+	GameState.consume_battery_and_add_heat(20.0, 28.0, player.global_position)
 	AudioManager.play_sfx("heal", -2.5, 0.08)
 	GameState.purify_statuses(player.global_position)
 	GameState.set_tactical_pause(false)
 
 
 func cast_heal() -> void:
-	if GameState.pe < 30.0:
-		EventBus.toast_message.emit("PE insuficiente para HEAL (30 PE).", Color(1.0, 0.5, 0.5))
+	if not GameState.can_use_tech_module(30.0):
 		return
-	GameState.pe -= 30.0
+	GameState.consume_battery_and_add_heat(30.0, 38.0, player.global_position)
 	AudioManager.play_sfx("heal", -2.5, 0.02)
-	var heal_amt: int = 85 + GameState.level * 15
+	var heal_amt: int = 95 + GameState.level * 16
 	GameState.heal_player(heal_amt, player.global_position)
 	GameState.set_tactical_pause(false)
 
 
 func cast_haste() -> void:
-	if GameState.pe < 25.0:
-		EventBus.toast_message.emit("PE insuficiente para HASTE (25 PE).", Color(1.0, 0.5, 0.5))
+	if not GameState.can_use_tech_module(25.0):
 		return
-	GameState.pe -= 25.0
+	GameState.consume_battery_and_add_heat(25.0, 35.0, player.global_position)
 	AudioManager.play_sfx("haste", -2.5, 0.02)
 	GameState.haste_timer = 18.0
-	EventBus.floating_text_requested.emit("HASTE!", player.global_position + Vector2(0, -54), Color(0.4, 0.95, 1.0))
-	EventBus.toast_message.emit("HASTE ativo: ATB e velocidade aumentados!", Color(0.4, 0.95, 1.0))
+	EventBus.floating_text_requested.emit("ADRENALINA ATIVA!", player.global_position + Vector2(0, -54), Color(0.4, 0.95, 1.0))
+	EventBus.toast_message.emit("Estimulante Adrenal: velocidade, mira e recarga aceleradas!", Color(0.4, 0.95, 1.0))
 	GameState.set_tactical_pause(false)
 
 
 func cast_barrier() -> void:
-	if GameState.pe < 35.0:
-		EventBus.toast_message.emit("PE insuficiente para BARRIER (35 PE).", Color(1.0, 0.5, 0.5))
+	if not GameState.can_use_tech_module(35.0):
 		return
-	GameState.pe -= 35.0
+	GameState.consume_battery_and_add_heat(35.0, 42.0, player.global_position)
 	AudioManager.play_sfx("heal", -3.0, 0.06)
 	GameState.barrier_timer = 20.0
-	EventBus.floating_text_requested.emit("BARRIER (-35% DANO)", player.global_position + Vector2(0, -54), Color(0.35, 0.95, 0.85))
-	EventBus.toast_message.emit("BARRIER ativo: -35% de dano recebido por 20s!", Color(0.35, 0.95, 0.85))
+	EventBus.floating_text_requested.emit("CAMPO DEFLETOR (-35%)", player.global_position + Vector2(0, -54), Color(0.35, 0.95, 0.85))
+	EventBus.toast_message.emit("Campo Defletor ativo: -35% de dano recebido por 20s!", Color(0.35, 0.95, 0.85))
 	GameState.set_tactical_pause(false)
 
 
 func cast_slow() -> void:
-	if GameState.pe < 30.0:
-		EventBus.toast_message.emit("PE insuficiente para SLOW (30 PE).", Color(1.0, 0.5, 0.5))
+	if not GameState.can_use_tech_module(30.0):
 		return
-	GameState.pe -= 30.0
+	GameState.consume_battery_and_add_heat(30.0, 40.0, player.global_position)
 	AudioManager.play_sfx("tactical_open", -2.5, 0.08)
 	GameState.slow_timer = 14.0
-	EventBus.floating_text_requested.emit("SLOW!", player.global_position + Vector2(0, -54), Color(0.55, 0.78, 1.0))
-	EventBus.toast_message.emit("SLOW ativo: inimigos 50% mais lentos por 14s!", Color(0.55, 0.78, 1.0))
+	EventBus.floating_text_requested.emit("EMISSOR CRIOGÊNICO!", player.global_position + Vector2(0, -54), Color(0.55, 0.78, 1.0))
+	EventBus.toast_message.emit("Emissor Criogênico: inimigos 50% mais lentos e vulneráveis a Choque Térmico!", Color(0.55, 0.78, 1.0))
 	GameState.set_tactical_pause(false)
 
 
 func cast_scan() -> void:
-	if GameState.pe < 15.0:
-		EventBus.toast_message.emit("PE insuficiente para SCAN (15 PE).", Color(1.0, 0.5, 0.5))
+	if not GameState.can_use_tech_module(15.0):
 		return
-	var target: EnemyBase = get_nearest_enemy_in_range()
-	if target == null:
-		var all_en: Array[Node] = get_tree().get_nodes_in_group("enemies")
-		if not all_en.is_empty():
-			target = all_en[0] as EnemyBase
+	_update_locked_target()
+	var target: EnemyBase = locked_target if (locked_target != null and is_instance_valid(locked_target)) else get_nearest_enemy_in_range()
 	if target == null:
 		EventBus.toast_message.emit("Nenhuma ameaça detectada nesta sala.", Color(0.7, 0.85, 1.0))
 		return
-	GameState.pe -= 15.0
+	GameState.consume_battery_and_add_heat(15.0, 20.0, player.global_position)
+	for node in get_tree().get_nodes_in_group("enemies"):
+		var en: EnemyBase = node as EnemyBase
+		if en != null:
+			en.scanned_marked = true
+	GameState.focus_charge = 100.0
 	AudioManager.play_sfx("atb_ready", -3.0, 0.0)
-	EventBus.floating_text_requested.emit("SCAN: %d/%d HP" % [target.hp, target.max_hp], target.global_position + Vector2(0, -64), Color(0.45, 0.95, 1.0))
-	EventBus.toast_message.emit("SCAN — %s | HP: %d/%d | ATK: %d" % [target.enemy_name, target.hp, target.max_hp, target.attack_damage], Color(0.45, 0.95, 1.0))
+	EventBus.floating_text_requested.emit("SCAN: %d/%d HP (+20%% CRIT)" % [target.hp, target.max_hp], target.global_position + Vector2(0, -64), Color(0.45, 0.95, 1.0))
+	EventBus.toast_message.emit("Scanner Biométrico — %s | HP: %d/%d | Alvos marcados (+20%% Crítico)!" % [target.enemy_name, target.hp, target.max_hp], Color(0.45, 0.95, 1.0))
 	GameState.set_tactical_pause(false)
 
 
 func cast_liberate() -> void:
-	if GameState.pe < 80.0:
-		EventBus.toast_message.emit("PE insuficiente para LIBERATE (80 PE).", Color(1.0, 0.5, 0.5))
+	if not GameState.can_use_tech_module(75.0):
 		return
-	var max_r: float = GameState.get_current_range_px() + 110.0
+	var max_r: float = GameState.get_current_range_px() + 120.0
 	var targets: Array[EnemyBase] = []
 	for node in get_tree().get_nodes_in_group("enemies"):
 		var en: EnemyBase = node as EnemyBase
-		if en != null and GameState.get_perspective_distance(player.global_position, en.global_position, player.y_scale_movimento) <= max_r:
+		if en != null and en.hp > 0 and GameState.get_perspective_distance(player.global_position, en.global_position, player.y_scale_movimento) <= max_r:
 			targets.append(en)
 	if targets.is_empty():
-		EventBus.toast_message.emit("Nenhum alvo próximo para LIBERATE!", Color(1.0, 0.7, 0.3))
+		EventBus.toast_message.emit("Nenhum alvo próximo para Descarga de Capacitância Total!", Color(1.0, 0.7, 0.3))
 		return
-	GameState.pe -= 80.0
+	# Full Capacitance Discharge triggers immediate thermal overheat after firing!
+	GameState.consume_battery_and_add_heat(75.0, 100.0, player.global_position)
 	AudioManager.play_sfx("energy_shot", -0.5, 0.05)
 	EventBus.screen_shake_requested.emit(10.0, 0.4)
-	EventBus.floating_text_requested.emit("LIBERATE!!", player.global_position + Vector2(0, -64), Color(1.0, 0.45, 1.0))
+	EventBus.floating_text_requested.emit("DESCARGA TOTAL PEM!!", player.global_position + Vector2(0, -64), Color(0.35, 0.95, 1.0))
 	var dmg: int = int(round(float(GameState.get_total_attack()) * 3.1))
 	for en in targets:
+		var push_dir: Vector2 = (en.global_position - player.global_position).normalized()
 		EventBus.weapon_fired.emit(player.global_position + Vector2(0, -24), en.global_position + Vector2(0, -24), true)
-		en.take_damage(dmg, true)
-	GameState.consume_atb()
+		en.apply_stun_knockdown(2.5, push_dir * 200.0, "EMP KNOCKDOWN!")
+		en.take_damage(dmg, true, GameState.selected_boss_part, false, true, " [DESCARGA TOTAL]")
 	GameState.set_tactical_pause(false)
 
 
@@ -1147,7 +1439,7 @@ func _on_weapon_fired(from_pos: Vector2, to_pos: Vector2, is_energy_shot: bool) 
 	tracer_lines.append({
 		"from": from_pos,
 		"to": to_pos,
-		"color": Color(0.88, 0.35, 1.0, 1.0) if is_energy_shot else Color(1.0, 0.92, 0.55, 1.0),
+		"color": Color(0.35, 0.92, 1.0, 1.0) if is_energy_shot else Color(1.0, 0.92, 0.55, 1.0),
 		"width": 5.5 if is_energy_shot else 2.5,
 		"ttl": 0.24 if is_energy_shot else 0.14,
 	})
@@ -1177,30 +1469,43 @@ func _on_enemy_projectile_spawned(origin: Vector2, dir: Vector2, damage: int, st
 func _on_enemy_defeated(e_name: String, exp_r: int, bp_r: int, pos: Vector2) -> void:
 	EventBus.toast_message.emit("%s eliminado! +%d EXP / +%d BP" % [e_name, exp_r, bp_r], Color(0.55, 1.0, 0.72))
 
-	# 60% chance to drop a glowing supply pickup on defeat (logical pixels)
-	if randf() < 0.60:
+	# 65% chance to drop a glowing supply pickup on defeat (including PE2 Special Ammo & Tools!)
+	if randf() < 0.65:
 		var drop_pos: Array = [pos.x, pos.y]
 		var drop_id: String = "drop_%d_%d" % [int(pos.x), Time.get_ticks_msec()]
 		var roll: float = randf()
 		if roll < 0.55:
-			var cal: String = GameState.get_equipped_weapon().caliber
+			var special_pool: Array[Array] = [
+				["9mm_hydra", 16, "9mm Hydra", Color(0.35, 0.92, 1.0)],
+				["9mm_spartan", 12, "9mm Spartan", Color(1.0, 0.45, 0.35)],
+				["12g_firefly", 8, "12G Firefly (Incendiária)", Color(1.0, 0.38, 0.15)],
+				["12g_rslug", 6, "12G R.Slug (Balote)", Color(1.0, 0.92, 0.35)],
+				["556_ap", 14, "5.56mm Tungsten AP", Color(0.55, 0.98, 1.0)],
+			]
+			var pick: Array = special_pool[randi() % special_pool.size()]
 			active_pickups.append({
 				"id": drop_id, "pos": drop_pos, "raio": 34.0, "kind": "supply",
-				"label": "Pegar Drop: Munição %s" % cal,
-				"ammo_caliber": cal, "ammo_amount": 18,
-				"color": Color(1.0, 0.85, 0.25),
+				"label": "Pegar Drop: %s" % str(pick[2]),
+				"ammo_type": str(pick[0]), "ammo_amount": int(pick[1]),
+				"color": pick[3] as Color,
 			})
-		elif roll < 0.85:
+		elif roll < 0.80:
 			active_pickups.append({
 				"id": drop_id, "pos": drop_pos, "raio": 34.0, "kind": "supply",
 				"label": "Pegar Drop: Medkit",
 				"medkits": 1, "color": Color(0.35, 1.0, 0.6),
 			})
-		else:
+		elif roll < 0.93:
 			active_pickups.append({
 				"id": drop_id, "pos": drop_pos, "raio": 34.0, "kind": "supply",
 				"label": "Pegar Drop: Weapon Tool",
 				"tools": 1, "color": Color(0.95, 0.68, 0.25),
+			})
+		else:
+			active_pickups.append({
+				"id": drop_id, "pos": drop_pos, "raio": 34.0, "kind": "supply",
+				"label": "Pegar Drop Raro: SuperTool (PE1)",
+				"super_tools": 1, "color": Color(1.0, 0.45, 0.95),
 			})
 
 	call_deferred("_check_room_cleared")
@@ -1209,12 +1514,17 @@ func _on_enemy_defeated(e_name: String, exp_r: int, bp_r: int, pos: Vector2) -> 
 func _check_room_cleared() -> void:
 	if get_tree().get_nodes_in_group("enemies").is_empty():
 		AudioManager.set_combat_music(false)
-		EventBus.toast_message.emit("AFTERMATH: Área limpa! +15 BP bônus de sobrevivência.", Color(0.35, 1.0, 0.72))
 		GameState.bp += 15
+		# PE2 Post-Battle MP/Battery recovery + Thermal cooldown
+		GameState.pe = minf(GameState.max_pe, GameState.pe + 25.0)
+		GameState.battery_heat = 0.0
+		GameState.battery_overheat_timer = 0.0
+		EventBus.toast_message.emit("AFTERMATH: Área limpa! +15 BP e +25% Bateria recuperada.", Color(0.35, 1.0, 0.72))
 		EventBus.player_stats_changed.emit()
 		if GameState.current_room_id == "main_hall" and GameState.defeated_enemy_keys.has("main_hall_boss") and not pending_victory_after_dialogue and not GameState.is_victory:
 			pending_victory_after_dialogue = true
 			call_deferred("_trigger_dialogue_by_id", "prologue_victory")
+
 
 
 func _on_dialogue_finished() -> void:

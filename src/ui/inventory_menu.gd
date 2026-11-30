@@ -214,7 +214,7 @@ func _build_inventory_tab() -> void:
 	sidebar.add_theme_constant_override("separation", 6)
 	top_hbox.add_child(sidebar)
 
-	for pair in [["item", "ITEM"], ["pe", "BIO-\nENERGY"], ["gun", "GUN"], ["armor", "ARMOR"], ["bp", "BP"]]:
+	for pair in [["item", "ITEM"], ["pe", "TECH\nMODS"], ["gun", "GUN"], ["armor", "ARMOR"], ["bp", "BP"]]:
 		var cid: String = str(pair[0])
 		var btn := Button.new()
 		btn.custom_minimum_size = Vector2(56, 46)
@@ -293,7 +293,7 @@ func _build_inventory_tab() -> void:
 		)
 		rows_vbox.add_child(row_btn)
 
-	# 3. Auxiliary right column inside Inventory (ACTIVE EQUIPMENT + BIO-ENERGY STATUS)
+	# 3. Auxiliary right column inside Inventory (ACTIVE EQUIPMENT + CHILDREN FIRST TECH STATUS)
 	var aux_vbox := VBoxContainer.new()
 	aux_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	aux_vbox.size_flags_stretch_ratio = 0.85
@@ -318,12 +318,24 @@ func _build_inventory_tab() -> void:
 
 	var w: WeaponData = GameState.get_equipped_weapon()
 	var a: ArmorData = GameState.get_equipped_armor()
-	eq_vb.add_child(_make_equip_mini_card(w.icon_path, w.display_name, "%s (%d)" % [w.caliber, GameState.get_current_ammo()], Color(0.98, 0.78, 0.22)))
-	eq_vb.add_child(_make_equip_mini_card(a.icon_path, a.display_name, "Biophysical Def +%d" % a.defense_bonus, Color(0.25, 0.92, 0.6)))
+	var w_ammo: Dictionary = BioDatabase.get_ammo_info(w.loaded_ammo_type)
+	var w_att: Dictionary = BioDatabase.get_attachment_info(w.attachment_id)
+	eq_vb.add_child(_make_equip_mini_card(
+		w.icon_path,
+		w.display_name,
+		"%s (%d/%d) | Slot: %s" % [str(w_ammo.get("short_name", w.caliber)), w.mag_current, w.capacity, str(w_att.get("short_name", ""))],
+		Color(0.98, 0.78, 0.22)
+	))
+	eq_vb.add_child(_make_equip_mini_card(
+		a.icon_path,
+		a.display_name,
+		"DEF +%d | Dissipação +%d" % [a.defense_bonus, a.pe_defense_bonus],
+		Color(0.25, 0.92, 0.6)
+	))
 
-	# Bio-Energy Status 2x2 Card
+	# Children First Battery & Thermal Status 2x2 Card
 	var bio_panel := PanelContainer.new()
-	bio_panel.add_theme_stylebox_override("panel", _make_box(Color(0.04, 0.03, 0.07, 0.85), Color(0.32, 0.2, 0.45, 0.8), 1, 6, 8, 6))
+	bio_panel.add_theme_stylebox_override("panel", _make_box(Color(0.03, 0.05, 0.08, 0.85), Color(0.18, 0.45, 0.62, 0.85), 1, 6, 8, 6))
 	aux_vbox.add_child(bio_panel)
 
 	var bio_vb := VBoxContainer.new()
@@ -331,9 +343,9 @@ func _build_inventory_tab() -> void:
 	bio_panel.add_child(bio_vb)
 
 	var bio_title := Label.new()
-	bio_title.text = "BIO-ENERGY STATUS"
+	bio_title.text = "CHILDREN FIRST TECH"
 	bio_title.add_theme_font_size_override("font_size", 10)
-	bio_title.modulate = Color(0.82, 0.55, 1.0)
+	bio_title.modulate = Color(0.35, 0.92, 1.0)
 	bio_vb.add_child(bio_title)
 
 	var bio_grid := GridContainer.new()
@@ -341,10 +353,10 @@ func _build_inventory_tab() -> void:
 	bio_grid.add_theme_constant_override("h_separation", 4)
 	bio_grid.add_theme_constant_override("v_separation", 4)
 	for elem in [
-		["FIRE  LV.%d" % GameState.level, Color(0.95, 0.3, 0.35), Color(0.22, 0.05, 0.07, 0.85)],
-		["WIND  LV.%d" % GameState.level, Color(0.25, 0.92, 0.65), Color(0.05, 0.18, 0.14, 0.85)],
-		["WATER LV.%d" % GameState.level, Color(0.35, 0.72, 1.0), Color(0.05, 0.12, 0.24, 0.85)],
-		["EARTH LV.%d" % GameState.level, Color(0.95, 0.65, 0.22), Color(0.2, 0.12, 0.04, 0.85)],
+		["BAT  %d%%" % int(GameState.pe), Color(0.25, 0.92, 1.0), Color(0.04, 0.14, 0.22, 0.85)],
+		["HEAT %d%%" % int(GameState.battery_heat), Color(1.0, 0.48, 0.22), Color(0.22, 0.08, 0.04, 0.85)],
+		["TOOLS  %d" % GameState.tools, Color(0.95, 0.78, 0.25), Color(0.18, 0.14, 0.04, 0.85)],
+		["S-TOOL %d" % GameState.super_tools, Color(0.92, 0.52, 1.0), Color(0.18, 0.06, 0.22, 0.85)],
 	]:
 		var ep := PanelContainer.new()
 		ep.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -357,7 +369,7 @@ func _build_inventory_tab() -> void:
 		bio_grid.add_child(ep)
 	bio_vb.add_child(bio_grid)
 
-	# 4. Bottom Selected Item Detail Bar (Icon + Description + USE/TUNE/EXAMINE buttons)
+	# 4. Bottom Selected Item Detail Bar (Icon + Description + USE/TUNE/SLOT buttons)
 	var detail_panel := PanelContainer.new()
 	detail_panel.custom_minimum_size = Vector2(0, 86)
 	detail_panel.add_theme_stylebox_override("panel", _make_box(Color(0.03, 0.04, 0.06, 0.9), Color(0.22, 0.26, 0.32, 0.85), 1, 6, 8, 6))
@@ -403,32 +415,59 @@ func _build_inventory_tab() -> void:
 		det_hb.add_child(act_grid)
 
 		var btn_primary := Button.new()
-		btn_primary.custom_minimum_size = Vector2(92, 30)
-		btn_primary.add_theme_font_size_override("font_size", 11)
-		btn_primary.text = "EQUIP" if inv_category in ["gun", "armor"] else "USE"
-		if bool(cur.get("equipped", false)):
-			btn_primary.text = "EQUIPPED"
-			btn_primary.disabled = true
+		btn_primary.custom_minimum_size = Vector2(96, 30)
+		btn_primary.add_theme_font_size_override("font_size", 10)
+		if inv_category == "gun":
+			if bool(cur.get("equipped", false)):
+				btn_primary.text = "TROCAR MUN"
+			else:
+				btn_primary.text = "EQUIPAR"
+		elif inv_category == "armor":
+			btn_primary.text = "EQUIPADO" if bool(cur.get("equipped", false)) else "EQUIPAR"
+			btn_primary.disabled = bool(cur.get("equipped", false))
+		else:
+			btn_primary.text = "USAR / CARREG"
 		_style_button(btn_primary, Color(0.06, 0.55, 0.72, 0.95), Color(0.2, 0.92, 1.0, 1.0), Color.WHITE, 1, 4)
 		btn_primary.pressed.connect(func() -> void: _execute_inventory_primary(cur))
 		act_grid.add_child(btn_primary)
 
 		var btn_sec := Button.new()
-		btn_sec.custom_minimum_size = Vector2(92, 30)
-		btn_sec.add_theme_font_size_override("font_size", 11)
+		btn_sec.custom_minimum_size = Vector2(96, 30)
+		btn_sec.add_theme_font_size_override("font_size", 10)
 		if inv_category == "gun":
-			btn_sec.text = "TUNE (1 Tool)"
-			btn_sec.disabled = GameState.tools <= 0 or bool(cur.get("equipped", false))
+			if bool(cur.get("equipped", false)):
+				btn_sec.text = "SLOT ACESSÓRIO"
+				_style_button(btn_sec, Color(0.12, 0.28, 0.38, 0.95), Color(0.35, 0.88, 1.0, 0.95), Color(0.75, 0.96, 1.0), 1, 4)
+				btn_sec.pressed.connect(func() -> void:
+					feedback_msg = GameState.cycle_weapon_attachment(int(cur.get("index", 0)))
+					_refresh()
+				)
+			else:
+				var use_st: bool = GameState.super_tools > 0
+				btn_sec.text = "S-TUNE (Keep)" if use_st else "TUNE (1 Tool)"
+				btn_sec.disabled = (GameState.tools <= 0 and GameState.super_tools <= 0)
+				_style_button(btn_sec, Color(0.35, 0.25, 0.06, 0.9), Color(0.95, 0.75, 0.2, 0.9), Color(1.0, 0.9, 0.5), 1, 4)
+				btn_sec.pressed.connect(func() -> void:
+					var donor_idx: int = int(cur.get("index", -1))
+					if donor_idx >= 0:
+						feedback_msg = GameState.tune_weapon(GameState.equipped_weapon_index, donor_idx, use_st)
+						selected_row_index = GameState.equipped_weapon_index
+						_refresh()
+				)
+		elif inv_category == "armor" and not bool(cur.get("equipped", false)):
+			var use_st_a: bool = GameState.super_tools > 0
+			btn_sec.text = "S-TUNE ARMOR" if use_st_a else "TUNE ARMOR"
+			btn_sec.disabled = (GameState.tools <= 0 and GameState.super_tools <= 0)
 			_style_button(btn_sec, Color(0.35, 0.25, 0.06, 0.9), Color(0.95, 0.75, 0.2, 0.9), Color(1.0, 0.9, 0.5), 1, 4)
 			btn_sec.pressed.connect(func() -> void:
-				var donor_idx: int = int(cur.get("index", -1))
-				if donor_idx >= 0:
-					feedback_msg = GameState.tune_weapon(GameState.equipped_weapon_index, donor_idx)
-					selected_row_index = GameState.equipped_weapon_index
+				var donor_idx_a: int = int(cur.get("index", -1))
+				if donor_idx_a >= 0:
+					feedback_msg = GameState.tune_armor(GameState.equipped_armor_index, donor_idx_a, use_st_a)
+					selected_row_index = GameState.equipped_armor_index
 					_refresh()
 			)
 		else:
-			btn_sec.text = "EXAMINE"
+			btn_sec.text = "EXAMINAR"
 			_style_button(btn_sec, Color(0.12, 0.14, 0.18, 0.9), Color(0.32, 0.36, 0.44, 0.9), Color.WHITE, 1, 4)
 			btn_sec.pressed.connect(func() -> void:
 				feedback_msg = "%s: %s" % [str(cur["name"]), str(cur.get("desc", ""))]
@@ -470,42 +509,50 @@ func _get_inventory_rows() -> Array[Dictionary]:
 	if inv_category == "gun":
 		for i in range(GameState.weapons.size()):
 			var w: WeaponData = GameState.weapons[i]
+			var ainfo: Dictionary = BioDatabase.get_ammo_info(w.loaded_ammo_type)
+			var attinfo: Dictionary = BioDatabase.get_attachment_info(w.attachment_id)
+			var perks_str: String = ", ".join(w.perks) if not w.perks.is_empty() else "Nenhum"
 			rows.append({
 				"kind": "gun",
 				"index": i,
-				"name": w.display_name,
-				"type": "WEAPON",
-				"qty": 1,
+				"name": "%s [%s]" % [w.display_name, str(ainfo.get("short_name", w.caliber))],
+				"type": str(attinfo.get("short_name", "GUN")),
+				"qty": w.mag_current,
 				"bp": w.attack_bonus * 15,
 				"equipped": i == GameState.equipped_weapon_index,
 				"icon": w.icon_path,
-				"desc": w.description,
-				"stats": "Caliber: %s | Cap: %d | Range: %dpx | Rate: %dx | ATK: +%d" % [w.caliber, w.capacity, int(w.range_px), w.rate_of_fire, w.attack_bonus],
+				"desc": "%s | Slot Físico: %s" % [w.description, str(attinfo.get("name", ""))],
+				"stats": "Mun: %s (%d/%d) | RNG: %dpx | RoF: %dx | ATK: +%d | Perks (%d/%d): %s" % [
+					str(ainfo.get("name", w.caliber)), w.mag_current, w.capacity, int(w.range_px), w.rate_of_fire, w.attack_bonus, w.perks.size(), w.max_perks, perks_str
+				],
 			})
 	elif inv_category == "armor":
 		for i in range(GameState.armors.size()):
 			var a: ArmorData = GameState.armors[i]
+			var aperks_str: String = ", ".join(a.perks) if not a.perks.is_empty() else "Nenhum"
 			rows.append({
 				"kind": "armor",
 				"index": i,
 				"name": a.display_name,
 				"type": "ARMOR",
-				"qty": 1,
+				"qty": a.max_perks,
 				"bp": a.defense_bonus * 20,
 				"equipped": i == GameState.equipped_armor_index,
 				"icon": a.icon_path,
 				"desc": a.description,
-				"stats": "DEF: +%d | PE-DEF: +%d | Bonus HP: +%d" % [a.defense_bonus, a.pe_defense_bonus, a.hp_bonus],
+				"stats": "DEF: +%d | Dissipação Térmica: +%d | HP: +%d | Perks (%d/%d): %s" % [
+					a.defense_bonus, a.pe_defense_bonus, a.hp_bonus, a.perks.size(), a.max_perks, aperks_str
+				],
 			})
 	elif inv_category == "pe":
 		var quick_skills: Array = [
-			["heal", "HEAL 1", 30, "Restaura HP com soro celular."],
-			["haste", "HASTE", 25, "Acelera movimento e barra ATB."],
-			["barrier", "BARRIER", 35, "Campo defensivo (-35% dano por 20s)."],
-			["slow", "SLOW", 30, "Reduz velocidade dos inimigos em 50%."],
-			["scan", "SCAN", 15, "Escaneia HP e ataque do alvo mais próximo."],
-			["energy_shot", "ENERGY SHOT", 30, "Disparo perfurante em linha reta."],
-			["liberate", "LIBERATE", 80, "Descarga de área contra todos ao redor."],
+			["heal", "INJETOR NANOMÉDICO", 30, 38, "Nanossoro regenerativo da ONG Children First (Restaura HP)."],
+			["haste", "ESTIMULANTE ADRENAL", 25, 35, "Microdose sintética: acelera corrida, Foco Crítico e recarga."],
+			["barrier", "CAMPO DEFLETOR", 35, 42, "Barreira eletromagnética portátil (-35% dano físico por 20s)."],
+			["slow", "EMISSOR CRIOGÊNICO", 30, 40, "Névoa térmica: desacelera inimigos em 50% e prepara Choque Térmico."],
+			["scan", "SCANNER BIOMÉTRICO", 15, 20, "Revela HP/ATK e marca pontos críticos (+20% Crítico nos alvos)."],
+			["energy_shot", "PULSO PEM DIRECIONAL", 30, 44, "Feixe eletromagnético perfurante (+50% Choque Térmico em alvos frios)."],
+			["liberate", "DESCARGA TOTAL PEM", 75, 100, "Descarrega o capacitor em área com Knockdown geral (causa Overheat)."],
 		]
 		for sk in quick_skills:
 			rows.append({
@@ -514,50 +561,75 @@ func _get_inventory_rows() -> Array[Dictionary]:
 				"name": str(sk[1]),
 				"type": "TECH",
 				"qty": int(sk[2]),
-				"bp": 0,
+				"bp": int(sk[3]),
 				"icon": "res://assets/icons/Pe1_icon_inv_cure.png",
-				"desc": str(sk[3]),
-				"stats": "Custo: %d PE  |  Disponível: %d PE" % [int(sk[2]), int(GameState.pe)],
+				"desc": str(sk[4]),
+				"stats": "Custo: %d%% BAT  |  Gera Calor: +%d%% HEAT  |  BAT Atual: %d%%" % [int(sk[2]), int(sk[3]), int(GameState.pe)],
 			})
 	elif inv_category == "bp":
+		var w_eq: WeaponData = GameState.get_equipped_weapon()
+		var a_eq: ArmorData = GameState.get_equipped_armor()
 		for upg in [
-			["hp", "+15 MAX HP", 10, "Aumenta permanentemente o HP máximo de Elisabeth."],
-			["pe", "+10 MAX PE", 10, "Aumenta a capacidade máxima da bateria tática."],
-			["atk", "+3 ATAQUE", 15, "Aumenta o poder ofensivo base."],
-			["atb", "+0.2 VELOCIDADE TA", 15, "Acelera o preenchimento da barra ATB."],
+			["gun_atk", "+3 ATK (%s)" % w_eq.display_name, 12, "Evolui diretamente o poder de fogo da arma equipada (Estilo PE1)."],
+			["gun_rng", "+15px ALCANCE (%s)" % w_eq.display_name, 10, "Amplia o alcance ótimo sem atenuação da arma equipada (Estilo PE1)."],
+			["gun_cap", "+2 PENTE (%s)" % w_eq.display_name, 12, "Expande a capacidade de munição no pente da arma equipada (Estilo PE1)."],
+			["armor_def", "+3 DEF / +2 DISSIP (%s)" % a_eq.display_name, 12, "Reforça placas balísticas e dissipação térmica do colete equipado (PE1)."],
+			["armor_hp", "+20 HP BÔNUS (%s)" % a_eq.display_name, 10, "Expande o suporte vital do colete equipado e o HP máximo (PE1)."],
+			["battery_cap", "+12% CAPACIDADE BATERIA", 10, "Aumenta a reserva do cinto tecnológico Children First e resfria calor."],
 		]:
 			rows.append({
 				"kind": "bp_upgrade",
 				"stat_id": str(upg[0]),
 				"name": str(upg[1]),
-				"type": "UPGRADE",
+				"type": "PE1 UPG",
 				"qty": 1,
 				"bp": int(upg[2]),
 				"icon": "res://assets/icons/Pe1_icon_inv_boost1.png",
 				"desc": str(upg[3]),
-				"stats": "Custo: %d BP  |  Seu BP: %d" % [int(upg[2]), GameState.bp],
+				"stats": "Custo: %d BP  |  Seu BP Disponível: %d BP" % [int(upg[2]), GameState.bp],
 			})
 	else:
 		rows.append({
-			"kind": "medkit", "name": "Medicine 1 (Medkit)", "type": "MEDICINE", "qty": GameState.medkits, "bp": 50,
+			"kind": "medkit", "name": "Medkit (Soro Médico)", "type": "MEDICINE", "qty": GameState.medkits, "bp": 50,
 			"icon": "res://assets/icons/Pe1_icon_inv_med.png",
-			"desc": "Soro celular médico de emergência. Restaura 160 HP.", "stats": "Heal HP: +160 HP",
+			"desc": "Soro médico de emergência. Restaura 160 HP.", "stats": "Heal HP: +160 HP",
 		})
 		rows.append({
-			"kind": "pe_light", "name": "PE Light", "type": "MEDICINE", "qty": GameState.pe_lights, "bp": 75,
+			"kind": "pe_light", "name": "Célula de Bateria & Coolant", "type": "BATTERY", "qty": GameState.pe_lights, "bp": 75,
 			"icon": "res://assets/icons/Pe1_icon_inv_cure.png",
-			"desc": "Catalisador bioelétrico. Restaura 55 de Energia PE.", "stats": "Restore PE: +55 PE",
+			"desc": "Célula portátil Children First. Restaura +55% Bateria e resfria -40% Calor/Overheat.",
+			"stats": "Bateria: +55% BAT | Calor: -40% HEAT",
 		})
 		rows.append({
-			"kind": "tool", "name": "Weapon Tool", "type": "TOOL", "qty": GameState.tools, "bp": 200,
+			"kind": "tool", "name": "Kit Tool (PE1 Tune)", "type": "TOOL", "qty": GameState.tools, "bp": 200,
 			"icon": "res://assets/icons/Pe1_icon_inv_tool.png",
-			"desc": "Ferramenta tática usada na aba GUN para transferir bônus via TUNE.", "stats": "Used for Weapon Tune",
+			"desc": "Ferramenta PE1 usada nas abas GUN e ARMOR para transferir stats e perks (destrói o item doador).",
+			"stats": "Tune de Arma ou Armadura (Consome Doador)",
 		})
-		for cal in ["9mm", "12G", "5.56mm"]:
+		rows.append({
+			"kind": "super_tool", "name": "SuperTool (Kit de Precisão)", "type": "S-TOOL", "qty": GameState.super_tools, "bp": 500,
+			"icon": "res://assets/icons/Pe1_icon_inv_tool.png",
+			"desc": "Ferramenta avançada PE1: transfere stats e perks para sua Arma ou Armadura SEM destruir o equipamento doador!",
+			"stats": "Super-Tune (Preserva Equipamento Doador)",
+		})
+		for ammo_id in ["9mm_pb", "9mm_hydra", "9mm_spartan", "12g_buckshot", "12g_firefly", "12g_rslug", "556_nato", "556_ap"]:
+			var ainfo: Dictionary = BioDatabase.get_ammo_info(ammo_id)
+			var qty: int = GameState.get_ammo_for_type(ammo_id)
 			rows.append({
-				"kind": "ammo", "name": "Ammo %s" % cal, "type": "AMMO", "qty": int(GameState.ammo_by_caliber.get(cal, 0)), "bp": 20,
+				"kind": "ammo_type",
+				"ammo_id": ammo_id,
+				"caliber": str(ainfo.get("caliber", "9mm")),
+				"name": str(ainfo.get("name", ammo_id)),
+				"type": "AMMO %s" % str(ainfo.get("caliber", "")),
+				"qty": qty,
+				"bp": 30,
 				"icon": "res://assets/icons/Pe1_icon_inv_ammo.png",
-				"desc": "Munição tática calibre %s." % cal, "stats": "Caliber: %s" % cal,
+				"desc": str(ainfo.get("desc", "")),
+				"stats": "Calibre: %s | Dano: %d%% | Parada/Stagger: %d%%" % [
+					str(ainfo.get("caliber", "")),
+					int(round(float(ainfo.get("dmg_mult", 1.0)) * 100.0)),
+					int(round(float(ainfo.get("stagger_chance", 0.25)) * 100.0))
+				],
 			})
 		if GameState.has_keycard:
 			rows.append({
@@ -571,9 +643,18 @@ func _get_inventory_rows() -> Array[Dictionary]:
 func _execute_inventory_primary(item: Dictionary) -> void:
 	var kind: String = str(item.get("kind", ""))
 	if kind == "gun":
-		GameState.equip_weapon(int(item["index"]))
+		var g_idx: int = int(item["index"])
+		if g_idx == GameState.equipped_weapon_index:
+			GameState.cycle_equipped_ammo_type()
+			var w: WeaponData = GameState.get_equipped_weapon()
+			var ainfo: Dictionary = BioDatabase.get_ammo_info(w.loaded_ammo_type)
+			feedback_msg = "Munição de %s alterada para %s!" % [w.display_name, str(ainfo.get("name", ""))]
+		else:
+			GameState.equip_weapon(g_idx)
+			feedback_msg = "Arma equipada: %s" % GameState.get_equipped_weapon().display_name
 	elif kind == "armor":
 		GameState.equip_armor(int(item["index"]))
+		feedback_msg = "Armadura equipada: %s" % GameState.get_equipped_armor().display_name
 	elif kind == "medkit":
 		if GameState.use_medkit():
 			feedback_msg = "Medkit utilizado (+160 HP)!"
@@ -581,9 +662,22 @@ func _execute_inventory_primary(item: Dictionary) -> void:
 			feedback_msg = "Sem Medkits ou HP já está cheio."
 	elif kind == "pe_light":
 		if GameState.use_pe_light():
-			feedback_msg = "PE Light utilizado (+55 PE)!"
+			feedback_msg = "Célula de Bateria utilizada (+55% BAT e resfriamento térmico)!"
 		else:
-			feedback_msg = "Sem PE Light ou PE já está cheio."
+			feedback_msg = "Sem Células ou Bateria já está em 100% e fria."
+	elif kind == "ammo_type":
+		var aid: String = str(item.get("ammo_id", ""))
+		var cal: String = str(item.get("caliber", ""))
+		var w: WeaponData = GameState.get_equipped_weapon()
+		if w.caliber == cal and GameState.get_ammo_for_type(aid) > 0:
+			if w.mag_current > 0 and w.loaded_ammo_type != aid:
+				GameState.ammo_by_type[w.loaded_ammo_type] = int(GameState.ammo_by_type.get(w.loaded_ammo_type, 0)) + w.mag_current
+				w.mag_current = 0
+			w.loaded_ammo_type = aid
+			GameState.reload_equipped_weapon(true)
+			feedback_msg = "%s carregada em %s!" % [str(item["name"]), w.display_name]
+		else:
+			feedback_msg = "Equipe uma arma calibre %s com reserva disponível para carregar %s." % [cal, str(item["name"])]
 	elif kind == "pe_skill":
 		_cast_pe_from_menu(str(item.get("skill_id", "")))
 		return
@@ -639,21 +733,21 @@ func _build_map_tab() -> void:
 
 
 # ==============================================================================
-# TAB 3: BIO-ENERGY ABILITIES (2-column Purple Cards)
+# TAB 3: CHILDREN FIRST PORTABLE TECH MODULES (2-column Cyan/Amber Cards)
 # ==============================================================================
 
 func _build_pe_tab() -> void:
 	var hdr := HBoxContainer.new()
 	var tl := Label.new()
 	tl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tl.text = "⚡ BIO-ENERGY ABILITIES"
-	tl.modulate = Color(0.8, 0.52, 1.0)
+	tl.text = "⚡ MÓDULOS TECNOLÓGICOS PORTÁTEIS — ONG CHILDREN FIRST"
+	tl.modulate = Color(0.25, 0.92, 1.0)
 	tl.add_theme_font_size_override("font_size", 12)
 	hdr.add_child(tl)
 
 	var al := Label.new()
-	al.text = "AGENT LEVEL: %d" % GameState.level
-	al.modulate = Color(0.7, 0.75, 0.82)
+	al.text = "BATERIA: %d%%  |  CALOR: %d%%" % [int(GameState.pe), int(GameState.battery_heat)]
+	al.modulate = Color(1.0, 0.45, 0.22) if GameState.battery_heat >= 65.0 else Color(0.65, 0.92, 1.0)
 	al.add_theme_font_size_override("font_size", 11)
 	hdr.add_child(al)
 	left_container.add_child(hdr)
@@ -670,27 +764,27 @@ func _build_pe_tab() -> void:
 	scroll.add_child(grid)
 
 	var skills: Array = [
-		["heal", "HEAL 1", 30, 1, "Restores HP using cellular regeneration."],
-		["energy_shot", "ENERGY SHOT", 30, 1, "Fires a photonic beam penetrating targets."],
-		["haste", "HASTE", 25, 1, "Doubles ATB gauge speed and movement."],
-		["scan", "SCAN", 15, 1, "Scans nearest monster HP and attack power."],
-		["slow", "SLOW", 30, 1, "Reduces enemy movement speed by 50%."],
-		["barrier", "BARRIER", 35, 1, "Genetic forcefield absorbing 35% physical damage."],
-		["liberate", "LIBERATE", 80, 1, "Mitochondrial overload hitting all nearby foes!"],
+		["heal", "INJETOR NANOMÉDICO", 30, 38, "Aplica nanossoro regenerativo portátil para restaurar HP imediatamente."],
+		["energy_shot", "PULSO PEM DIRECIONAL", 30, 44, "Disparo eletromagnético linear perfurante (+50% Choque Térmico em alvos criogenizados)."],
+		["haste", "ESTIMULANTE ADRENAL", 25, 35, "Microdose sintética: acelera movimentação, fechamento do Foco Crítico e recarga."],
+		["scan", "SCANNER BIOMÉTRICO", 15, 20, "Revela barra de HP dos inimigos na sala e marca pontos fracos (+20% Crítico)."],
+		["slow", "EMISSOR CRIOGÊNICO", 30, 40, "Névoa criogênica que reduz a velocidade inimiga em 50% e fragiliza carapaças."],
+		["barrier", "CAMPO DEFLETOR", 35, 42, "Emissor portátil que reduz o dano físico recebido em 35% por 20 segundos."],
+		["liberate", "DESCARGA DE CAPACITÂNCIA", 75, 100, "Sobrecarga máxima em área com Knockdown geral (força resfriamento de 6s)."],
 	]
 
 	for sk in skills:
 		var sid: String = str(sk[0])
 		var sname: String = str(sk[1])
 		var cost: int = int(sk[2])
-		var req_lvl: int = int(sk[3])
+		var heat_g: int = int(sk[3])
 		var desc: String = str(sk[4])
-		var unlocked: bool = GameState.level >= req_lvl
+		var overheated: bool = GameState.battery_overheat_timer > 0.0
 
 		var card := PanelContainer.new()
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var bg_col: Color = Color(0.11, 0.04, 0.18, 0.88) if unlocked else Color(0.05, 0.05, 0.08, 0.75)
-		var bd_col: Color = Color(0.65, 0.25, 0.95, 0.9) if unlocked else Color(0.22, 0.24, 0.28, 0.7)
+		var bg_col: Color = Color(0.03, 0.10, 0.16, 0.88) if not overheated else Color(0.18, 0.05, 0.04, 0.85)
+		var bd_col: Color = Color(0.2, 0.82, 0.96, 0.9) if not overheated else Color(0.95, 0.35, 0.2, 0.9)
 		card.add_theme_stylebox_override("panel", _make_box(bg_col, bd_col, 1, 6, 10, 8))
 
 		var vb := VBoxContainer.new()
@@ -701,11 +795,11 @@ func _build_pe_tab() -> void:
 		var nl := Label.new()
 		nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		nl.text = sname
-		nl.add_theme_font_size_override("font_size", 12)
+		nl.add_theme_font_size_override("font_size", 11)
 		row1.add_child(nl)
 
 		var cl := Label.new()
-		cl.text = "%d PE  [LVL %d]" % [cost, req_lvl]
+		cl.text = "%d%% BAT | +%d%% HEAT" % [cost, heat_g]
 		cl.modulate = Color(0.2, 0.9, 1.0)
 		cl.add_theme_font_size_override("font_size", 10)
 		row1.add_child(cl)
@@ -721,20 +815,19 @@ func _build_pe_tab() -> void:
 		var row2 := HBoxContainer.new()
 		var ul := Label.new()
 		ul.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		ul.text = "✓ UNLOCKED" if unlocked else "🔒 REQUIRES LVL %d" % req_lvl
-		ul.modulate = Color(0.25, 0.95, 0.65) if unlocked else Color(0.95, 0.72, 0.22)
+		ul.text = "⚠ EM RESFRIAMENTO" if overheated else "✓ PROTÓTIPO OPERACIONAL"
+		ul.modulate = Color(1.0, 0.42, 0.25) if overheated else Color(0.25, 0.95, 0.65)
 		ul.add_theme_font_size_override("font_size", 10)
 		row2.add_child(ul)
 
-		if unlocked:
-			var cast_btn := Button.new()
-			cast_btn.custom_minimum_size = Vector2(70, 24)
-			cast_btn.add_theme_font_size_override("font_size", 10)
-			cast_btn.text = "CAST"
-			cast_btn.disabled = GameState.pe < float(cost)
-			_style_button(cast_btn, Color(0.32, 0.12, 0.52, 0.95), Color(0.78, 0.42, 1.0, 1.0), Color.WHITE, 1, 4)
-			cast_btn.pressed.connect(func() -> void: _cast_pe_from_menu(sid))
-			row2.add_child(cast_btn)
+		var cast_btn := Button.new()
+		cast_btn.custom_minimum_size = Vector2(78, 24)
+		cast_btn.add_theme_font_size_override("font_size", 10)
+		cast_btn.text = "ACIONAR"
+		cast_btn.disabled = overheated or GameState.pe < float(cost)
+		_style_button(cast_btn, Color(0.06, 0.42, 0.58, 0.95), Color(0.25, 0.92, 1.0, 1.0), Color.WHITE, 1, 4)
+		cast_btn.pressed.connect(func() -> void: _cast_pe_from_menu(sid))
+		row2.add_child(cast_btn)
 
 		vb.add_child(row2)
 		grid.add_child(card)
@@ -751,20 +844,24 @@ func _cast_pe_from_menu(skill_id: String) -> void:
 		"barrier": lvl.cast_barrier()
 		"slow": lvl.cast_slow()
 		"scan": lvl.cast_scan()
-		"energy_shot": GameState.set_tactical_pause(true, "energy_shot")
+		"energy_shot": lvl.execute_pem_pulse()
 		"liberate": lvl.cast_liberate()
 
 
 # ==============================================================================
-# TAB 4: STATUS / BP TUNE & BIOLOGICAL EVOLUTION SYSTEM
+# TAB 4: STATUS & PE1 DIRECT EQUIPMENT EVOLUTION (BP TUNE)
 # ==============================================================================
 
 func _build_status_tune_tab() -> void:
 	var tl := Label.new()
-	tl.text = "AGENT STATUS & BP TUNE SYSTEM"
+	tl.text = "STATUS & EVOLUÇÃO DIRETA DE EQUIPAMENTOS (SISTEMA PE1)"
 	tl.modulate = Color(0.15, 0.88, 0.98)
 	tl.add_theme_font_size_override("font_size", 12)
 	left_container.add_child(tl)
+
+	var w_eq: WeaponData = GameState.get_equipped_weapon()
+	var a_eq: ArmorData = GameState.get_equipped_armor()
+	var w_att: Dictionary = BioDatabase.get_attachment_info(w_eq.attachment_id)
 
 	# Top stats summary box
 	var top_card := PanelContainer.new()
@@ -778,8 +875,11 @@ func _build_status_tune_tab() -> void:
 	var id_lbl := Label.new()
 	id_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	id_lbl.add_theme_font_size_override("font_size", 11)
-	id_lbl.text = "ELISABETH SHELLEY\nENGLISH TEACHER\nLevel: %d\nEXP: %d / %d\nDEF Total: %d" % [
-		GameState.level, GameState.exp, GameState.exp_to_next, GameState.get_total_defense()
+	id_lbl.text = "%s\nLevel: %d (EXP %d/%d)\nArma: %s (Slot: %s)\nColete: %s (DEF Total: %d)" % [
+		str(GameState.get_active_character().get("name", "Elisabeth Shelley")).to_upper(),
+		GameState.level, GameState.exp, GameState.exp_to_next,
+		w_eq.display_name, str(w_att.get("short_name", "")),
+		a_eq.display_name, GameState.get_total_defense()
 	]
 	top_hb.add_child(id_lbl)
 
@@ -792,10 +892,10 @@ func _build_status_tune_tab() -> void:
 	top_hb.add_child(stat_grid)
 
 	for sc in [
-		["HP (HEALTH POINTS)", "%d / %d" % [GameState.hp, GameState.max_hp], Color(0.25, 0.95, 0.6)],
-		["PE (BIO-ENERGY)", "%d / %d" % [int(GameState.pe), int(GameState.max_pe)], Color(0.78, 0.48, 1.0)],
-		["ATTACK POWER", "%d ATK" % GameState.get_total_attack(), Color(0.98, 0.35, 0.42)],
-		["ATB GAUGE SPEED", "%.1fx" % (GameState.atb_rate / 13.6), Color(0.98, 0.8, 0.22)],
+		["HP (SUPORTE VITAL)", "%d / %d" % [GameState.hp, GameState.max_hp], Color(0.25, 0.95, 0.6)],
+		["BATERIA / CALOR", "%d%% BAT | %d%% HEAT" % [int(GameState.pe), int(GameState.battery_heat)], Color(0.35, 0.92, 1.0)],
+		["PODER DE FOGO TOTAL", "%d ATK (%dpx)" % [GameState.get_total_attack(), int(w_eq.range_px)], Color(0.98, 0.35, 0.42)],
+		["RECARGA REAL (PE2)", "%.2fs" % GameState.get_weapon_reload_duration(w_eq), Color(0.98, 0.8, 0.22)],
 	]:
 		var box := PanelContainer.new()
 		box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -814,26 +914,26 @@ func _build_status_tune_tab() -> void:
 		box.add_child(vb)
 		stat_grid.add_child(box)
 
-	# Purple-bordered BP TUNE & BIOLOGICAL EVOLUTION SYSTEM
+	# PE1 Direct Equipment Upgrade Panel via BP
 	var bp_panel := PanelContainer.new()
 	bp_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	bp_panel.add_theme_stylebox_override("panel", _make_box(Color(0.08, 0.03, 0.14, 0.85), Color(0.62, 0.24, 0.92, 0.9), 1, 6, 10, 8))
+	bp_panel.add_theme_stylebox_override("panel", _make_box(Color(0.04, 0.07, 0.12, 0.88), Color(0.22, 0.78, 0.96, 0.9), 1, 6, 10, 8))
 	left_container.add_child(bp_panel)
 
 	var bp_vb := VBoxContainer.new()
-	bp_vb.add_theme_constant_override("separation", 8)
+	bp_vb.add_theme_constant_override("separation", 6)
 	bp_panel.add_child(bp_vb)
 
 	var bp_hdr := HBoxContainer.new()
 	var btitle := Label.new()
 	btitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btitle.text = "BP TUNE & BIOLOGICAL EVOLUTION SYSTEM"
-	btitle.modulate = Color(0.85, 0.6, 1.0)
+	btitle.text = "BANCADA PE1 — EVOLUÇÃO DIRETA DA ARMA E COLETE EQUIPADOS"
+	btitle.modulate = Color(0.45, 0.92, 1.0)
 	btitle.add_theme_font_size_override("font_size", 11)
 	bp_hdr.add_child(btitle)
 
 	var bval := Label.new()
-	bval.text = "BP: %d" % GameState.bp
+	bval.text = "BP DISPONÍVEL: %d" % GameState.bp
 	bval.modulate = Color(0.98, 0.8, 0.22)
 	bval.add_theme_font_size_override("font_size", 12)
 	bp_hdr.add_child(bval)
@@ -842,20 +942,22 @@ func _build_status_tune_tab() -> void:
 	var upg_grid := GridContainer.new()
 	upg_grid.columns = 2
 	upg_grid.add_theme_constant_override("h_separation", 8)
-	upg_grid.add_theme_constant_override("v_separation", 8)
+	upg_grid.add_theme_constant_override("v_separation", 6)
 	bp_vb.add_child(upg_grid)
 
 	for upg in [
-		["hp", "+15 MAX HP", "Increases Max HP", 10, Color(0.25, 0.95, 0.6)],
-		["pe", "+10 MAX PE", "Increases Max PE", 10, Color(0.78, 0.48, 1.0)],
-		["atk", "+3 ATAQUE", "Increases Base Attack", 15, Color(0.98, 0.35, 0.42)],
-		["atb", "+0.2 VELOCIDADE TA", "Increases ATB Speed", 15, Color(0.98, 0.8, 0.22)],
+		["gun_atk", "+3 ATK NA ARMA", "%s (Atual: +%d ATK)" % [w_eq.display_name, w_eq.attack_bonus], 12, Color(0.98, 0.42, 0.45)],
+		["gun_rng", "+15px ALCANCE ARMA", "%s (Atual: %dpx)" % [w_eq.display_name, int(w_eq.range_px)], 10, Color(0.98, 0.8, 0.22)],
+		["gun_cap", "+2 PENTE NA ARMA", "%s (Atual: %d balas)" % [w_eq.display_name, w_eq.capacity], 12, Color(0.45, 0.95, 1.0)],
+		["armor_def", "+3 DEF / +2 DISSIP", "%s (Atual: +%d DEF)" % [a_eq.display_name, a_eq.defense_bonus], 12, Color(0.35, 0.95, 0.68)],
+		["armor_hp", "+20 HP NO COLETE", "%s (HP Máx: %d)" % [a_eq.display_name, GameState.max_hp], 10, Color(0.25, 0.95, 0.55)],
+		["battery_cap", "+12% BATERIA TECH", "Cinto Children First (%d%%)" % int(GameState.max_pe), 10, Color(0.65, 0.78, 1.0)],
 	]:
 		var uid: String = str(upg[0])
 		var cost: int = int(upg[3])
 		var card := PanelContainer.new()
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.add_theme_stylebox_override("panel", _make_box(Color(0.05, 0.06, 0.09, 0.9), Color(0.26, 0.28, 0.35, 0.8), 1, 5, 8, 6))
+		card.add_theme_stylebox_override("panel", _make_box(Color(0.05, 0.06, 0.09, 0.9), Color(0.26, 0.28, 0.35, 0.8), 1, 5, 8, 5))
 		var chb := HBoxContainer.new()
 		card.add_child(chb)
 
@@ -864,7 +966,7 @@ func _build_status_tune_tab() -> void:
 		var ul1 := Label.new()
 		ul1.text = str(upg[1])
 		ul1.modulate = upg[4] as Color
-		ul1.add_theme_font_size_override("font_size", 11)
+		ul1.add_theme_font_size_override("font_size", 10)
 		var ul2 := Label.new()
 		ul2.text = str(upg[2])
 		ul2.modulate = Color(0.62, 0.66, 0.72)
@@ -874,7 +976,7 @@ func _build_status_tune_tab() -> void:
 		chb.add_child(cvb)
 
 		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(68, 30)
+		btn.custom_minimum_size = Vector2(64, 28)
 		btn.add_theme_font_size_override("font_size", 10)
 		btn.text = "%d BP" % cost
 		btn.disabled = GameState.bp < cost
@@ -885,6 +987,7 @@ func _build_status_tune_tab() -> void:
 		)
 		chb.add_child(btn)
 		upg_grid.add_child(card)
+
 
 
 # ==============================================================================

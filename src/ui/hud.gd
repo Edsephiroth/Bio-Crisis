@@ -42,6 +42,9 @@ extends CanvasLayer
 
 var toast_timer: float = 0.0
 var _fs_sync_timer: float = 0.0
+var btn_rt_fire: Button = null
+var btn_attachment: Button = null
+var btn_ammo_cycle: Button = null
 
 
 func _ready() -> void:
@@ -68,8 +71,10 @@ func _ready() -> void:
 	btn_menu.pressed.connect(func() -> void: inventory_menu.open_menu())
 	btn_interact.pressed.connect(_on_btn_interact_pressed)
 	btn_dash.pressed.connect(_on_btn_dash_pressed)
-	btn_reload.pressed.connect(func() -> void: GameState.reload_equipped_weapon())
+	btn_reload.pressed.connect(func() -> void: GameState.reload_equipped_weapon(false))
 	btn_restart.pressed.connect(_on_restart_pressed)
+
+	_create_combat3_action_buttons()
 
 	tactical_panel.visible = false
 	end_overlay.visible = false
@@ -77,6 +82,70 @@ func _ready() -> void:
 	btn_interact.visible = false
 	_sync_fullscreen_btn()
 	_refresh_hud()
+
+
+func _create_combat3_action_buttons() -> void:
+	# 1. PE2 Special Ammo Cycle Button inside TopRightPanel BottomRow
+	var bottom_row: Node = btn_switch_weapon.get_parent()
+	if bottom_row != null:
+		btn_ammo_cycle = Button.new()
+		btn_ammo_cycle.name = "BtnAmmoCycle"
+		btn_ammo_cycle.add_theme_font_size_override("font_size", 11)
+		btn_ammo_cycle.text = "Mun: P.B."
+		btn_ammo_cycle.tooltip_text = "Trocar Munição Especial (Tecla V)"
+		btn_ammo_cycle.pressed.connect(func() -> void: GameState.cycle_equipped_ammo_type())
+		bottom_row.add_child(btn_ammo_cycle)
+		bottom_row.move_child(btn_ammo_cycle, btn_switch_weapon.get_index() + 1)
+
+	# 2. Real-Time Primary Fire Button (PE2 action button for touch & desktop)
+	btn_rt_fire = Button.new()
+	btn_rt_fire.name = "BtnRealTimeFire"
+	btn_rt_fire.anchors_preset = Control.PRESET_BOTTOM_RIGHT
+	btn_rt_fire.anchor_left = 1.0
+	btn_rt_fire.anchor_top = 1.0
+	btn_rt_fire.anchor_right = 1.0
+	btn_rt_fire.anchor_bottom = 1.0
+	btn_rt_fire.offset_left = -152.0
+	btn_rt_fire.offset_top = -124.0
+	btn_rt_fire.offset_right = -20.0
+	btn_rt_fire.offset_bottom = -24.0
+	btn_rt_fire.add_theme_font_size_override("font_size", 14)
+	btn_rt_fire.text = "ATIRAR\n(TEMPO REAL)"
+	btn_rt_fire.pressed.connect(_on_btn_fire_pressed)
+	add_child(btn_rt_fire)
+	move_child(btn_rt_fire, btn_tactical.get_index())
+
+	# Reposition BtnTactical (PE2 Battle Menu / Children First Tech Modules) next to BtnRealTimeFire
+	btn_tactical.offset_left = -260.0
+	btn_tactical.offset_top = -124.0
+	btn_tactical.offset_right = -162.0
+	btn_tactical.offset_bottom = -76.0
+	btn_tactical.add_theme_font_size_override("font_size", 11)
+
+	# 3. Physical Attachment Secondary Fire Button (PE2 Slot: Flash / Bayonet / Laser / Taser)
+	btn_attachment = Button.new()
+	btn_attachment.name = "BtnAttachment"
+	btn_attachment.anchors_preset = Control.PRESET_BOTTOM_RIGHT
+	btn_attachment.anchor_left = 1.0
+	btn_attachment.anchor_top = 1.0
+	btn_attachment.anchor_right = 1.0
+	btn_attachment.anchor_bottom = 1.0
+	btn_attachment.offset_left = -260.0
+	btn_attachment.offset_top = -70.0
+	btn_attachment.offset_right = -162.0
+	btn_attachment.offset_bottom = -24.0
+	btn_attachment.add_theme_font_size_override("font_size", 11)
+	btn_attachment.text = "SLOT: FLASH"
+	btn_attachment.tooltip_text = "Disparo Secundário do Acessório Físico (Tecla F)"
+	btn_attachment.pressed.connect(_on_btn_attachment_pressed)
+	add_child(btn_attachment)
+	move_child(btn_attachment, btn_tactical.get_index() + 1)
+
+	# Adjust BtnInteract so it doesn't overlap the new attachment button
+	btn_interact.offset_left = -435.0
+	btn_interact.offset_top = -96.0
+	btn_interact.offset_right = -270.0
+	btn_interact.offset_bottom = -30.0
 
 
 func _process(delta: float) -> void:
@@ -93,6 +162,8 @@ func _process(delta: float) -> void:
 		var cd: float = lvl.player.dash_cooldown
 		btn_dash.disabled = cd > 0.0 or GameState.is_world_paused()
 		btn_dash.text = "DASH (%.1fs)" % cd if cd > 0.0 else "DASH (ESQUIVA)"
+	if GameState.is_reloading or GameState.attachment_cooldown > 0.0 or GameState.battery_overheat_timer > 0.0 or GameState.weapon_cooldown > 0.0:
+		_refresh_hud()
 
 
 func _get_level() -> ChildrenFirstHall:
@@ -106,11 +177,24 @@ func _refresh_hud() -> void:
 
 	pe_bar.max_value = GameState.max_pe
 	pe_bar.value = GameState.pe
-	pe_label.text = "PE %d / %d" % [int(GameState.pe), int(GameState.max_pe)]
+	if GameState.battery_overheat_timer > 0.0:
+		pe_bar.modulate = Color(1.0, 0.32, 0.2)
+		pe_label.text = "OVERHEAT! (%.1fs)" % GameState.battery_overheat_timer
+	else:
+		pe_bar.modulate = Color(1.0, 0.62, 0.22) if GameState.battery_heat >= 65.0 else Color(0.25, 0.85, 1.0)
+		pe_label.text = "BAT %d%%  |  CALOR %d%%" % [int(GameState.pe), int(GameState.battery_heat)]
 
-	atb_bar.max_value = 100.0
-	atb_bar.value = GameState.atb
-	atb_label.text = "ATB READY!" if GameState.is_atb_ready() else "ATB %d%%" % int(GameState.atb)
+	if GameState.is_reloading and GameState.reload_duration > 0.01:
+		atb_bar.max_value = 100.0
+		atb_bar.value = clampf((1.0 - GameState.reload_timer / GameState.reload_duration) * 100.0, 0.0, 100.0)
+		atb_bar.modulate = Color(0.35, 0.92, 1.0)
+		atb_label.text = "RECARGA %.1fs (CUIDADO!)" % GameState.reload_timer
+	else:
+		atb_bar.max_value = 100.0
+		atb_bar.value = GameState.focus_charge
+		var crit_ready: bool = GameState.focus_charge >= 85.0 or GameState.laser_crit_ready
+		atb_bar.modulate = Color(1.0, 0.88, 0.25) if crit_ready else Color(0.2, 0.92, 1.0)
+		atb_label.text = "FOCO CRÍTICO PRONTO!" if crit_ready else "FOCO MIRA %d%%" % int(GameState.focus_charge)
 
 	var ch_name: String = str(GameState.get_active_character().get("short_name", "ELISABETH"))
 	level_label.text = "%s  LV.%d  |  BP %d" % [ch_name, GameState.level, GameState.bp]
@@ -120,6 +204,8 @@ func _refresh_hud() -> void:
 		badges.append("SAFE ROOM")
 	if GameState.has_keycard:
 		badges.append("KEYCARD")
+	if GameState.battery_overheat_timer > 0.0:
+		badges.append("OVERHEAT %ds" % int(ceil(GameState.battery_overheat_timer)))
 	if GameState.poison_timer > 0.0:
 		badges.append("POISON %ds" % int(ceil(GameState.poison_timer)))
 	if GameState.darkness_timer > 0.0:
@@ -127,17 +213,37 @@ func _refresh_hud() -> void:
 	if GameState.stiff_timer > 0.0:
 		badges.append("STIFF %ds" % int(ceil(GameState.stiff_timer)))
 	if GameState.haste_timer > 0.0:
-		badges.append("HASTE %ds" % int(ceil(GameState.haste_timer)))
+		badges.append("ADRENAL %ds" % int(ceil(GameState.haste_timer)))
 	if GameState.barrier_timer > 0.0:
-		badges.append("BARRIER %ds" % int(ceil(GameState.barrier_timer)))
+		badges.append("DEFLETOR %ds" % int(ceil(GameState.barrier_timer)))
 	if GameState.slow_timer > 0.0:
-		badges.append("SLOW %ds" % int(ceil(GameState.slow_timer)))
+		badges.append("CRIO %ds" % int(ceil(GameState.slow_timer)))
 	status_badge.text = "  •  ".join(badges)
 
 	var weapon: WeaponData = GameState.get_equipped_weapon()
-	weapon_label.text = "%s (%s)" % [weapon.display_name, weapon.caliber]
-	ammo_label.text = "Pente: %d/%d  |  Res: %d" % [weapon.mag_current, weapon.capacity, GameState.get_current_ammo()]
-	btn_reload.disabled = weapon.mag_current >= weapon.capacity or GameState.get_current_ammo() <= 0
+	var ammo_info: Dictionary = BioDatabase.get_ammo_info(weapon.loaded_ammo_type)
+	var att_info: Dictionary = BioDatabase.get_attachment_info(weapon.attachment_id)
+	var ammo_short: String = str(ammo_info.get("short_name", weapon.caliber))
+	var att_short: String = str(att_info.get("short_name", "SLOT"))
+
+	weapon_label.text = "%s [%s]" % [weapon.display_name, ammo_short]
+	ammo_label.text = "Pente: %d/%d  |  Res %s: %d" % [weapon.mag_current, weapon.capacity, ammo_short, GameState.get_current_ammo()]
+	if btn_ammo_cycle != null:
+		btn_ammo_cycle.text = "Mun: %s" % ammo_short
+
+	btn_reload.disabled = GameState.is_reloading or weapon.mag_current >= weapon.capacity
+	btn_reload.text = "RECARG..." if GameState.is_reloading else "RECARREGAR"
+
+	if btn_rt_fire != null:
+		btn_rt_fire.disabled = GameState.is_reloading
+		var crit_tag: String = " [CRIT!]" if (GameState.focus_charge >= 85.0 or GameState.laser_crit_ready) else ""
+		btn_rt_fire.text = "RECARG...\n%.1fs" % GameState.reload_timer if GameState.is_reloading else ("ATIRAR%s\n[%s %d/%d]" % [crit_tag, ammo_short, weapon.mag_current, weapon.capacity])
+
+	if btn_attachment != null:
+		var acd: float = GameState.attachment_cooldown
+		btn_attachment.disabled = acd > 0.01 or GameState.is_world_paused()
+		btn_attachment.text = "%s\n(%.1fs)" % [att_short, acd] if acd > 0.01 else "SLOT (F)\n%s" % att_short
+
 	btn_boss_part.visible = boss_bar_panel.visible
 	var part_names: Dictionary = {"body": "CORPO", "arms": "BRAÇOS", "core": "NÚCLEO"}
 	btn_boss_part.text = "ALVO: %s" % str(part_names.get(GameState.selected_boss_part, "CORPO"))
@@ -147,18 +253,20 @@ func _refresh_hud() -> void:
 	var remaining: int = get_tree().get_nodes_in_group("enemies").size()
 	enemies_label.text = "Ameaças: %d" % remaining
 
-	btn_tactical.disabled = not GameState.is_atb_ready() and not GameState.is_tactical_paused
-	btn_tactical.text = "FECHAR\nTÁTICO" if GameState.is_tactical_paused else ("TÁTICO\nATB PRONTO" if GameState.is_atb_ready() else "ATB %d%%" % int(GameState.atb))
+	btn_tactical.disabled = false
+	btn_tactical.text = "FECHAR\nMENU" if GameState.is_tactical_paused else "MÓDULOS\nTÁTICO"
+	btn_energy.text = "PULSO PEM (30% BAT)"
+	btn_heal.text = "NANOMÉDICO (30%)"
+	btn_haste.text = "ADRENALINA (25%)"
+	btn_detox.text = "PURIFICAR (20%)"
 
 
 func _on_enemy_defeated(_n: String, _e: int, _b: int, _p: Vector2) -> void:
 	call_deferred("_refresh_hud")
 
 
-func _on_tactical_changed(active: bool, mode_type: String) -> void:
+func _on_tactical_changed(active: bool, _mode_type: String) -> void:
 	tactical_panel.visible = active
-	if active:
-		btn_energy.text = "ENERGY SHOT (30 PE) [ATIVO]" if mode_type == "energy_shot" else "ENERGY SHOT (30 PE)"
 	_refresh_hud()
 
 
@@ -182,14 +290,16 @@ func _on_btn_fire_pressed() -> void:
 		lvl.execute_quick_tactical_fire()
 
 
-func _on_btn_energy_pressed() -> void:
-	if GameState.pe < 30.0:
-		EventBus.toast_message.emit("PE insuficiente (30 PE).", Color(1.0, 0.45, 0.45))
-		return
+func _on_btn_attachment_pressed() -> void:
 	var lvl: ChildrenFirstHall = _get_level()
 	if lvl != null:
-		GameState.set_tactical_pause(true, "energy_shot")
-		lvl.execute_quick_tactical_fire()
+		lvl.execute_attachment_action()
+
+
+func _on_btn_energy_pressed() -> void:
+	var lvl: ChildrenFirstHall = _get_level()
+	if lvl != null:
+		lvl.execute_pem_pulse()
 
 
 func _on_btn_heal_pressed() -> void:
@@ -279,3 +389,4 @@ func _on_btn_fullscreen_pressed() -> void:
 
 func _on_restart_pressed() -> void:
 	get_tree().reload_current_scene()
+

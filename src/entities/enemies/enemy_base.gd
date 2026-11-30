@@ -25,7 +25,11 @@ var arms_broken: bool = false
 
 var acid_dot_timer: float = 0.0
 var _acid_accum: float = 0.0
+var burn_timer: float = 0.0
+var _burn_accum: float = 0.0
 var frost_timer: float = 0.0
+var scanned_marked: bool = false
+var knockback_vel: Vector2 = Vector2.ZERO
 
 var state: AIState = AIState.IDLE
 var state_timer: float = 0.0
@@ -39,6 +43,7 @@ var dir8: int = 0
 var hit_flash_timer: float = 0.0
 var is_in_tactical_range: bool = false
 var is_targeted_hover: bool = false
+var is_locked_target: bool = false
 
 # CharacterAtlas support (Executiva Deformada 27-animation atlas for non-boss enemies)
 var atlas: CharacterAtlas = null
@@ -65,6 +70,45 @@ func _ready() -> void:
 
 func _on_tactical_changed(_active: bool, _mode_type: String) -> void:
 	queue_redraw()
+
+
+func get_facing_vector() -> Vector2:
+	match dir8:
+		0: return Vector2.DOWN
+		1: return Vector2.UP
+		2: return Vector2.LEFT
+		3: return Vector2.RIGHT
+		4: return Vector2(-0.7071, 0.7071)
+		5: return Vector2(0.7071, 0.7071)
+		6: return Vector2(-0.7071, -0.7071)
+		7: return Vector2(0.7071, -0.7071)
+		_: return Vector2.DOWN
+
+
+func is_stunned() -> bool:
+	return state == AIState.SHOCK
+
+
+func apply_stun_knockdown(duration: float, push_vec: Vector2 = Vector2.ZERO, reason_label: String = "") -> void:
+	if state == AIState.DYING or hp <= 0:
+		return
+	state = AIState.SHOCK
+	state_timer = maxf(state_timer, duration)
+	anim_elapsed = 0.0
+	if push_vec.length_squared() > 1.0:
+		knockback_vel = push_vec
+	if reason_label != "":
+		EventBus.floating_text_requested.emit(reason_label, global_position + Vector2(0, -68), Color(0.45, 0.95, 1.0))
+	queue_redraw()
+
+
+func apply_burn(duration: float = 5.0) -> void:
+	if state == AIState.DYING or hp <= 0:
+		return
+	var was_burning: bool = burn_timer > 0.0
+	burn_timer = maxf(burn_timer, duration)
+	if not was_burning:
+		EventBus.floating_text_requested.emit("BURN (FIREFLY)!", global_position + Vector2(0, -66), Color(1.0, 0.42, 0.12))
 
 
 func _vec_to_dir8(v: Vector2) -> int:
@@ -133,12 +177,26 @@ func _process(delta: float) -> void:
 			if _acid_accum >= 1.0:
 				_acid_accum -= 1.0
 				take_damage(10, false, "body", true)
+		if burn_timer > 0.0:
+			burn_timer = maxf(0.0, burn_timer - delta)
+			_burn_accum += delta
+			if _burn_accum >= 0.85:
+				_burn_accum -= 0.85
+				take_damage(14, false, "body", true)
+				# PE2 Firefly contagious fire: spreads to nearby non-burning enemies!
+				for node in get_tree().get_nodes_in_group("enemies"):
+					var other: EnemyBase = node as EnemyBase
+					if other != null and other != self and other.hp > 0 and other.burn_timer <= 0.0:
+						if global_position.distance_to(other.global_position) <= 68.0:
+							other.apply_burn(4.2)
 
 	if hit_flash_timer > 0.0:
 		hit_flash_timer = maxf(0.0, hit_flash_timer - delta)
 		sprite.modulate = Color(2.4, 1.4, 1.4, 1.0)
 	elif state == AIState.SHOCK:
 		sprite.modulate = Color(0.7, 0.95, 1.6, 1.0)
+	elif burn_timer > 0.0:
+		sprite.modulate = Color(1.6, 0.72, 0.35, 1.0)
 	elif state == AIState.WINDUP or state == AIState.SHOCKWAVE_WINDUP:
 		sprite.modulate = Color(1.5, 0.65, 0.65, 1.0)
 	elif state == AIState.SPIT_WINDUP:
@@ -152,17 +210,12 @@ func _process(delta: float) -> void:
 	else:
 		sprite.modulate = Color.WHITE
 
-	if GameState.is_tactical_paused:
-		var player: ElisabethPlayer = _get_player()
-		if player != null:
-			var dist: float = GameState.get_perspective_distance(global_position, player.global_position, player.y_scale_movimento)
-			is_in_tactical_range = dist <= GameState.get_current_range_px()
+	var player: ElisabethPlayer = _get_player()
+	if player != null:
+		var dist: float = GameState.get_perspective_distance(global_position, player.global_position, player.y_scale_movimento)
+		is_in_tactical_range = dist <= GameState.get_current_range_px()
+	if GameState.is_tactical_paused or is_locked_target or scanned_marked or hp < max_hp or state != AIState.IDLE:
 		queue_redraw()
-	else:
-		is_in_tactical_range = false
-		is_targeted_hover = false
-		if hp < max_hp or state != AIState.IDLE:
-			queue_redraw()
 
 
 func _physics_process(delta: float) -> void:
@@ -172,6 +225,11 @@ func _physics_process(delta: float) -> void:
 	if GameState.is_world_paused():
 		velocity = Vector2.ZERO
 		return
+
+	if knockback_vel.length_squared() > 9.0:
+		velocity = knockback_vel
+		move_and_slide()
+		knockback_vel = knockback_vel.move_toward(Vector2.ZERO, 760.0 * delta)
 
 	var player: ElisabethPlayer = _get_player()
 	if player == null:
@@ -333,22 +391,30 @@ func apply_weapon_perks(perks: PackedStringArray) -> void:
 	if perks.has("frost"):
 		frost_timer = 6.0
 		EventBus.floating_text_requested.emit("FROST!", global_position + Vector2(0, -68), Color(0.45, 0.85, 1.0))
+	if perks.has("heat"):
+		apply_burn(4.5)
 
 
-func take_damage(amount: int, is_crit: bool = false, hit_part: String = "body", is_dot: bool = false) -> void:
+func take_damage(amount: int, is_crit: bool = false, hit_part: String = "body", is_dot: bool = false, force_stagger: bool = false, bonus_tag: String = "") -> void:
 	if state == AIState.DYING:
 		return
 	var final_dmg: int = amount
-	var extra_tag: String = ""
+	var extra_tag: String = bonus_tag
+
+	# PE2 Rule: Enemies stunned/knocked down in SHOCK state take +25% bonus damage!
+	if state == AIState.SHOCK and not is_dot:
+		final_dmg = int(round(float(final_dmg) * 1.25))
+		if extra_tag == "":
+			extra_tag = " [VULNERÁVEL]"
 
 	if is_boss and not is_dot:
 		if hit_part == "core":
-			final_dmg = int(round(float(amount) * 1.45))
+			final_dmg = int(round(float(final_dmg) * 1.45))
 			is_crit = true
-			extra_tag = " [NÚCLEO]"
+			extra_tag += " [NÚCLEO]"
 		elif hit_part == "arms" and not arms_broken:
 			arms_hp = maxi(0, arms_hp - final_dmg)
-			extra_tag = " [BRAÇOS]"
+			extra_tag += " [BRAÇOS]"
 			if arms_hp <= 0:
 				arms_broken = true
 				EventBus.toast_message.emit("BRAÇOS DO MUTANTE ALFA DESTRUÍDOS! Ataque reduzido em 35%!", Color(1.0, 0.82, 0.25))
@@ -359,7 +425,7 @@ func take_damage(amount: int, is_crit: bool = false, hit_part: String = "body", 
 	if not is_dot:
 		AudioManager.play_sfx("hit_enemy", -3.0, 0.09)
 
-	var col: Color = Color(0.55, 1.0, 0.4) if is_dot else (Color(1.0, 0.9, 0.25) if is_crit else Color(1.0, 0.95, 0.95))
+	var col: Color = Color(1.0, 0.55, 0.2) if (is_dot and burn_timer > 0.0) else (Color(0.55, 1.0, 0.4) if is_dot else (Color(1.0, 0.9, 0.25) if is_crit else Color(1.0, 0.95, 0.95)))
 	var label: String = ("%d CRIT!%s" % [final_dmg, extra_tag]) if is_crit else ("%d%s" % [final_dmg, extra_tag])
 	EventBus.floating_text_requested.emit(label, global_position + Vector2(0, -52), col)
 
@@ -372,10 +438,10 @@ func take_damage(amount: int, is_crit: bool = false, hit_part: String = "body", 
 	if is_boss:
 		EventBus.boss_status_changed.emit(hp > 0, enemy_name, hp, max_hp, boss_phase)
 
-	# Trigger Executiva Deformada shock/stagger animation on strong/crit hits
-	if hp > 0 and atlas != null and not is_dot and (is_crit or final_dmg >= 42):
+	# Trigger Executiva Deformada shock/stagger animation on strong/crit hits or PE2 knockdown/Hydra/R.Slug
+	if hp > 0 and not is_dot and (force_stagger or is_crit or final_dmg >= 42):
 		state = AIState.SHOCK
-		state_timer = 0.42
+		state_timer = maxf(state_timer, 0.65 if force_stagger else 0.42)
 		anim_elapsed = 0.0
 
 	queue_redraw()
@@ -394,7 +460,7 @@ func take_damage(amount: int, is_crit: bool = false, hit_part: String = "body", 
 			anim_elapsed = 0.0
 			death_fade_timer = 0.0
 			var facing_up: bool = (dir8 == 1 or dir8 == 6 or dir8 == 7)
-			if is_crit or final_dmg >= 45:
+			if is_crit or final_dmg >= 45 or force_stagger:
 				death_anim_name = "morte_forte_forte_cima_1" if facing_up else "morte_forte_forte_baixo_1"
 			else:
 				death_anim_name = "morte_death_baixo"
@@ -429,19 +495,24 @@ func _draw() -> void:
 		draw_arc(Vector2.ZERO, 120.0, 0.0, TAU, 48, Color(1.0, 0.2, 0.3, 0.85), 2.5, true)
 		draw_arc(Vector2.ZERO, rad, 0.0, TAU, 48, Color(1.0, 0.8, 0.3, 0.9), 2.0, true)
 
-	# Tactical reticle (cyan inside range = 100% dmg; amber outside range = reduced falloff dmg!)
-	if GameState.is_tactical_paused:
-		var reticle_col: Color = Color(0.2, 1.0, 0.9, 0.9) if is_in_tactical_range else Color(1.0, 0.62, 0.2, 0.72)
-		draw_arc(Vector2(0, -24), 26.0, 0.0, TAU, 32, reticle_col, 2.5, true)
-		draw_line(Vector2(-32, -24), Vector2(-18, -24), reticle_col, 2.0)
-		draw_line(Vector2(18, -24), Vector2(32, -24), reticle_col, 2.0)
-		draw_line(Vector2(0, -56), Vector2(0, -42), reticle_col, 2.0)
-		draw_line(Vector2(0, -6), Vector2(0, 8), reticle_col, 2.0)
+	# Real-time PE2 Lock-On Reticle + Closing Critical Focus Ring
+	if is_locked_target or GameState.is_tactical_paused:
+		var focus_ratio: float = clampf(GameState.focus_charge / 100.0, 0.0, 1.0)
+		var crit_ready: bool = (focus_ratio >= 0.85 or GameState.laser_crit_ready) and is_in_tactical_range
+		var reticle_col: Color = Color(1.0, 0.88, 0.22, 0.95) if crit_ready else (Color(0.2, 1.0, 0.9, 0.88) if is_in_tactical_range else Color(1.0, 0.58, 0.2, 0.72))
+		var outer_r: float = lerpf(38.0, 21.0, focus_ratio)
+		draw_arc(Vector2(0, -26), 21.0, 0.0, TAU, 32, Color(reticle_col.r, reticle_col.g, reticle_col.b, 0.45), 1.6, true)
+		draw_arc(Vector2(0, -26), outer_r, 0.0, TAU, 32, reticle_col, 2.4 if crit_ready else 1.8, true)
+		draw_line(Vector2(-30, -26), Vector2(-17, -26), reticle_col, 2.0)
+		draw_line(Vector2(17, -26), Vector2(30, -26), reticle_col, 2.0)
+		draw_line(Vector2(0, -54), Vector2(0, -41), reticle_col, 2.0)
+		draw_line(Vector2(0, -11), Vector2(0, 2), reticle_col, 2.0)
 
-	if not is_boss and (hp < max_hp or GameState.is_tactical_paused):
+	if not is_boss and (hp < max_hp or is_locked_target or scanned_marked or GameState.is_tactical_paused):
 		var bar_w: float = 44.0
 		var bar_h: float = 5.0
 		var top_left: Vector2 = Vector2(-bar_w * 0.5, -72.0)
 		draw_rect(Rect2(top_left, Vector2(bar_w, bar_h)), Color(0.08, 0.08, 0.12, 0.85))
 		var ratio: float = clampf(float(hp) / float(max_hp), 0.0, 1.0)
 		draw_rect(Rect2(top_left, Vector2(bar_w * ratio, bar_h)), Color(0.92, 0.22, 0.28, 0.95))
+

@@ -20,12 +20,42 @@ var play_time_seconds: float = 0.0
 var medkits: int = 3
 var pe_lights: int = 2
 var tools: int = 2
+var super_tools: int = 1
 
 var ammo_by_caliber: Dictionary = {
 	"9mm": 120,
 	"12G": 24,
 	"5.56mm": 90,
 }
+
+## PE2 Special Ammo Reserve Pool by exact ammo_id
+var ammo_by_type: Dictionary = {
+	"9mm_pb": 120,
+	"9mm_hydra": 36,
+	"9mm_spartan": 24,
+	"12g_buckshot": 24,
+	"12g_firefly": 12,
+	"12g_rslug": 10,
+	"556_nato": 90,
+	"556_ap": 32,
+}
+
+## Real-Time Combat 3.0 Timers (PE2 action flow + Children First Battery Thermodynamics)
+var weapon_cooldown: float = 0.0
+var weapon_cooldown_max: float = 0.55
+var attachment_cooldown: float = 0.0
+var focus_charge: float = 100.0
+var laser_crit_ready: bool = false
+
+## Real-Time Reload Under Pressure (PE2: canceled if hit!)
+var is_reloading: bool = false
+var reload_timer: float = 0.0
+var reload_duration: float = 1.35
+var pending_reload_ammo_type: String = ""
+
+## Children First Portable Tech Battery Thermodynamics (HEAT & OVERHEAT)
+var battery_heat: float = 0.0
+var battery_overheat_timer: float = 0.0
 
 var haste_timer: float = 0.0
 var barrier_timer: float = 0.0
@@ -142,13 +172,32 @@ func reset_run() -> void:
 	medkits = 3
 	pe_lights = 2
 	tools = 2
-	ammo_by_caliber = {
-		"9mm": 120,
-		"12G": 24,
-		"5.56mm": 90,
+	super_tools = 1
+	ammo_by_type = {
+		"9mm_pb": 120,
+		"9mm_hydra": 36,
+		"9mm_spartan": 24,
+		"12g_buckshot": 24,
+		"12g_firefly": 12,
+		"12g_rslug": 10,
+		"556_nato": 90,
+		"556_ap": 32,
 	}
+	_sync_caliber_totals_from_types()
 	bestiary_kills = {}
 	weapon_familiarity = {}
+
+	weapon_cooldown = 0.0
+	weapon_cooldown_max = 0.55
+	attachment_cooldown = 0.0
+	focus_charge = 100.0
+	laser_crit_ready = false
+	is_reloading = false
+	reload_timer = 0.0
+	reload_duration = 1.35
+	pending_reload_ammo_type = ""
+	battery_heat = 0.0
+	battery_overheat_timer = 0.0
 
 	haste_timer = 0.0
 	barrier_timer = 0.0
@@ -176,6 +225,12 @@ func reset_run() -> void:
 	EventBus.player_stats_changed.emit()
 
 
+func _sync_caliber_totals_from_types() -> void:
+	ammo_by_caliber["9mm"] = int(ammo_by_type.get("9mm_pb", 0)) + int(ammo_by_type.get("9mm_hydra", 0)) + int(ammo_by_type.get("9mm_spartan", 0))
+	ammo_by_caliber["12G"] = int(ammo_by_type.get("12g_buckshot", 0)) + int(ammo_by_type.get("12g_firefly", 0)) + int(ammo_by_type.get("12g_rslug", 0))
+	ammo_by_caliber["5.56mm"] = int(ammo_by_type.get("556_nato", 0)) + int(ammo_by_type.get("556_ap", 0))
+
+
 func is_world_paused() -> bool:
 	return is_tactical_paused or is_menu_open or is_dialogue_open or is_game_over or is_victory
 
@@ -184,7 +239,11 @@ func get_equipped_weapon() -> WeaponData:
 	if weapons.is_empty():
 		weapons = BioDatabase.create_starter_weapons()
 	equipped_weapon_index = clampi(equipped_weapon_index, 0, weapons.size() - 1)
-	return weapons[equipped_weapon_index]
+	var w: WeaponData = weapons[equipped_weapon_index]
+	if w.loaded_ammo_type == "" or not BioDatabase.AMMO_CATALOG.has(w.loaded_ammo_type):
+		var order: Array = BioDatabase.CALIBER_AMMO_ORDER.get(w.caliber, ["9mm_pb"]) as Array
+		w.loaded_ammo_type = str(order[0])
+	return w
 
 
 func get_equipped_armor() -> ArmorData:
@@ -197,9 +256,20 @@ func get_equipped_armor() -> ArmorData:
 func equip_weapon(index: int) -> void:
 	if index < 0 or index >= weapons.size():
 		return
+	if is_reloading:
+		is_reloading = false
+		reload_timer = 0.0
+		pending_reload_ammo_type = ""
 	equipped_weapon_index = index
 	var w: WeaponData = get_equipped_weapon()
-	EventBus.toast_message.emit("Arma equipada: %s (%s)" % [w.display_name, w.caliber], Color(0.45, 0.9, 1.0))
+	var ammo_info: Dictionary = BioDatabase.get_ammo_info(w.loaded_ammo_type)
+	var att_info: Dictionary = BioDatabase.get_attachment_info(w.attachment_id)
+	if w.perks.has("quickdraw"):
+		focus_charge = 100.0
+	EventBus.toast_message.emit(
+		"Arma: %s | Mun: %s | Slot: %s" % [w.display_name, str(ammo_info.get("name", w.caliber)), str(att_info.get("short_name", "N/A"))],
+		Color(0.45, 0.9, 1.0)
+	)
 	EventBus.player_stats_changed.emit()
 
 
@@ -261,28 +331,141 @@ func cycle_playable_character() -> Dictionary:
 	return ch
 
 
+func get_ammo_for_type(ammo_type: String) -> int:
+	return int(ammo_by_type.get(ammo_type, 0))
+
+
 func get_current_ammo() -> int:
-	var cal: String = get_equipped_weapon().caliber
-	return int(ammo_by_caliber.get(cal, 0))
-
-
-func reload_equipped_weapon() -> bool:
 	var w: WeaponData = get_equipped_weapon()
+	return get_ammo_for_type(w.loaded_ammo_type)
+
+
+func add_ammo(caliber_or_type: String, amount: int) -> String:
+	var target_type: String = caliber_or_type
+	if not BioDatabase.AMMO_CATALOG.has(target_type):
+		match caliber_or_type:
+			"12G": target_type = "12g_buckshot"
+			"5.56mm": target_type = "556_nato"
+			_: target_type = "9mm_pb"
+	ammo_by_type[target_type] = int(ammo_by_type.get(target_type, 0)) + amount
+	_sync_caliber_totals_from_types()
+	EventBus.player_stats_changed.emit()
+	var info: Dictionary = BioDatabase.get_ammo_info(target_type)
+	return str(info.get("name", target_type))
+
+
+func cycle_equipped_ammo_type() -> void:
+	var w: WeaponData = get_equipped_weapon()
+	var order: Array = BioDatabase.CALIBER_AMMO_ORDER.get(w.caliber, ["9mm_pb"]) as Array
+	if order.size() <= 1:
+		return
+	var cur_idx: int = order.find(w.loaded_ammo_type)
+	for offset in range(1, order.size() + 1):
+		var cand: String = str(order[(cur_idx + offset) % order.size()])
+		if get_ammo_for_type(cand) > 0 or cand == w.loaded_ammo_type:
+			if cand == w.loaded_ammo_type:
+				EventBus.toast_message.emit("Sem outra variante de munição %s na reserva." % w.caliber, Color(1.0, 0.72, 0.3))
+				return
+			# Return current mag bullets back to their reserve type before loading the new ammo type
+			if w.mag_current > 0:
+				ammo_by_type[w.loaded_ammo_type] = int(ammo_by_type.get(w.loaded_ammo_type, 0)) + w.mag_current
+				w.mag_current = 0
+			w.loaded_ammo_type = cand
+			_sync_caliber_totals_from_types()
+			var info: Dictionary = BioDatabase.get_ammo_info(cand)
+			EventBus.toast_message.emit("Trocando para %s..." % str(info.get("name", cand)), info.get("color", Color(0.45, 0.95, 1.0)) as Color)
+			reload_equipped_weapon(false)
+			return
+
+
+func get_weapon_reload_duration(w: WeaponData) -> float:
+	var base_t: float = 1.25
+	match get_weapon_class_key(w):
+		"shotgun": base_t = 1.65
+		"rifle": base_t = 1.40
+		"smg": base_t = 1.32
+		_: base_t = 1.18
+	var fam: float = get_weapon_familiarity(w)
+	var mult: float = lerpf(1.0, 0.72, fam)
+	if w.attachment_id == "ext_mag":
+		mult *= 0.75
+	if haste_timer > 0.0:
+		mult *= 0.75
+	return maxf(0.45, base_t * mult)
+
+
+func reload_equipped_weapon(instant: bool = false) -> bool:
+	var w: WeaponData = get_equipped_weapon()
+	if is_reloading and not instant:
+		return false
 	var needed: int = w.capacity - w.mag_current
 	if needed <= 0:
 		EventBus.toast_message.emit("Pente de %s já está cheio!" % w.display_name, Color(0.6, 0.85, 1.0))
 		return false
-	var reserve: int = int(ammo_by_caliber.get(w.caliber, 0))
+	var reserve: int = get_ammo_for_type(w.loaded_ammo_type)
 	if reserve <= 0:
-		EventBus.toast_message.emit("Sem munição reserva %s!" % w.caliber, Color(1.0, 0.35, 0.35))
-		return false
-	var loaded: int = mini(needed, reserve)
-	w.mag_current += loaded
-	ammo_by_caliber[w.caliber] = reserve - loaded
-	AudioManager.play_sfx("reload", -2.0, 0.04)
-	EventBus.toast_message.emit("Recarregado: %s (%d/%d)" % [w.display_name, w.mag_current, w.capacity], Color(0.45, 0.95, 1.0))
+		# Fallback: auto-switch to another available ammo variant of the same caliber if present!
+		var order: Array = BioDatabase.CALIBER_AMMO_ORDER.get(w.caliber, []) as Array
+		var fallback_type: String = ""
+		for cand_v in order:
+			var cand: String = str(cand_v)
+			if get_ammo_for_type(cand) > 0:
+				fallback_type = cand
+				break
+		if fallback_type != "":
+			if w.mag_current > 0:
+				ammo_by_type[w.loaded_ammo_type] = int(ammo_by_type.get(w.loaded_ammo_type, 0)) + w.mag_current
+				w.mag_current = 0
+			w.loaded_ammo_type = fallback_type
+			reserve = get_ammo_for_type(fallback_type)
+			needed = w.capacity
+		else:
+			var ainfo: Dictionary = BioDatabase.get_ammo_info(w.loaded_ammo_type)
+			EventBus.toast_message.emit("Sem munição reserva de %s!" % str(ainfo.get("name", w.caliber)), Color(1.0, 0.35, 0.35))
+			return false
+
+	if instant or in_safe_room or is_menu_open:
+		_complete_reload_now()
+		return true
+
+	is_reloading = true
+	reload_duration = get_weapon_reload_duration(w)
+	reload_timer = reload_duration
+	pending_reload_ammo_type = w.loaded_ammo_type
+	AudioManager.play_sfx("tactical_open", -4.0, 0.08)
+	var ammo_info: Dictionary = BioDatabase.get_ammo_info(w.loaded_ammo_type)
+	EventBus.toast_message.emit("Recarregando %s [%s] (%.1fs)..." % [w.display_name, str(ammo_info.get("short_name", "")), reload_duration], Color(0.55, 0.92, 1.0))
 	EventBus.player_stats_changed.emit()
 	return true
+
+
+func _complete_reload_now() -> void:
+	var w: WeaponData = get_equipped_weapon()
+	var needed: int = w.capacity - w.mag_current
+	var reserve: int = get_ammo_for_type(w.loaded_ammo_type)
+	if needed > 0 and reserve > 0:
+		var loaded: int = mini(needed, reserve)
+		w.mag_current += loaded
+		ammo_by_type[w.loaded_ammo_type] = reserve - loaded
+		_sync_caliber_totals_from_types()
+		AudioManager.play_sfx("reload", -2.0, 0.04)
+		var ammo_info: Dictionary = BioDatabase.get_ammo_info(w.loaded_ammo_type)
+		EventBus.toast_message.emit("Pronto: %s [%s] (%d/%d)" % [w.display_name, str(ammo_info.get("short_name", "")), w.mag_current, w.capacity], Color(0.45, 0.95, 1.0))
+	is_reloading = false
+	reload_timer = 0.0
+	pending_reload_ammo_type = ""
+	EventBus.player_stats_changed.emit()
+
+
+func cancel_reload_on_hit(world_pos: Vector2) -> void:
+	if not is_reloading:
+		return
+	is_reloading = false
+	reload_timer = 0.0
+	pending_reload_ammo_type = ""
+	EventBus.floating_text_requested.emit("RECARGA INTERROMPIDA!", world_pos + Vector2(0, -62), Color(1.0, 0.32, 0.25))
+	EventBus.toast_message.emit("Golpe recebido! Recarga cancelada!", Color(1.0, 0.35, 0.3))
+	EventBus.player_stats_changed.emit()
 
 
 func consume_mag_ammo(count: int) -> int:
@@ -293,8 +476,73 @@ func consume_mag_ammo(count: int) -> int:
 	return used
 
 
-func tune_weapon(target_idx: int, donor_idx: int) -> String:
-	if tools <= 0:
+func start_weapon_cooldown(w: WeaponData) -> void:
+	var base_cd: float = 0.58
+	match w.fire_pattern:
+		"spread": base_cd = 0.88
+		"auto": base_cd = 0.48
+		"burst": base_cd = 0.60
+		"precision": base_cd = 0.56
+		_: base_cd = 0.52
+	var fam: float = get_weapon_familiarity(w)
+	base_cd *= lerpf(1.0, 0.82, fam)
+	if w.perks.has("2comm"):
+		base_cd *= 0.65
+	if haste_timer > 0.0:
+		base_cd *= 0.72
+	weapon_cooldown_max = maxf(0.22, base_cd)
+	weapon_cooldown = weapon_cooldown_max
+	atb = 0.0
+	EventBus.player_stats_changed.emit()
+
+
+func can_fire_realtime() -> bool:
+	return not is_reloading and weapon_cooldown <= 0.01 and not is_world_paused()
+
+
+func can_use_tech_module(cost: float) -> bool:
+	if battery_overheat_timer > 0.0:
+		EventBus.toast_message.emit("SUPERAQUECIMENTO! Aguarde %.1fs para resfriar o cinto." % battery_overheat_timer, Color(1.0, 0.38, 0.22))
+		return false
+	if pe < cost:
+		EventBus.toast_message.emit("Bateria insuficiente (%d%% necessário)." % int(cost), Color(1.0, 0.45, 0.45))
+		return false
+	return true
+
+
+func consume_battery_and_add_heat(cost: float, heat_gain: float, world_pos: Vector2) -> void:
+	pe = maxf(0.0, pe - cost)
+	if is_reloading:
+		cancel_reload_on_hit(world_pos)
+	# Armor Tech-Defense slightly mitigates heat buildup
+	var dissipation_factor: float = clampf(1.0 - float(get_equipped_armor().pe_defense_bonus) * 0.012, 0.65, 1.0)
+	battery_heat = clampf(battery_heat + heat_gain * dissipation_factor, 0.0, 100.0)
+	if battery_heat >= 99.5:
+		battery_heat = 100.0
+		battery_overheat_timer = 6.0
+		AudioManager.play_sfx("player_hurt", -3.0, 0.18)
+		EventBus.floating_text_requested.emit("SUPERAQUECIMENTO! (6s)", world_pos + Vector2(0, -70), Color(1.0, 0.38, 0.18))
+		EventBus.toast_message.emit("ALERTA TÉRMICO: Protótipos da Children First em resfriamento forçado (6s)!", Color(1.0, 0.42, 0.2))
+	EventBus.player_stats_changed.emit()
+
+
+func cycle_weapon_attachment(weapon_idx: int) -> String:
+	if weapon_idx < 0 or weapon_idx >= weapons.size():
+		return "Arma inválida."
+	var w: WeaponData = weapons[weapon_idx]
+	var order: Array[String] = ["strobe_light", "tactical_bayonet", "laser_sight", "underbarrel_taser", "ext_mag"]
+	var idx: int = order.find(w.attachment_id)
+	w.attachment_id = order[(idx + 1) % order.size()]
+	var info: Dictionary = BioDatabase.get_attachment_info(w.attachment_id)
+	AudioManager.play_sfx("reload", -3.0, 0.06)
+	EventBus.player_stats_changed.emit()
+	return "Slot Físico de %s: %s acoplado!" % [w.display_name, str(info.get("name", w.attachment_id))]
+
+
+func tune_weapon(target_idx: int, donor_idx: int, use_super_tool: bool = false) -> String:
+	if use_super_tool and super_tools <= 0:
+		return "Você precisa de 1 SuperTool (Kit de Precisão) para Tune sem destruir a doadora."
+	if not use_super_tool and tools <= 0:
 		return "Você precisa de 1 Tool para fazer Tune."
 	if target_idx == donor_idx:
 		return "Escolha uma arma doadora diferente da arma alvo."
@@ -303,31 +551,89 @@ func tune_weapon(target_idx: int, donor_idx: int) -> String:
 
 	var target: WeaponData = weapons[target_idx]
 	var donor: WeaponData = weapons[donor_idx]
-	var atk_gain: int = maxi(3, int(floor(float(donor.attack_bonus) * 0.4)))
+	var atk_gain: int = maxi(3, int(floor(float(donor.attack_bonus) * 0.42)))
 	var rng_gain: float = 14.0 if donor.range_px >= target.range_px else 6.0
+	var cap_gain: int = 2 if donor.capacity >= target.capacity else 1
 
 	target.attack_bonus += atk_gain
-	target.range_px = minf(380.0, target.range_px + rng_gain)
+	target.range_px = minf(390.0, target.range_px + rng_gain)
+	target.capacity += cap_gain
 	var transferred_perks: PackedStringArray = PackedStringArray()
 	for p in donor.perks:
-		if not target.perks.has(p) and target.perks.size() < 3:
+		if not target.perks.has(p) and target.perks.size() < target.max_perks:
 			target.perks.append(p)
 			transferred_perks.append(p.to_upper())
 
 	if not target.display_name.ends_with("+"):
 		target.display_name += "+"
 
-	tools -= 1
-	weapons.remove_at(donor_idx)
-	if equipped_weapon_index == donor_idx:
-		equipped_weapon_index = target_idx if target_idx < donor_idx else maxi(0, target_idx - 1)
-	elif equipped_weapon_index > donor_idx:
-		equipped_weapon_index -= 1
+	if use_super_tool:
+		super_tools -= 1
+		donor.attack_bonus = maxi(6, int(floor(float(donor.attack_bonus) * 0.55)))
+		donor.perks = PackedStringArray()
+	else:
+		tools -= 1
+		weapons.remove_at(donor_idx)
+		if equipped_weapon_index == donor_idx:
+			equipped_weapon_index = target_idx if target_idx < donor_idx else maxi(0, target_idx - 1)
+		elif equipped_weapon_index > donor_idx:
+			equipped_weapon_index -= 1
 
 	AudioManager.play_sfx("level_up", -3.0, 0.05)
 	EventBus.player_stats_changed.emit()
 	var perk_str: String = (" | Perks: " + ", ".join(transferred_perks)) if not transferred_perks.is_empty() else ""
-	return "TUNE! %s +%d ATK, +%dpx%s" % [target.display_name, atk_gain, int(rng_gain), perk_str]
+	var tool_tag: String = "SUPER-TUNE" if use_super_tool else "TUNE"
+	return "%s! %s +%d ATK, +%dpx, +%d Cap%s" % [tool_tag, target.display_name, atk_gain, int(rng_gain), cap_gain, perk_str]
+
+
+func tune_armor(target_idx: int, donor_idx: int, use_super_tool: bool = false) -> String:
+	if use_super_tool and super_tools <= 0:
+		return "Você precisa de 1 SuperTool para Tune sem destruir a armadura doadora."
+	if not use_super_tool and tools <= 0:
+		return "Você precisa de 1 Tool para fazer Tune de Armadura."
+	if target_idx == donor_idx:
+		return "Escolha uma armadura doadora diferente da armadura alvo."
+	if target_idx < 0 or target_idx >= armors.size() or donor_idx < 0 or donor_idx >= armors.size():
+		return "Seleção de armadura inválida."
+
+	var target: ArmorData = armors[target_idx]
+	var donor: ArmorData = armors[donor_idx]
+	var def_gain: int = maxi(2, int(floor(float(donor.defense_bonus) * 0.4)))
+	var tech_gain: int = maxi(2, int(floor(float(donor.pe_defense_bonus) * 0.4)))
+	var hp_gain: int = maxi(10, int(floor(float(donor.hp_bonus) * 0.4)))
+
+	target.defense_bonus += def_gain
+	target.pe_defense_bonus += tech_gain
+	target.hp_bonus += hp_gain
+	if target_idx == equipped_armor_index:
+		max_hp += hp_gain
+		hp += hp_gain
+
+	var transferred_perks: PackedStringArray = PackedStringArray()
+	for p in donor.perks:
+		if not target.perks.has(p) and target.perks.size() < target.max_perks:
+			target.perks.append(p)
+			transferred_perks.append(p.to_upper())
+
+	if not target.display_name.ends_with("+"):
+		target.display_name += "+"
+
+	if use_super_tool:
+		super_tools -= 1
+		donor.defense_bonus = maxi(4, int(floor(float(donor.defense_bonus) * 0.55)))
+		donor.perks = PackedStringArray()
+	else:
+		tools -= 1
+		armors.remove_at(donor_idx)
+		if equipped_armor_index == donor_idx:
+			equipped_armor_index = target_idx if target_idx < donor_idx else maxi(0, target_idx - 1)
+		elif equipped_armor_index > donor_idx:
+			equipped_armor_index -= 1
+
+	AudioManager.play_sfx("level_up", -3.0, 0.05)
+	EventBus.player_stats_changed.emit()
+	var perk_str: String = (" | Perks: " + ", ".join(transferred_perks)) if not transferred_perks.is_empty() else ""
+	return "ARMOR TUNE! %s +%d DEF, +%d TECH, +%d HP%s" % [target.display_name, def_gain, tech_gain, hp_gain, perk_str]
 
 
 func apply_status(status_id: String, duration: float, world_pos: Vector2) -> void:
@@ -375,54 +681,86 @@ func use_medkit() -> bool:
 
 
 func use_pe_light() -> bool:
-	if pe_lights <= 0 or pe >= max_pe:
+	if pe_lights <= 0 or (pe >= max_pe and battery_heat <= 0.0 and battery_overheat_timer <= 0.0):
 		return false
 	pe_lights -= 1
 	pe = minf(max_pe, pe + 55.0)
+	battery_heat = maxf(0.0, battery_heat - 40.0)
+	battery_overheat_timer = 0.0
 	AudioManager.play_sfx("haste", -3.5, 0.04)
-	EventBus.toast_message.emit("PE Light usado! +55 PE", Color(0.75, 0.5, 1.0))
+	EventBus.toast_message.emit("Célula de Bateria usada! +55% BAT e Resfriamento Térmico", Color(0.35, 0.92, 1.0))
 	EventBus.player_stats_changed.emit()
 	return true
 
 
 func spend_bp_upgrade(stat_type: String) -> String:
-	var cost: int = 10
+	var w: WeaponData = get_equipped_weapon()
+	var a: ArmorData = get_equipped_armor()
+	var cost: int = 12
+	var msg: String = ""
 	match stat_type:
-		"hp":
+		"gun_atk", "atk":
+			cost = 12
+			if bp < cost:
+				return "BP insuficiente (precisa de %d BP)." % cost
+			bp -= cost
+			w.attack_bonus += 3
+			msg = "Upgrade PE1: %s +3 ATK!" % w.display_name
+		"gun_rng":
 			cost = 10
 			if bp < cost:
 				return "BP insuficiente (precisa de %d BP)." % cost
 			bp -= cost
-			max_hp += 15
-			hp += 15
-		"pe":
+			w.range_px = minf(400.0, w.range_px + 15.0)
+			msg = "Upgrade PE1: %s +15px Alcance!" % w.display_name
+		"gun_cap", "atb":
+			cost = 12
+			if bp < cost:
+				return "BP insuficiente (precisa de %d BP)." % cost
+			bp -= cost
+			w.capacity += 2
+			w.mag_current += 2
+			msg = "Upgrade PE1: %s +2 Capacidade de Pente!" % w.display_name
+		"armor_def":
+			cost = 12
+			if bp < cost:
+				return "BP insuficiente (precisa de %d BP)." % cost
+			bp -= cost
+			a.defense_bonus += 3
+			a.pe_defense_bonus += 2
+			msg = "Upgrade PE1: %s +3 DEF / +2 Dissipação!" % a.display_name
+		"armor_hp", "hp":
 			cost = 10
 			if bp < cost:
 				return "BP insuficiente (precisa de %d BP)." % cost
 			bp -= cost
-			max_pe += 10.0
-			pe = minf(max_pe, pe + 10.0)
-		"atk":
-			cost = 15
+			a.hp_bonus += 20
+			max_hp += 20
+			hp += 20
+			msg = "Upgrade PE1: %s +20 HP Máximo!" % a.display_name
+		"battery_cap", "pe":
+			cost = 10
 			if bp < cost:
 				return "BP insuficiente (precisa de %d BP)." % cost
 			bp -= cost
-			base_attack += 3
-		"atb":
-			cost = 15
-			if bp < cost:
-				return "BP insuficiente (precisa de %d BP)." % cost
-			bp -= cost
-			atb_rate += 3.5
+			max_pe += 12.0
+			pe = minf(max_pe, pe + 12.0)
+			battery_heat = maxf(0.0, battery_heat - 20.0)
+			msg = "Bateria Children First: +12% Capacidade & Resfriamento!"
 		_:
 			return ""
 	AudioManager.play_sfx("level_up", -3.0, 0.05)
 	EventBus.player_stats_changed.emit()
-	return "Evolução Bio-Celular aplicada!"
+	return msg
 
 
 func get_current_range_px() -> float:
-	var base_range: float = get_equipped_weapon().range_px
+	var w: WeaponData = get_equipped_weapon()
+	var base_range: float = w.range_px
+	var ammo_info: Dictionary = BioDatabase.get_ammo_info(w.loaded_ammo_type)
+	base_range *= float(ammo_info.get("range_mult", 1.0))
+	if w.attachment_id == "laser_sight":
+		base_range *= 1.12
 	if tactical_action_mode == "energy_shot":
 		return base_range + 90.0
 	return base_range
@@ -456,7 +794,7 @@ func get_formatted_play_time() -> String:
 	return "%02d:%02d:%02d" % [hrs, mins, secs]
 
 
-func tick_realtime(delta: float) -> void:
+func tick_realtime(delta: float, is_player_moving_fast: bool = false) -> void:
 	if not is_game_over and not is_victory:
 		play_time_seconds += delta
 
@@ -464,6 +802,54 @@ func tick_realtime(delta: float) -> void:
 		return
 
 	var changed: bool = false
+
+	# Real-time weapon cycle cooldown
+	if weapon_cooldown > 0.0:
+		weapon_cooldown = maxf(0.0, weapon_cooldown - delta)
+		atb = clampf((1.0 - (weapon_cooldown / maxf(0.1, weapon_cooldown_max))) * 100.0, 0.0, 100.0)
+		changed = true
+	elif atb < 100.0:
+		atb = 100.0
+		changed = true
+
+	# Real-time physical attachment secondary fire cooldown
+	if attachment_cooldown > 0.0:
+		attachment_cooldown = maxf(0.0, attachment_cooldown - delta)
+		changed = true
+
+	# Real-time reload under pressure (PE2)
+	if is_reloading:
+		reload_timer = maxf(0.0, reload_timer - delta)
+		changed = true
+		if reload_timer <= 0.0:
+			_complete_reload_now()
+
+	# Critical Focus Ring buildup (builds faster when standing still / with weapon familiarity / with Laser Sight)
+	var w: WeaponData = get_equipped_weapon()
+	var fam: float = get_weapon_familiarity(w)
+	var focus_rate: float = (18.0 if is_player_moving_fast else 56.0) * lerpf(1.0, 1.38, fam)
+	if w.attachment_id == "laser_sight":
+		focus_rate *= 1.45
+	if haste_timer > 0.0:
+		focus_rate *= 1.25
+	if laser_crit_ready:
+		focus_charge = 100.0
+	elif focus_charge < 100.0 and not is_reloading:
+		focus_charge = minf(100.0, focus_charge + focus_rate * delta)
+		changed = true
+
+	# Children First Battery Thermodynamics (Heat dissipation & Overheat timer)
+	if battery_overheat_timer > 0.0:
+		battery_overheat_timer = maxf(0.0, battery_overheat_timer - delta)
+		battery_heat = (battery_overheat_timer / 6.0) * 100.0
+		if battery_overheat_timer <= 0.0:
+			battery_heat = 0.0
+			EventBus.toast_message.emit("Módulos Children First resfriados e operacionais!", Color(0.35, 0.95, 1.0))
+		changed = true
+	elif battery_heat > 0.0:
+		var cool_rate: float = 34.0 if in_safe_room else (15.5 + float(get_equipped_armor().pe_defense_bonus) * 0.25)
+		battery_heat = maxf(0.0, battery_heat - cool_rate * delta)
+		changed = true
 
 	if haste_timer > 0.0:
 		haste_timer = maxf(0.0, haste_timer - delta)
@@ -493,16 +879,8 @@ func tick_realtime(delta: float) -> void:
 		stiff_timer = maxf(0.0, stiff_timer - delta)
 		changed = true
 
-	var atb_mult: float = 2.0 if haste_timer > 0.0 else 1.0
-	if atb < 100.0:
-		var was_ready: bool = atb >= 99.9
-		atb = minf(100.0, atb + atb_rate * atb_mult * delta)
-		if not was_ready and atb >= 99.9:
-			AudioManager.play_sfx("atb_ready", -5.0, 0.02)
-		changed = true
-
-	var pe_regen: float = 12.0 if in_safe_room else 2.2
-	if pe < max_pe:
+	var pe_regen: float = 14.0 if in_safe_room else 2.6
+	if pe < max_pe and battery_overheat_timer <= 0.0:
 		pe = minf(max_pe, pe + pe_regen * delta)
 		changed = true
 
@@ -521,12 +899,11 @@ func tick_realtime(delta: float) -> void:
 
 
 func is_atb_ready() -> bool:
-	return atb >= 99.9
+	return weapon_cooldown <= 0.01 and not is_reloading
 
 
 func consume_atb() -> void:
-	atb = 0.0
-	EventBus.player_stats_changed.emit()
+	start_weapon_cooldown(get_equipped_weapon())
 
 
 func apply_damage(amount: int, world_pos: Vector2) -> void:
@@ -542,6 +919,11 @@ func apply_damage(amount: int, world_pos: Vector2) -> void:
 	AudioManager.play_sfx("player_hurt", -2.0, 0.05)
 	EventBus.floating_text_requested.emit("-%d" % mitigated, world_pos + Vector2(0, -40), Color(1.0, 0.28, 0.32))
 	EventBus.screen_shake_requested.emit(7.0, 0.22)
+
+	# PE2 Rule: Taking damage interrupts real-time reload and resets Critical Focus!
+	if is_reloading:
+		cancel_reload_on_hit(world_pos)
+	focus_charge = maxf(0.0, focus_charge - 35.0)
 
 	# Auto-Heal armor perk: auto-triggers Medkit below 25% HP
 	if hp > 0 and hp < int(max_hp * 0.25) and has_armor_perk("autoheal") and medkits > 0:
@@ -580,17 +962,17 @@ func award_exp_and_bp(exp_gain: int, bp_gain: int, world_pos: Vector2) -> void:
 		hp = max_hp
 		max_pe += 15.0
 		pe = max_pe
+		battery_heat = 0.0
+		battery_overheat_timer = 0.0
 		base_attack += 4
 		AudioManager.play_sfx("level_up", -1.5, 0.0)
 		EventBus.floating_text_requested.emit("LEVEL UP! LV.%d" % level, world_pos + Vector2(0, -64), Color(1.0, 0.88, 0.3))
-		EventBus.toast_message.emit("Nível %d alcançado! HP e PE restaurados." % level, Color(1.0, 0.85, 0.3))
+		EventBus.toast_message.emit("Nível %d alcançado! HP e Bateria Tática restaurados." % level, Color(1.0, 0.85, 0.3))
 	EventBus.player_stats_changed.emit()
 
 
 func set_tactical_pause(active: bool, mode_type: String = "attack") -> void:
-	if active and (not is_atb_ready() or is_menu_open or is_dialogue_open):
-		if not is_menu_open and not is_dialogue_open:
-			EventBus.toast_message.emit("Barra ATB carregando...", Color(1.0, 0.7, 0.3))
+	if active and (is_menu_open or is_dialogue_open):
 		return
 	is_tactical_paused = active
 	tactical_action_mode = mode_type
@@ -642,9 +1024,29 @@ func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
 			"mag_current": w.mag_current,
 			"fire_pattern": w.fire_pattern,
 			"shot_interval": w.shot_interval,
+			"loaded_ammo_type": w.loaded_ammo_type,
+			"attachment_id": w.attachment_id,
+			"max_perks": w.max_perks,
 			"perks": perks_arr,
 			"icon_path": w.icon_path,
 			"description": w.description,
+		})
+
+	var serialized_armors: Array = []
+	for a in armors:
+		var aperks_arr: Array = []
+		for apk in a.perks:
+			aperks_arr.append(str(apk))
+		serialized_armors.append({
+			"id": a.id,
+			"display_name": a.display_name,
+			"defense_bonus": a.defense_bonus,
+			"pe_defense_bonus": a.pe_defense_bonus,
+			"hp_bonus": a.hp_bonus,
+			"max_perks": a.max_perks,
+			"perks": aperks_arr,
+			"icon_path": a.icon_path,
+			"description": a.description,
 		})
 
 	var room_data: Dictionary = RoomDatabase.get_room(current_room_id)
@@ -669,8 +1071,11 @@ func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
 		"medkits": medkits,
 		"pe_lights": pe_lights,
 		"tools": tools,
+		"super_tools": super_tools,
 		"ammo_by_caliber": ammo_by_caliber,
+		"ammo_by_type": ammo_by_type,
 		"weapons": serialized_weapons,
+		"armors": serialized_armors,
 		"equipped_weapon_index": equipped_weapon_index,
 		"equipped_armor_index": equipped_armor_index,
 		"has_keycard": has_keycard,
@@ -729,9 +1134,19 @@ func load_game() -> bool:
 	medkits = int(data.get("medkits", 3))
 	pe_lights = int(data.get("pe_lights", 2))
 	tools = int(data.get("tools", 2))
+	super_tools = int(data.get("super_tools", 1))
 
-	if data.get("ammo_by_caliber") is Dictionary:
-		ammo_by_caliber = (data["ammo_by_caliber"] as Dictionary).duplicate()
+	if data.get("ammo_by_type") is Dictionary:
+		var saved_types: Dictionary = data["ammo_by_type"] as Dictionary
+		for k in saved_types.keys():
+			ammo_by_type[str(k)] = int(saved_types[k])
+		_sync_caliber_totals_from_types()
+	elif data.get("ammo_by_caliber") is Dictionary:
+		var saved_cal: Dictionary = data["ammo_by_caliber"] as Dictionary
+		ammo_by_type["9mm_pb"] = int(saved_cal.get("9mm", 120))
+		ammo_by_type["12g_buckshot"] = int(saved_cal.get("12G", 24))
+		ammo_by_type["556_nato"] = int(saved_cal.get("5.56mm", 90))
+		_sync_caliber_totals_from_types()
 
 	if data.get("weapons") is Array:
 		var starter_catalog: Array[WeaponData] = BioDatabase.create_starter_weapons()
@@ -754,8 +1169,11 @@ func load_game() -> bool:
 				w.rate_of_fire = int(d.get("rate_of_fire", tmpl.rate_of_fire if tmpl != null else 2))
 				w.capacity = int(d.get("capacity", tmpl.capacity if tmpl != null else 15))
 				w.mag_current = clampi(int(d.get("mag_current", w.capacity)), 0, w.capacity)
-				w.fire_pattern = str(d.get("fire_pattern", tmpl.fire_pattern if tmpl != null else "single"))
+				w.fire_pattern = str(d.get("fire_pattern", tmpl.fire_pattern if tmpl != null else "burst"))
 				w.shot_interval = float(d.get("shot_interval", tmpl.shot_interval if tmpl != null else 0.12))
+				w.loaded_ammo_type = str(d.get("loaded_ammo_type", tmpl.loaded_ammo_type if tmpl != null else "9mm_pb"))
+				w.attachment_id = str(d.get("attachment_id", tmpl.attachment_id if tmpl != null else "laser_sight"))
+				w.max_perks = int(d.get("max_perks", tmpl.max_perks if tmpl != null else 4))
 				if d.get("perks") is Array:
 					var pks := PackedStringArray()
 					for pv in (d["perks"] as Array):
@@ -768,6 +1186,37 @@ func load_game() -> bool:
 				loaded_weapons.append(w)
 		if not loaded_weapons.is_empty():
 			weapons = loaded_weapons
+
+	if data.get("armors") is Array:
+		var starter_armors: Array[ArmorData] = BioDatabase.create_starter_armors()
+		var armor_by_id: Dictionary = {}
+		for sa in starter_armors:
+			armor_by_id[sa.id] = sa
+		var loaded_armors: Array[ArmorData] = []
+		for ad in (data["armors"] as Array):
+			if ad is Dictionary:
+				var d: Dictionary = ad as Dictionary
+				var aid: String = str(d.get("id", "gala_jacket"))
+				var tmpl_a: ArmorData = armor_by_id.get(aid, null) as ArmorData
+				var a := ArmorData.new()
+				a.id = aid
+				a.display_name = str(d.get("display_name", tmpl_a.display_name if tmpl_a != null else "Jaqueta de Gala"))
+				a.defense_bonus = int(d.get("defense_bonus", tmpl_a.defense_bonus if tmpl_a != null else 6))
+				a.pe_defense_bonus = int(d.get("pe_defense_bonus", tmpl_a.pe_defense_bonus if tmpl_a != null else 4))
+				a.hp_bonus = int(d.get("hp_bonus", tmpl_a.hp_bonus if tmpl_a != null else 0))
+				a.max_perks = int(d.get("max_perks", tmpl_a.max_perks if tmpl_a != null else 4))
+				if d.get("perks") is Array:
+					var apks := PackedStringArray()
+					for apv in (d["perks"] as Array):
+						apks.append(str(apv))
+					a.perks = apks
+				elif tmpl_a != null:
+					a.perks = tmpl_a.perks.duplicate()
+				a.icon_path = str(d.get("icon_path", tmpl_a.icon_path if tmpl_a != null else "res://assets/icons/Pe1_icon_inv_jacket.png"))
+				a.description = str(d.get("description", tmpl_a.description if tmpl_a != null else ""))
+				loaded_armors.append(a)
+		if not loaded_armors.is_empty():
+			armors = loaded_armors
 
 	equipped_weapon_index = clampi(int(data.get("equipped_weapon_index", 0)), 0, maxi(0, weapons.size() - 1))
 	equipped_armor_index = clampi(int(data.get("equipped_armor_index", 0)), 0, maxi(0, armors.size() - 1))
@@ -789,6 +1238,7 @@ func load_game() -> bool:
 
 	EventBus.player_stats_changed.emit()
 	return true
+
 
 
 func _unhandled_input(event: InputEvent) -> void:

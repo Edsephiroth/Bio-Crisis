@@ -153,7 +153,7 @@ func _process(delta: float) -> void:
 	else:
 		camera.offset = Vector2.ZERO
 
-	if GameState.is_tactical_paused:
+	if GameState.is_tactical_paused or GameState.is_reloading or GameState.battery_overheat_timer > 0.0 or not get_tree().get_nodes_in_group("enemies").is_empty():
 		sphere_pulse += delta * 3.0
 		queue_redraw()
 
@@ -243,10 +243,14 @@ func _physics_process(delta: float) -> void:
 		input_vec = input_vec.normalized()
 
 	var is_running: bool = (raw_len > 0.75) if using_joy else Input.is_action_pressed("run")
+	if GameState.is_reloading:
+		is_running = false
 
 	var speed_mult: float = 1.35 if GameState.haste_timer > 0.0 else 1.0
 	if GameState.stiff_timer > 0.0:
 		speed_mult *= 0.55
+	if GameState.is_reloading:
+		speed_mult *= 0.78
 
 	var base_spd: float = run_speed if is_running else walk_speed
 	velocity = Vector2(input_vec.x, input_vec.y * y_scale_movimento) * base_spd * speed_mult
@@ -277,18 +281,36 @@ func _draw() -> void:
 	draw_circle(Vector2.ZERO, 14.0, Color(0.0, 0.0, 0.0, 0.42))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
-	if GameState.is_tactical_paused:
+	# Real-time reload bar overhead (PE2 style: cancelable on hit!)
+	if GameState.is_reloading and GameState.reload_duration > 0.01:
+		var prog: float = clampf(1.0 - (GameState.reload_timer / GameState.reload_duration), 0.0, 1.0)
+		var bw: float = 48.0
+		var bh: float = 5.5
+		var tl := Vector2(-bw * 0.5, -90.0)
+		draw_rect(Rect2(tl, Vector2(bw, bh)), Color(0.05, 0.08, 0.12, 0.92))
+		draw_rect(Rect2(tl, Vector2(bw * prog, bh)), Color(0.25, 0.92, 1.0, 0.98))
+		draw_rect(Rect2(tl, Vector2(bw, bh)), Color(0.85, 0.96, 1.0, 0.8), false, 1.0)
+
+	# Subtle real-time range indicator during active combat OR full tactical sphere when paused
+	var has_enemies: bool = not get_tree().get_nodes_in_group("enemies").is_empty()
+	if GameState.is_tactical_paused or has_enemies:
 		var r: float = GameState.get_current_range_px()
 		var is_energy: bool = GameState.tactical_action_mode == "energy_shot"
 		var base_col: Color = Color(0.85, 0.3, 1.0, 1.0) if is_energy else Color(0.15, 0.92, 0.96, 1.0)
-		var pulse_alpha: float = 0.10 + 0.04 * sin(sphere_pulse)
 
-		# Elliptical tactical range (1.0 x y_scale_movimento) per GUIA_JILL.md
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.0, y_scale_movimento))
-		draw_circle(Vector2.ZERO, r, Color(base_col.r, base_col.g, base_col.b, pulse_alpha))
-		draw_arc(Vector2.ZERO, r, 0.0, TAU, 72, Color(base_col.r, base_col.g, base_col.b, 0.85), 2.5, true)
-		draw_arc(Vector2.ZERO, r * 0.65, 0.0, TAU, 48, Color(base_col.r, base_col.g, base_col.b, 0.28), 1.2, true)
-		draw_arc(Vector2.ZERO, r * 0.33, 0.0, TAU, 36, Color(base_col.r, base_col.g, base_col.b, 0.22), 1.0, true)
-		draw_line(Vector2(-r, 0), Vector2(r, 0), Color(base_col.r, base_col.g, base_col.b, 0.20), 1.0)
-		draw_line(Vector2(0, -r), Vector2(0, r), Color(base_col.r, base_col.g, base_col.b, 0.20), 1.0)
+		if GameState.is_tactical_paused:
+			var pulse_alpha: float = 0.10 + 0.04 * sin(sphere_pulse)
+			draw_circle(Vector2.ZERO, r, Color(base_col.r, base_col.g, base_col.b, pulse_alpha))
+			draw_arc(Vector2.ZERO, r, 0.0, TAU, 72, Color(base_col.r, base_col.g, base_col.b, 0.85), 2.5, true)
+			draw_arc(Vector2.ZERO, r * 0.65, 0.0, TAU, 48, Color(base_col.r, base_col.g, base_col.b, 0.28), 1.2, true)
+			draw_arc(Vector2.ZERO, 68.0, 0.0, TAU, 36, Color(1.0, 0.78, 0.25, 0.42), 1.4, true)
+			draw_line(Vector2(-r, 0), Vector2(r, 0), Color(base_col.r, base_col.g, base_col.b, 0.20), 1.0)
+			draw_line(Vector2(0, -r), Vector2(0, r), Color(base_col.r, base_col.g, base_col.b, 0.20), 1.0)
+		else:
+			# Subtle real-time optimal range & point-blank ring (PE2 spatial feedback)
+			draw_arc(Vector2.ZERO, r, 0.0, TAU, 64, Color(base_col.r, base_col.g, base_col.b, 0.22), 1.3, true)
+			if GameState.get_equipped_weapon().fire_pattern == "spread":
+				draw_arc(Vector2.ZERO, 68.0, 0.0, TAU, 36, Color(1.0, 0.72, 0.22, 0.25), 1.1, true)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
