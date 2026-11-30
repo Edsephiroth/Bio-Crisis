@@ -1,7 +1,7 @@
 class_name BioDatabase
 extends RefCounted
 
-## Static catalog for Bio Crisis Combat System 3.0 (weapons, PE2 special ammo, PE2 physical attachments, PE1 armors, lore documents, bestiary).
+## Static catalog for Bio Crisis Combat System (weapons, special ammo, physical attachments, armors, lore documents, bestiary).
 
 const AMMO_CATALOG: Dictionary = {
 	"9mm_pb": {
@@ -203,17 +203,17 @@ static func create_starter_armors() -> Array[ArmorData]:
 	list.append(_make_armor(
 		"gala_jacket", "Jaqueta de Gala", 6, 4, 0, 3, PackedStringArray([]),
 		"res://assets/icons/Pe1_icon_inv_jacket.png",
-		"Roupa civil usada por Elisabeth na gala da ONG Children First. (3 Slots PE1)"
+		"Roupa civil usada por Elisabeth na gala da ONG Children First. (3 Slots)"
 	))
 	list.append(_make_armor(
 		"kv_vest", "Colete Kevlar Tático", 16, 10, 45, 4, PackedStringArray(["nopois", "autoheal"]),
 		"res://assets/icons/Pe1_icon_inv_vest.png",
-		"Colete balístico da segurança da ONG. Perks: Anti-Poison + Auto-Medkit (<25% HP). (4 Slots PE1)"
+		"Colete balístico da segurança da ONG. Perks: Anti-Poison + Auto-Medkit (<25% HP). (4 Slots)"
 	))
 	list.append(_make_armor(
 		"cm_protector", "Traje Protetor Children First", 24, 22, 85, 5, PackedStringArray(["nopois", "nostiff", "nodark"]),
 		"res://assets/icons/Pe1_icon_inv_protector.png",
-		"Traje experimental com dissipador térmico. Perks: Imune a Poison, Stiff e Darkness. (5 Slots PE1)"
+		"Traje experimental com dissipador térmico. Perks: Imune a Poison, Stiff e Darkness. (5 Slots)"
 	))
 	return list
 
@@ -230,13 +230,13 @@ static func get_documents() -> Array[Dictionary]:
 			"id": "doc-2",
 			"title": "Dossiê do Denunciante da Clarabóia",
 			"date": "24/10/2026 21:24",
-			"content": "Encontrado junto ao cinto que caiu com o corpo pela clarabóia sobre o palco iluminado: \"Eles burlaram a proibição da W&P. A Aurelia testou a bactéria em proteína animal e perdeu o controle. Trouxe o protótipo do Cinto Termogênico, esta arma e munições para me proteger enquanto denunciava tudo, mas há um Deformado em estágio avançado no terraço... Se eu não conseguir, use o pulso criogênico para conter a cepa!\"",
+			"content": "Encontrado junto ao cinto que caiu com o corpo pela clarabóia sobre o palco iluminado: \"Eles burlaram a proibição da W&P. A Aurelia testou a bactéria em proteína animal e perdeu o controle. Trouxe o protótipo do Cinto Criogênico, esta arma e munições para me proteger enquanto denunciava tudo, mas há um Deformado em estágio avançado no terraço... Se eu não conseguir, use o pulso criogênico para conter a cepa!\"",
 		},
 		{
 			"id": "doc-3",
-			"title": "Manual Técnico — Cinto Termogênico & Pulso Criogênico",
+			"title": "Manual Técnico — Cinto Criogênico & Termodinâmica",
 			"date": "24/10/2026 21:35",
-			"content": "Protótipo de contenção térmica da divisão de pesquisa. O Pulso Criogênico reduz bruscamente a temperatura do alvo, podendo ser usado de duas formas:\n• USO PESSOAL (CRIO-AUTO): Congela a multiplicação da cepa Manna no organismo do hospedeiro e reduz a carga bacteriana.\n• USO OFENSIVO (CRIO-SHOCK): Aplica choque térmico imediato em Deformados, paralisando-os e reduzindo sua velocidade.\nATENÇÃO: Cada disparo eleva o CALOR (HEAT) do cinto. Evite 100% de calor (Superaquecimento). Expanda Bateria e Potência do Pulso na bancada com BP.",
+			"content": "Protótipo de contenção térmica da divisão de pesquisa. O Pulso Criogênico reduz bruscamente a temperatura do alvo, podendo ser usado de duas formas:\n• USO PESSOAL (CRIO-AUTO): Congela a multiplicação da cepa Manna no organismo do hospedeiro e reduz a carga bacteriana.\n• USO OFENSIVO (CRIO-SHOCK): Aplica choque térmico imediato em Deformados, paralisando-os e reduzindo sua velocidade.\nATENÇÃO: Bateria (BAT) é seu recurso de médio/longo prazo; Calor (HEAT) limita disparos consecutivos. Evite 100% de calor (Superaquecimento).",
 		},
 		{
 			"id": "doc-4",
@@ -258,39 +258,31 @@ static func get_bestiary_entries() -> Array[Dictionary]:
 		{
 			"id": "deformed_common",
 			"name": "EXECUTIVA DEFORMADA",
-			"scientific": "Homo Aberrans (Cepa Manna — Estágio I)",
+			"scientific": "Homo Aberrans — Grau D-01 (Cepa Manna)",
 			"threat": "MÉDIO",
 			"weakness": "Costas / Crio-Shock / 9mm Hydra / 12G Firefly",
-			"description": "Convidada ou funcionária da gala contaminada pela ingestão da cepa Manna. Ataca apenas em curta distância inoculando a bactéria, mas sente o som da recarga (Faro de Recarga) e acelera para punir quem recarrega exposto.",
+			"description": "Convidada ou funcionária da gala contaminada pela ingestão da cepa Manna. Ataca em curta distância inoculando a bactéria e possui Faro de Recarga, acelerando para punir quem recarrega exposto.",
 		},
 		{
 			"id": "alpha_mutant",
 			"name": "MUTANTE ALFA (PREDADOR DO TERRAÇO)",
-			"scientific": "Organismus Primus Alfa (Cepa Manna — Estágio Avançado)",
+			"scientific": "Organismus Primus Alfa — Grau D-03 (Cepa Manna)",
 			"threat": "OMEGA",
-			"weakness": "Crio-Shock / Pulso PEM / 12G R.Slug / 5.56mm AP",
-			"description": "O Deformado em estágio avançado que emboscou o denunciante no terraço acima da clarabóia. Destrua seus Braços para reduzir seu poder ofensivo e mire no Núcleo exposto.",
+			"weakness": "Crio-Shock / 12G R.Slug / 5.56mm AP",
+			"description": "O Deformado avançado que emboscou o denunciante no terraço acima da clarabóia. Destrua seus Braços para reduzir seu poder ofensivo e mire no Núcleo exposto.",
 		},
 		{
 			"id": "winged_final_entity",
 			"name": "ENTIDADE CELESTIAL ALADA (REGISTRO OMEGA)",
-			"scientific": "Seraphim Aberrans Ultimus",
+			"scientific": "Seraphim Aberrans Ultimus — Grau D-X",
 			"threat": "APOCALÍPTICO",
 			"weakness": "Núcleo Torácico / Olhos das Asas / Choque Térmico",
 			"description": "Classificação máxima registrada nos arquivos secretos da matriz W&P. Entidade biomecânica colossal com asas cravejadas de olhos dourados luminosos, núcleo incandescente no tórax e tentáculos inferiores.",
 		},
 		{
-			"id": "mutant_rat",
-			"name": "RATO MUTANTE",
-			"scientific": "Rattus Aberrans",
-			"threat": "BAIXO",
-			"weakness": "12G Buckshot / Firefly",
-			"description": "Roedor urbano contaminado por restos de carne da cozinha da Aurelia. Ataca em enxame e inocula baixas cargas de Manna.",
-		},
-		{
 			"id": "mutant_dog",
 			"name": "CÃO DE PATRULHA MUTADO",
-			"scientific": "Canis Aberrans",
+			"scientific": "Canis Aberrans — Grau D-02",
 			"threat": "MÉDIO",
 			"weakness": "Lanterna Estroboscópica / Pulso Criogênico",
 			"description": "Cão de guarda da segurança da ONG Children First corrompido pela cepa Manna. O flash da Lanterna interrompe sua investida.",
@@ -324,14 +316,14 @@ static func _make_weapon(
 
 
 static func _make_armor(
-	id: String, dname: String, def: int, pe_def: int, hp_b: int, max_p: int,
+	id: String, dname: String, def: int, thermal_def: int, hp_b: int, max_p: int,
 	perks: PackedStringArray, icon: String, desc: String
 ) -> ArmorData:
 	var a := ArmorData.new()
 	a.id = id
 	a.display_name = dname
 	a.defense_bonus = def
-	a.pe_defense_bonus = pe_def
+	a.thermal_defense = thermal_def
 	a.hp_bonus = hp_b
 	a.max_perks = max_p
 	a.perks = perks

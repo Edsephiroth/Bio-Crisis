@@ -203,7 +203,7 @@ func _process(delta: float) -> void:
 		sprite.modulate = Color(1.5, 0.65, 0.65, 1.0)
 	elif state == AIState.SPIT_WINDUP:
 		sprite.modulate = Color(0.55, 1.55, 0.55, 1.0)
-	elif frost_timer > 0.0 or GameState.slow_timer > 0.0:
+	elif frost_timer > 0.0:
 		sprite.modulate = Color(0.55, 0.82, 1.4, 1.0)
 	elif acid_dot_timer > 0.0:
 		sprite.modulate = Color(0.7, 1.25, 0.55, 1.0)
@@ -216,7 +216,7 @@ func _process(delta: float) -> void:
 	if player != null:
 		var dist: float = GameState.get_perspective_distance(global_position, player.global_position, player.y_scale_movimento)
 		is_in_tactical_range = dist <= GameState.get_current_range_px()
-	if GameState.is_tactical_paused or is_locked_target or scanned_marked or hp < max_hp or state != AIState.IDLE:
+	if is_locked_target or scanned_marked or hp < max_hp or state != AIState.IDLE:
 		queue_redraw()
 
 
@@ -295,7 +295,7 @@ func _physics_process(delta: float) -> void:
 				# Reload Punish (Faro de Recarga): common Deformados rush +35% faster when hearing Elisabeth reload!
 				if GameState.is_reloading:
 					spd *= 1.35
-				var slow_mult: float = 0.52 if (GameState.slow_timer > 0.0 or frost_timer > 0.0) else 1.0
+				var slow_mult: float = 0.52 if frost_timer > 0.0 else 1.0
 				velocity = Vector2(dir.x, dir.y * player.y_scale_movimento) * spd * slow_mult
 				move_and_slide()
 
@@ -502,8 +502,8 @@ func _draw() -> void:
 		draw_arc(Vector2.ZERO, 120.0, 0.0, TAU, 48, Color(1.0, 0.2, 0.3, 0.85), 2.5, true)
 		draw_arc(Vector2.ZERO, rad, 0.0, TAU, 48, Color(1.0, 0.8, 0.3, 0.9), 2.0, true)
 
-	# Real-time PE2 Lock-On Reticle + Closing Critical Focus Ring
-	if is_locked_target or GameState.is_tactical_paused:
+	# Real-time Lock-On Reticle + Closing Critical Focus Ring
+	if is_locked_target:
 		var focus_ratio: float = clampf(GameState.focus_charge / 100.0, 0.0, 1.0)
 		var crit_ready: bool = (focus_ratio >= 0.85 or GameState.laser_crit_ready) and is_in_tactical_range
 		var reticle_col: Color = Color(1.0, 0.88, 0.22, 0.95) if crit_ready else (Color(0.2, 1.0, 0.9, 0.88) if is_in_tactical_range else Color(1.0, 0.58, 0.2, 0.72))
@@ -515,7 +515,7 @@ func _draw() -> void:
 		draw_line(Vector2(0, -54), Vector2(0, -41), reticle_col, 2.0)
 		draw_line(Vector2(0, -11), Vector2(0, 2), reticle_col, 2.0)
 
-	if not is_boss and (hp < max_hp or is_locked_target or scanned_marked or GameState.is_tactical_paused):
+	if not is_boss and (hp < max_hp or is_locked_target or scanned_marked):
 		var bar_w: float = 44.0
 		var bar_h: float = 5.0
 		var top_left: Vector2 = Vector2(-bar_w * 0.5, -72.0)

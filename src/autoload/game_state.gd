@@ -1,6 +1,6 @@
 extends Node
 
-## Global state manager for Elisabeth Shelley (ATB, PE, Inventory, Tune, Status Timers, Save/Load).
+## Global state manager for Elisabeth Shelley (Battery Thermodynamics, Manna Contamination, Inventory, Modificação, Status Timers, Save v3).
 
 const SAVE_PATH: String = "user://bio_crisis_save_1.json"
 
@@ -9,16 +9,14 @@ var exp: int = 0
 var exp_to_next: int = 3
 var hp: int = 445
 var max_hp: int = 445
-var pe: float = 100.0
-var max_pe: float = 100.0
-var atb: float = 0.0
-var atb_rate: float = 34.0
+var battery: float = 100.0
+var max_battery: float = 100.0
 var base_attack: int = 25
 var bp: int = 0
 var play_time_seconds: float = 0.0
 
 var medkits: int = 3
-var pe_lights: int = 2
+var battery_cells: int = 2
 var veggie_extracts: int = 2
 var purge_cartridges: int = 2
 var tools: int = 2
@@ -37,7 +35,7 @@ var ammo_by_caliber: Dictionary = {
 	"5.56mm": 90,
 }
 
-## PE2 Special Ammo Reserve Pool by exact ammo_id
+## Special Ammo Reserve Pool by exact ammo_id
 var ammo_by_type: Dictionary = {
 	"9mm_pb": 120,
 	"9mm_hydra": 36,
@@ -49,26 +47,22 @@ var ammo_by_type: Dictionary = {
 	"556_ap": 32,
 }
 
-## Real-Time Combat 3.0 Timers (PE2 action flow + Children First Battery Thermodynamics)
+## Real-Time Combat Timers & Cryo Belt Thermodynamics
 var weapon_cooldown: float = 0.0
 var weapon_cooldown_max: float = 0.55
 var attachment_cooldown: float = 0.0
 var focus_charge: float = 100.0
 var laser_crit_ready: bool = false
 
-## Real-Time Reload Under Pressure (PE2: canceled if hit!)
+## Real-Time Reload Under Pressure (canceled if hit!)
 var is_reloading: bool = false
 var reload_timer: float = 0.0
 var reload_duration: float = 1.35
 var pending_reload_ammo_type: String = ""
 
-## Children First Portable Tech Battery Thermodynamics (HEAT & OVERHEAT)
+## Cryo Belt Thermodynamics (HEAT & OVERHEAT)
 var battery_heat: float = 0.0
 var battery_overheat_timer: float = 0.0
-
-var haste_timer: float = 0.0
-var barrier_timer: float = 0.0
-var slow_timer: float = 0.0
 
 var poison_timer: float = 0.0
 var darkness_timer: float = 0.0
@@ -78,10 +72,8 @@ var _poison_accum: float = 0.0
 var selected_boss_part: String = "body" # "arms", "body", "core"
 
 var in_safe_room: bool = false
-var is_tactical_paused: bool = false
 var is_menu_open: bool = false
 var is_dialogue_open: bool = false
-var tactical_action_mode: String = "attack"
 var is_game_over: bool = false
 var is_victory: bool = false
 var crt_enabled: bool = true
@@ -151,7 +143,7 @@ const PLAYABLE_CHARACTERS: Array[Dictionary] = [
 ]
 var active_character_index: int = 0
 
-const PE_EXP_CHART: Dictionary = {
+const EXP_CHART: Dictionary = {
 	1: 3, 2: 8, 3: 19, 4: 28, 5: 45, 6: 70, 7: 105, 8: 150, 9: 210, 10: 290,
 	11: 390, 12: 520, 13: 680, 14: 870, 15: 1100
 }
@@ -201,14 +193,13 @@ func reset_run() -> void:
 	exp_to_next = get_exp_for_next_level(level)
 	max_hp = get_hp_for_level(level) + get_equipped_armor().hp_bonus
 	hp = max_hp
-	max_pe = 100.0
-	pe = max_pe
-	atb = 100.0
+	max_battery = 100.0
+	battery = max_battery
 	base_attack = 25
 	bp = 0
 	play_time_seconds = 0.0
 	medkits = 3
-	pe_lights = 2
+	battery_cells = 2
 	veggie_extracts = 2
 	purge_cartridges = 2
 	tools = 2
@@ -244,19 +235,14 @@ func reset_run() -> void:
 	battery_heat = 0.0
 	battery_overheat_timer = 0.0
 
-	haste_timer = 0.0
-	barrier_timer = 0.0
-	slow_timer = 0.0
 	poison_timer = 0.0
 	darkness_timer = 0.0
 	stiff_timer = 0.0
 	_poison_accum = 0.0
 	selected_boss_part = "body"
 	in_safe_room = false
-	is_tactical_paused = false
 	is_menu_open = false
 	is_dialogue_open = false
-	tactical_action_mode = "attack"
 	is_game_over = false
 	is_victory = false
 	current_room_id = "gala_hall"
@@ -278,7 +264,7 @@ func _sync_caliber_totals_from_types() -> void:
 
 
 func is_world_paused() -> bool:
-	return is_tactical_paused or is_menu_open or is_dialogue_open or is_game_over or is_victory
+	return is_menu_open or is_dialogue_open or is_game_over or is_victory
 
 
 func get_equipped_weapon() -> WeaponData:
@@ -435,8 +421,6 @@ func get_weapon_reload_duration(w: WeaponData) -> float:
 	var mult: float = lerpf(1.0, 0.72, fam)
 	if w.attachment_id == "ext_mag":
 		mult *= 0.75
-	if haste_timer > 0.0:
-		mult *= 0.75
 	return maxf(0.45, base_t * mult)
 
 
@@ -534,11 +518,8 @@ func start_weapon_cooldown(w: WeaponData) -> void:
 	base_cd *= lerpf(1.0, 0.82, fam)
 	if w.perks.has("2comm"):
 		base_cd *= 0.65
-	if haste_timer > 0.0:
-		base_cd *= 0.72
 	weapon_cooldown_max = maxf(0.22, base_cd)
 	weapon_cooldown = weapon_cooldown_max
-	atb = 0.0
 	EventBus.player_stats_changed.emit()
 
 
@@ -550,25 +531,25 @@ func can_use_tech_module(cost: float) -> bool:
 	if battery_overheat_timer > 0.0:
 		EventBus.toast_message.emit("SUPERAQUECIMENTO! Aguarde %.1fs para resfriar o cinto." % battery_overheat_timer, Color(1.0, 0.38, 0.22))
 		return false
-	if pe < cost:
+	if battery < cost:
 		EventBus.toast_message.emit("Bateria insuficiente (%d%% necessário)." % int(cost), Color(1.0, 0.45, 0.45))
 		return false
 	return true
 
 
 func consume_battery_and_add_heat(cost: float, heat_gain: float, world_pos: Vector2) -> void:
-	pe = maxf(0.0, pe - cost)
+	battery = maxf(0.0, battery - cost)
 	if is_reloading:
 		cancel_reload_on_hit(world_pos)
-	# Armor Tech-Defense slightly mitigates heat buildup
-	var dissipation_factor: float = clampf(1.0 - float(get_equipped_armor().pe_defense_bonus) * 0.012, 0.65, 1.0)
+	# Armor Thermal Defense slightly mitigates heat buildup
+	var dissipation_factor: float = clampf(1.0 - float(get_equipped_armor().thermal_defense) * 0.012, 0.65, 1.0)
 	battery_heat = clampf(battery_heat + heat_gain * dissipation_factor, 0.0, 100.0)
 	if battery_heat >= 99.5:
 		battery_heat = 100.0
-		battery_overheat_timer = 6.0
+		battery_overheat_timer = get_balance("cryo_belt", "overheat_duration_sec", 6.0)
 		AudioManager.play_sfx("player_hurt", -3.0, 0.18)
-		EventBus.floating_text_requested.emit("SUPERAQUECIMENTO! (6s)", world_pos + Vector2(0, -70), Color(1.0, 0.38, 0.18))
-		EventBus.toast_message.emit("ALERTA TÉRMICO: Protótipos da Children First em resfriamento forçado (6s)!", Color(1.0, 0.42, 0.2))
+		EventBus.floating_text_requested.emit("SUPERAQUECIMENTO! (%ds)" % int(round(battery_overheat_timer)), world_pos + Vector2(0, -70), Color(1.0, 0.38, 0.18))
+		EventBus.toast_message.emit("ALERTA TÉRMICO: Cinto Criogênico em resfriamento forçado (%ds)!" % int(round(battery_overheat_timer)), Color(1.0, 0.42, 0.2))
 	EventBus.player_stats_changed.emit()
 
 
@@ -645,11 +626,11 @@ func tune_armor(target_idx: int, donor_idx: int, use_super_tool: bool = false) -
 	var target: ArmorData = armors[target_idx]
 	var donor: ArmorData = armors[donor_idx]
 	var def_gain: int = maxi(2, int(floor(float(donor.defense_bonus) * 0.4)))
-	var tech_gain: int = maxi(2, int(floor(float(donor.pe_defense_bonus) * 0.4)))
+	var tech_gain: int = maxi(2, int(floor(float(donor.thermal_defense) * 0.4)))
 	var hp_gain: int = maxi(10, int(floor(float(donor.hp_bonus) * 0.4)))
 
 	target.defense_bonus += def_gain
-	target.pe_defense_bonus += tech_gain
+	target.thermal_defense += tech_gain
 	target.hp_bonus += hp_gain
 	if target_idx == equipped_armor_index:
 		max_hp += hp_gain
@@ -726,11 +707,11 @@ func use_medkit() -> bool:
 	return true
 
 
-func use_pe_light() -> bool:
-	if pe_lights <= 0 or (pe >= max_pe and battery_heat <= 0.0 and battery_overheat_timer <= 0.0):
+func use_battery_cell() -> bool:
+	if battery_cells <= 0 or (battery >= max_battery and battery_heat <= 0.0 and battery_overheat_timer <= 0.0):
 		return false
-	pe_lights -= 1
-	pe = minf(max_pe, pe + 55.0)
+	battery_cells -= 1
+	battery = minf(max_battery, battery + 55.0)
 	battery_heat = maxf(0.0, battery_heat - 40.0)
 	battery_overheat_timer = 0.0
 	AudioManager.play_sfx("haste", -3.5, 0.04)
@@ -744,14 +725,13 @@ func add_infection(amount: float, world_pos: Vector2) -> void:
 		return
 	var mult: float = 0.55 if veggie_slow_timer > 0.0 else 1.0
 	if infection_pause_timer > 0.0:
-		mult *= 0.45
+		mult *= get_balance("cryo_belt", "cryo_self_pause_inoculation_mult", 0.5)
 	var gained: float = amount * mult
 	infection = clampf(infection + gained, 0.0, 100.0)
 	EventBus.floating_text_requested.emit("+%d%% MANNA!" % int(round(gained)), world_pos + Vector2(0, -68), Color(1.0, 0.35, 0.55))
 	EventBus.player_stats_changed.emit()
 	if infection >= 100.0:
 		is_game_over = true
-		set_tactical_pause(false)
 		EventBus.toast_message.emit("CONTAMINAÇÃO MANNA 100%: Deformação irreversível!", Color(1.0, 0.2, 0.25))
 		EventBus.game_over_triggered.emit()
 
@@ -762,13 +742,15 @@ func use_veggie_extract(world_pos: Vector2 = Vector2.ZERO) -> bool:
 	if infection <= 0.0 and hp >= max_hp and veggie_slow_timer > 30.0:
 		return false
 	veggie_extracts -= 1
-	veggie_slow_timer = maxf(veggie_slow_timer, 90.0)
-	var mild_heal: int = mini(max_hp - hp, 35)
+	var dur: float = get_balance("manna", "veggie_duration_sec", 90.0)
+	var relief: int = int(round(get_balance("manna", "veggie_hp_relief", 35.0)))
+	veggie_slow_timer = maxf(veggie_slow_timer, dur)
+	var mild_heal: int = mini(max_hp - hp, relief)
 	hp += mild_heal
 	AudioManager.play_sfx("heal", -3.0, 0.05)
 	if world_pos != Vector2.ZERO:
 		EventBus.floating_text_requested.emit("EXTRATO VEGETAL (-65% AVANÇO)", world_pos + Vector2(0, -56), Color(0.45, 1.0, 0.55))
-	EventBus.toast_message.emit("Extrato Vegetal VitaTable: avanço da bactéria desacelerado (-65% por 90s)!", Color(0.45, 1.0, 0.55))
+	EventBus.toast_message.emit("Extrato Vegetal VitaTable: avanço da bactéria desacelerado (-65%% por %ds)!" % int(round(dur)), Color(0.45, 1.0, 0.55))
 	EventBus.player_stats_changed.emit()
 	return true
 
@@ -790,7 +772,6 @@ func use_purge_station(world_pos: Vector2 = Vector2.ZERO) -> bool:
 	poison_timer = 0.0
 	darkness_timer = 0.0
 	stiff_timer = 0.0
-	hp = max_hp
 	AudioManager.play_sfx("level_up", -2.0, 0.04)
 	if world_pos != Vector2.ZERO:
 		EventBus.floating_text_requested.emit("PURGA COMPLETA: 0% MANNA!", world_pos + Vector2(0, -64), Color(0.35, 1.0, 0.85))
@@ -830,45 +811,45 @@ func spend_bp_upgrade(stat_type: String) -> String:
 				return "BP insuficiente (precisa de %d BP)." % cost
 			bp -= cost
 			w.range_px = minf(400.0, w.range_px + 15.0)
-			msg = "Upgrade PE1: %s +15px Alcance!" % w.display_name
-		"gun_cap", "atb":
+			msg = "Modificação: %s +15px Alcance!" % w.display_name
+		"gun_cap":
 			cost = 12
 			if bp < cost:
-				return "BP insuficiente (precisa de %d BP)." % cost
+				return "Créditos insuficientes (precisa de %d)." % cost
 			bp -= cost
 			w.capacity += 2
 			w.mag_current += 2
-			msg = "Upgrade PE1: %s +2 Capacidade de Pente!" % w.display_name
+			msg = "Modificação: %s +2 Capacidade de Pente!" % w.display_name
 		"armor_def":
 			cost = 12
 			if bp < cost:
-				return "BP insuficiente (precisa de %d BP)." % cost
+				return "Créditos insuficientes (precisa de %d)." % cost
 			bp -= cost
 			a.defense_bonus += 3
-			a.pe_defense_bonus += 2
-			msg = "Upgrade PE1: %s +3 DEF / +2 Dissipação!" % a.display_name
+			a.thermal_defense += 2
+			msg = "Modificação: %s +3 DEF / +2 Dissipação!" % a.display_name
 		"armor_hp", "hp":
 			cost = 10
 			if bp < cost:
-				return "BP insuficiente (precisa de %d BP)." % cost
+				return "Créditos insuficientes (precisa de %d)." % cost
 			bp -= cost
 			a.hp_bonus += 20
 			max_hp += 20
 			hp += 20
-			msg = "Upgrade PE1: %s +20 HP Máximo!" % a.display_name
-		"battery_cap", "pe":
+			msg = "Modificação: %s +20 HP Máximo!" % a.display_name
+		"battery_cap":
 			cost = 10
 			if bp < cost:
-				return "BP insuficiente (precisa de %d BP)." % cost
+				return "Créditos insuficientes (precisa de %d)." % cost
 			bp -= cost
-			max_pe += 12.0
-			pe = minf(max_pe, pe + 12.0)
+			max_battery += 12.0
+			battery = minf(max_battery, battery + 12.0)
 			battery_heat = maxf(0.0, battery_heat - 20.0)
-			msg = "Bateria Children First: +12% Capacidade & Resfriamento!"
+			msg = "Cinto Criogênico: +12% Capacidade de Bateria & Resfriamento!"
 		"cryo_power":
 			cost = 14
 			if bp < cost:
-				return "BP insuficiente (precisa de %d BP)." % cost
+				return "Créditos insuficientes (precisa de %d)." % cost
 			bp -= cost
 			cryo_pulse_level += 1
 			msg = "Pulso Criogênico Nv.%d! Maior contenção de Manna e Shock mais longo!" % cryo_pulse_level
@@ -886,8 +867,6 @@ func get_current_range_px() -> float:
 	base_range *= float(ammo_info.get("range_mult", 1.0))
 	if w.attachment_id == "laser_sight":
 		base_range *= 1.12
-	if tactical_action_mode == "energy_shot":
-		return base_range + 90.0
 	return base_range
 
 
@@ -900,8 +879,8 @@ func get_total_defense() -> int:
 
 
 func get_exp_for_next_level(lvl: int) -> int:
-	if PE_EXP_CHART.has(lvl):
-		return int(PE_EXP_CHART[lvl])
+	if EXP_CHART.has(lvl):
+		return int(EXP_CHART[lvl])
 	return 1100 + (lvl - 15) * 450
 
 
@@ -931,10 +910,6 @@ func tick_realtime(delta: float, is_player_moving_fast: bool = false) -> void:
 	# Real-time weapon cycle cooldown
 	if weapon_cooldown > 0.0:
 		weapon_cooldown = maxf(0.0, weapon_cooldown - delta)
-		atb = clampf((1.0 - (weapon_cooldown / maxf(0.1, weapon_cooldown_max))) * 100.0, 0.0, 100.0)
-		changed = true
-	elif atb < 100.0:
-		atb = 100.0
 		changed = true
 
 	# Real-time physical attachment secondary fire cooldown
@@ -942,7 +917,7 @@ func tick_realtime(delta: float, is_player_moving_fast: bool = false) -> void:
 		attachment_cooldown = maxf(0.0, attachment_cooldown - delta)
 		changed = true
 
-	# Real-time reload under pressure (PE2)
+	# Real-time reload under pressure
 	if is_reloading:
 		reload_timer = maxf(0.0, reload_timer - delta)
 		changed = true
@@ -955,8 +930,6 @@ func tick_realtime(delta: float, is_player_moving_fast: bool = false) -> void:
 	var focus_rate: float = (18.0 if is_player_moving_fast else 56.0) * lerpf(1.0, 1.38, fam)
 	if w.attachment_id == "laser_sight":
 		focus_rate *= 1.45
-	if haste_timer > 0.0:
-		focus_rate *= 1.25
 	if infection >= 70.0:
 		focus_rate *= 0.60
 	elif infection >= 40.0:
@@ -990,7 +963,6 @@ func tick_realtime(delta: float, is_player_moving_fast: bool = false) -> void:
 				hp = maxi(1, hp - drain_amt)
 		if infection >= 100.0:
 			is_game_over = true
-			set_tactical_pause(false)
 			EventBus.toast_message.emit("CONTAMINAÇÃO MANNA 100%: Deformação irreversível!", Color(1.0, 0.2, 0.25))
 			EventBus.game_over_triggered.emit()
 			return
@@ -1005,22 +977,10 @@ func tick_realtime(delta: float, is_player_moving_fast: bool = false) -> void:
 			EventBus.toast_message.emit("Módulos do cinto resfriados e operacionais!", Color(0.35, 0.95, 1.0))
 		changed = true
 	elif battery_heat > 0.0:
-		var cool_safe: float = get_balance("cryo_belt", "heat_cool_safe_room_per_sec", 28.0)
-		var cool_base: float = get_balance("cryo_belt", "heat_cool_per_sec", 6.5)
-		var cool_rate: float = cool_safe if in_safe_room else (cool_base + float(get_equipped_armor().pe_defense_bonus) * 0.18)
+		var cool_safe: float = get_balance("cryo_belt", "heat_cool_safe_room_per_sec", 30.0)
+		var cool_base: float = get_balance("cryo_belt", "heat_cool_per_sec", 8.0)
+		var cool_rate: float = cool_safe if in_safe_room else (cool_base + float(get_equipped_armor().thermal_defense) * 0.18)
 		battery_heat = maxf(0.0, battery_heat - cool_rate * delta)
-		changed = true
-
-	if haste_timer > 0.0:
-		haste_timer = maxf(0.0, haste_timer - delta)
-		changed = true
-
-	if barrier_timer > 0.0:
-		barrier_timer = maxf(0.0, barrier_timer - delta)
-		changed = true
-
-	if slow_timer > 0.0:
-		slow_timer = maxf(0.0, slow_timer - delta)
 		changed = true
 
 	if poison_timer > 0.0:
@@ -1039,9 +999,9 @@ func tick_realtime(delta: float, is_player_moving_fast: bool = false) -> void:
 		stiff_timer = maxf(0.0, stiff_timer - delta)
 		changed = true
 
-	var pe_regen: float = get_balance("cryo_belt", "battery_regen_safe_room_per_sec", 12.0) if in_safe_room else get_balance("cryo_belt", "battery_regen_per_sec", 0.85)
-	if pe < max_pe and battery_overheat_timer <= 0.0:
-		pe = minf(max_pe, pe + pe_regen * delta)
+	var bat_regen: float = get_balance("cryo_belt", "battery_regen_safe_room_per_sec", 14.0) if in_safe_room else get_balance("cryo_belt", "battery_regen_per_sec", 0.45)
+	if battery < max_battery and battery_overheat_timer <= 0.0:
+		battery = minf(max_battery, battery + bat_regen * delta)
 		changed = true
 
 	if in_safe_room:
@@ -1072,15 +1032,13 @@ func apply_damage(amount: int, world_pos: Vector2) -> void:
 	var mitigated: int = maxi(8, amount - int(floor(float(get_total_defense()) * 0.55)))
 	if level >= 4:
 		mitigated = int(round(float(mitigated) * 0.75))
-	if barrier_timer > 0.0:
-		mitigated = int(round(float(mitigated) * 0.65))
 
 	hp = maxi(0, hp - mitigated)
 	AudioManager.play_sfx("player_hurt", -2.0, 0.05)
 	EventBus.floating_text_requested.emit("-%d" % mitigated, world_pos + Vector2(0, -40), Color(1.0, 0.28, 0.32))
 	EventBus.screen_shake_requested.emit(7.0, 0.22)
 
-	# PE2 Rule: Taking damage interrupts real-time reload and resets Critical Focus!
+	# Taking damage interrupts real-time reload and resets Critical Focus!
 	if is_reloading:
 		cancel_reload_on_hit(world_pos)
 	focus_charge = maxf(0.0, focus_charge - 35.0)
@@ -1088,13 +1046,12 @@ func apply_damage(amount: int, world_pos: Vector2) -> void:
 	# Auto-Heal armor perk: auto-triggers Medkit below 25% HP
 	if hp > 0 and hp < int(max_hp * 0.25) and has_armor_perk("autoheal") and medkits > 0:
 		use_medkit()
-		EventBus.floating_text_requested.emit("AUTO-HEAL!", world_pos + Vector2(0, -64), Color(0.3, 1.0, 0.6))
+		EventBus.floating_text_requested.emit("AUTO-MEDKIT!", world_pos + Vector2(0, -64), Color(0.3, 1.0, 0.6))
 
 	EventBus.player_stats_changed.emit()
 
 	if hp <= 0:
 		is_game_over = true
-		set_tactical_pause(false)
 		EventBus.game_over_triggered.emit()
 
 
@@ -1120,39 +1077,24 @@ func award_exp_and_bp(exp_gain: int, bp_gain: int, world_pos: Vector2) -> void:
 		var hp_diff: int = maxi(20, new_max - max_hp)
 		max_hp += hp_diff
 		hp = max_hp
-		max_pe += 15.0
-		pe = max_pe
+		max_battery += 15.0
+		battery = max_battery
 		battery_heat = 0.0
 		battery_overheat_timer = 0.0
 		base_attack += 4
 		AudioManager.play_sfx("level_up", -1.5, 0.0)
 		EventBus.floating_text_requested.emit("LEVEL UP! LV.%d" % level, world_pos + Vector2(0, -64), Color(1.0, 0.88, 0.3))
-		EventBus.toast_message.emit("Nível %d alcançado! HP e Bateria Tática restaurados." % level, Color(1.0, 0.85, 0.3))
-	EventBus.player_stats_changed.emit()
-
-
-func set_tactical_pause(active: bool, mode_type: String = "attack") -> void:
-	if active and (is_menu_open or is_dialogue_open):
-		return
-	is_tactical_paused = active
-	tactical_action_mode = mode_type
-	EventBus.tactical_mode_changed.emit(active, mode_type)
+		EventBus.toast_message.emit("Nível %d alcançado! HP e Bateria do Cinto restaurados." % level, Color(1.0, 0.85, 0.3))
 	EventBus.player_stats_changed.emit()
 
 
 func set_menu_open(open: bool) -> void:
 	is_menu_open = open
-	if open and is_tactical_paused:
-		is_tactical_paused = false
-		EventBus.tactical_mode_changed.emit(false, "attack")
 	EventBus.player_stats_changed.emit()
 
 
 func set_dialogue_open(open: bool) -> void:
 	is_dialogue_open = open
-	if open and is_tactical_paused:
-		is_tactical_paused = false
-		EventBus.tactical_mode_changed.emit(false, "attack")
 	EventBus.player_stats_changed.emit()
 
 
@@ -1201,7 +1143,7 @@ func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
 			"id": a.id,
 			"display_name": a.display_name,
 			"defense_bonus": a.defense_bonus,
-			"pe_defense_bonus": a.pe_defense_bonus,
+			"thermal_defense": a.thermal_defense,
 			"hp_bonus": a.hp_bonus,
 			"max_perks": a.max_perks,
 			"perks": aperks_arr,
@@ -1211,7 +1153,7 @@ func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
 
 	var room_data: Dictionary = RoomDatabase.get_room(current_room_id)
 	var payload: Dictionary = {
-		"version": 2,
+		"version": 3,
 		"timestamp": Time.get_datetime_string_from_system(false, true),
 		"room_id": current_room_id,
 		"room_title": str(room_data.get("title", current_room_id)),
@@ -1223,13 +1165,13 @@ func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
 		"exp_to_next": exp_to_next,
 		"hp": hp,
 		"max_hp": max_hp,
-		"pe": pe,
-		"max_pe": max_pe,
+		"battery": battery,
+		"max_battery": max_battery,
 		"base_attack": base_attack,
 		"bp": bp,
 		"play_time_seconds": play_time_seconds,
 		"medkits": medkits,
-		"pe_lights": pe_lights,
+		"battery_cells": battery_cells,
 		"veggie_extracts": veggie_extracts,
 		"purge_cartridges": purge_cartridges,
 		"tools": tools,
@@ -1290,13 +1232,13 @@ func load_game() -> bool:
 	exp_to_next = int(data.get("exp_to_next", get_exp_for_next_level(level)))
 	max_hp = int(data.get("max_hp", 445))
 	hp = clampi(int(data.get("hp", max_hp)), 1, max_hp)
-	max_pe = float(data.get("max_pe", 100.0))
-	pe = clampf(float(data.get("pe", max_pe)), 0.0, max_pe)
+	max_battery = float(data.get("max_battery", data.get("max_pe", 100.0)))
+	battery = clampf(float(data.get("battery", data.get("pe", max_battery))), 0.0, max_battery)
 	base_attack = int(data.get("base_attack", 25))
 	bp = int(data.get("bp", 0))
 	play_time_seconds = float(data.get("play_time_seconds", 0.0))
 	medkits = int(data.get("medkits", 3))
-	pe_lights = int(data.get("pe_lights", 2))
+	battery_cells = int(data.get("battery_cells", data.get("pe_lights", 2)))
 	veggie_extracts = int(data.get("veggie_extracts", 2))
 	purge_cartridges = int(data.get("purge_cartridges", 2))
 	tools = int(data.get("tools", 2))
@@ -1370,7 +1312,7 @@ func load_game() -> bool:
 				a.id = aid
 				a.display_name = str(d.get("display_name", tmpl_a.display_name if tmpl_a != null else "Jaqueta de Gala"))
 				a.defense_bonus = int(d.get("defense_bonus", tmpl_a.defense_bonus if tmpl_a != null else 6))
-				a.pe_defense_bonus = int(d.get("pe_defense_bonus", tmpl_a.pe_defense_bonus if tmpl_a != null else 4))
+				a.thermal_defense = int(d.get("thermal_defense", d.get("pe_defense_bonus", tmpl_a.thermal_defense if tmpl_a != null else 4)))
 				a.hp_bonus = int(d.get("hp_bonus", tmpl_a.hp_bonus if tmpl_a != null else 0))
 				a.max_perks = int(d.get("max_perks", tmpl_a.max_perks if tmpl_a != null else 4))
 				if d.get("perks") is Array:

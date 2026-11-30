@@ -106,7 +106,7 @@ unique_name_in_owner = true
 custom_minimum_size = Vector2(92, 32)
 layout_mode = 2
 theme_override_font_sizes/font_size = 11
-text = "BIO-ENERGY"
+text = "CINTO CRIO"
 
 [node name="TabStatus" type="Button" parent="RootVBox/TopHeader/TabsHBox"]
 unique_name_in_owner = true
@@ -246,7 +246,7 @@ layout_mode = 2
 size_flags_horizontal = 3
 modulate = Color(0.76, 0.45, 0.98, 1)
 theme_override_font_sizes/font_size = 11
-text = "PE (BIO-ENERGY)"
+text = "BATERIA (BAT)"
 
 [node name="RightPeVal" type="Label" parent="RootVBox/MainBodyHBox/RightAgentPanel/AgentVBox/AgentStatsCard/StatsVBox/PeRow"]
 unique_name_in_owner = true

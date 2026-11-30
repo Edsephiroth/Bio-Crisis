@@ -45,11 +45,12 @@ var _fs_sync_timer: float = 0.0
 var btn_rt_fire: Button = null
 var btn_attachment: Button = null
 var btn_ammo_cycle: Button = null
+var heat_track: ColorRect = null
+var heat_fill: ColorRect = null
 
 
 func _ready() -> void:
 	EventBus.player_stats_changed.connect(_refresh_hud)
-	EventBus.tactical_mode_changed.connect(_on_tactical_changed)
 	EventBus.toast_message.connect(_on_toast)
 	EventBus.enemy_defeated.connect(_on_enemy_defeated)
 	EventBus.interaction_prompt_changed.connect(_on_interaction_prompt_changed)
@@ -59,10 +60,10 @@ func _ready() -> void:
 
 	btn_tactical.pressed.connect(_on_btn_tactical_pressed)
 	btn_fire.pressed.connect(_on_btn_fire_pressed)
-	btn_energy.pressed.connect(_on_btn_energy_pressed)
-	btn_heal.pressed.connect(_on_btn_heal_pressed)
-	btn_haste.pressed.connect(_on_btn_haste_pressed)
-	btn_detox.pressed.connect(_on_btn_detox_pressed)
+	btn_energy.pressed.connect(_on_btn_veggie_pressed)
+	btn_heal.pressed.connect(_on_btn_cryo_shock_pressed)
+	btn_haste.pressed.connect(_on_btn_veggie_pressed)
+	btn_detox.pressed.connect(_on_btn_cryo_self_pressed)
 	btn_boss_part.pressed.connect(_on_btn_boss_part_pressed)
 	btn_cancel.pressed.connect(_on_btn_cancel_pressed)
 	btn_switch_weapon.pressed.connect(func() -> void: GameState.cycle_weapon())
@@ -74,8 +75,12 @@ func _ready() -> void:
 	btn_reload.pressed.connect(func() -> void: GameState.reload_equipped_weapon(false))
 	btn_restart.pressed.connect(_on_restart_pressed)
 
-	_create_combat3_action_buttons()
+	_create_unified_bat_heat_strip()
+	_create_realtime_action_buttons()
 
+	# Keep belt quick panel clean (only Bio Crisis native belt/survival actions)
+	btn_fire.visible = false
+	btn_energy.visible = false
 	tactical_panel.visible = false
 	end_overlay.visible = false
 	boss_bar_panel.visible = false
@@ -84,8 +89,33 @@ func _ready() -> void:
 	_refresh_hud()
 
 
-func _create_combat3_action_buttons() -> void:
-	# 1. PE2 Special Ammo Cycle Button inside TopRightPanel BottomRow
+func _create_unified_bat_heat_strip() -> void:
+	# Cora's M3 Proposal: Unified BAT (medium/long-term) + HEAT (immediate burst) in 1 compact HUD component
+	heat_track = ColorRect.new()
+	heat_track.name = "HeatTrack"
+	heat_track.color = Color(0.10, 0.12, 0.14, 0.85)
+	heat_track.anchor_left = 0.0
+	heat_track.anchor_right = 1.0
+	heat_track.anchor_top = 1.0
+	heat_track.anchor_bottom = 1.0
+	heat_track.offset_top = -4.0
+	heat_track.offset_bottom = 0.0
+	heat_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pe_bar.add_child(heat_track)
+
+	heat_fill = ColorRect.new()
+	heat_fill.name = "HeatFill"
+	heat_fill.color = Color(0.92, 0.52, 0.22, 0.96)
+	heat_fill.anchor_left = 0.0
+	heat_fill.anchor_right = 0.0
+	heat_fill.anchor_top = 0.0
+	heat_fill.anchor_bottom = 1.0
+	heat_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	heat_track.add_child(heat_fill)
+
+
+func _create_realtime_action_buttons() -> void:
+	# 1. Special Ammo Cycle Button inside TopRightPanel BottomRow
 	var bottom_row: Node = btn_switch_weapon.get_parent()
 	if bottom_row != null:
 		btn_ammo_cycle = Button.new()
@@ -97,7 +127,7 @@ func _create_combat3_action_buttons() -> void:
 		bottom_row.add_child(btn_ammo_cycle)
 		bottom_row.move_child(btn_ammo_cycle, btn_switch_weapon.get_index() + 1)
 
-	# 2. Real-Time Primary Fire Button (PE2 action button for touch & desktop)
+	# 2. Real-Time Primary Fire Button (touch & desktop)
 	btn_rt_fire = Button.new()
 	btn_rt_fire.name = "BtnRealTimeFire"
 	btn_rt_fire.anchors_preset = Control.PRESET_BOTTOM_RIGHT
@@ -110,19 +140,19 @@ func _create_combat3_action_buttons() -> void:
 	btn_rt_fire.offset_right = -20.0
 	btn_rt_fire.offset_bottom = -24.0
 	btn_rt_fire.add_theme_font_size_override("font_size", 14)
-	btn_rt_fire.text = "ATIRAR\n(TEMPO REAL)"
+	btn_rt_fire.text = "ATIRAR"
 	btn_rt_fire.pressed.connect(_on_btn_fire_pressed)
 	add_child(btn_rt_fire)
 	move_child(btn_rt_fire, btn_tactical.get_index())
 
-	# Reposition BtnTactical (PE2 Battle Menu / Children First Tech Modules) next to BtnRealTimeFire
+	# Reposition BtnTactical (Quick Cryo Belt Panel — real-time, no pause!)
 	btn_tactical.offset_left = -260.0
 	btn_tactical.offset_top = -124.0
 	btn_tactical.offset_right = -162.0
 	btn_tactical.offset_bottom = -76.0
 	btn_tactical.add_theme_font_size_override("font_size", 11)
 
-	# 3. Physical Attachment Secondary Fire Button (PE2 Slot: Flash / Bayonet / Laser / Taser)
+	# 3. Physical Attachment Secondary Fire Button (Flash / Bayonet / Laser / Taser)
 	btn_attachment = Button.new()
 	btn_attachment.name = "BtnAttachment"
 	btn_attachment.anchors_preset = Control.PRESET_BOTTOM_RIGHT
@@ -141,7 +171,7 @@ func _create_combat3_action_buttons() -> void:
 	add_child(btn_attachment)
 	move_child(btn_attachment, btn_tactical.get_index() + 1)
 
-	# Adjust BtnInteract so it doesn't overlap the new attachment button
+	# Adjust BtnInteract so it doesn't overlap the attachment button
 	btn_interact.offset_left = -435.0
 	btn_interact.offset_top = -96.0
 	btn_interact.offset_right = -270.0
@@ -162,7 +192,7 @@ func _process(delta: float) -> void:
 		var cd: float = lvl.player.dash_cooldown
 		btn_dash.disabled = cd > 0.0 or GameState.is_world_paused()
 		btn_dash.text = "DASH (%.1fs)" % cd if cd > 0.0 else "DASH (ESQUIVA)"
-	if GameState.is_reloading or GameState.attachment_cooldown > 0.0 or GameState.battery_overheat_timer > 0.0 or GameState.weapon_cooldown > 0.0:
+	if GameState.is_reloading or GameState.attachment_cooldown > 0.0 or GameState.battery_overheat_timer > 0.0 or GameState.battery_heat > 0.0 or GameState.weapon_cooldown > 0.0:
 		_refresh_hud()
 
 
@@ -175,17 +205,25 @@ func _refresh_hud() -> void:
 	hp_bar.value = GameState.hp
 	hp_label.text = "HP %d / %d" % [GameState.hp, GameState.max_hp]
 
-	pe_bar.max_value = GameState.max_pe
-	pe_bar.value = GameState.pe
+	# Unified BAT + HEAT component (Cora's M3 design)
+	pe_bar.max_value = GameState.max_battery
+	pe_bar.value = GameState.battery
+	if heat_fill != null:
+		var heat_ratio: float = clampf(GameState.battery_heat / 100.0, 0.0, 1.0)
+		heat_fill.anchor_right = heat_ratio
+		if GameState.battery_overheat_timer > 0.0 or heat_ratio >= 0.75:
+			heat_fill.color = Color(1.0, 0.25, 0.2, 1.0)
+		else:
+			heat_fill.color = Color(0.92, 0.56, 0.22, 0.95)
 	if GameState.battery_overheat_timer > 0.0:
 		pe_bar.modulate = Color(1.0, 0.32, 0.2)
 		pe_label.text = "OVERHEAT! (%.1fs)" % GameState.battery_overheat_timer
-	elif GameState.battery_heat >= 35.0:
-		pe_bar.modulate = Color(1.0, 0.62, 0.22) if GameState.battery_heat >= 65.0 else Color(0.45, 0.85, 0.95)
-		pe_label.text = "BAT %d%%  |  CALOR %d%%" % [int(GameState.pe), int(GameState.battery_heat)]
+	elif GameState.battery_heat >= 45.0:
+		pe_bar.modulate = Color(0.95, 0.70, 0.32)
+		pe_label.text = "BAT %d%%  |  CALOR %d%%" % [int(GameState.battery), int(GameState.battery_heat)]
 	else:
 		pe_bar.modulate = Color(0.25, 0.85, 1.0)
-		pe_label.text = "BAT %d%%" % int(GameState.pe)
+		pe_label.text = "BAT %d%%" % int(GameState.battery)
 
 	if GameState.is_reloading and GameState.reload_duration > 0.01:
 		atb_bar.max_value = 100.0
@@ -200,7 +238,7 @@ func _refresh_hud() -> void:
 		atb_label.text = "FOCO CRÍTICO PRONTO!" if crit_ready else "FOCO MIRA %d%%" % int(GameState.focus_charge)
 
 	var ch_name: String = str(GameState.get_active_character().get("short_name", "ELISABETH"))
-	level_label.text = "%s  LV.%d  |  BP %d" % [ch_name, GameState.level, GameState.bp]
+	level_label.text = "%s  LV.%d  |  CRÉD %d" % [ch_name, GameState.level, GameState.bp]
 
 	var badges: PackedStringArray = PackedStringArray()
 	if GameState.infection > 0.0:
@@ -224,12 +262,6 @@ func _refresh_hud() -> void:
 		badges.append("DARKNESS %ds" % int(ceil(GameState.darkness_timer)))
 	if GameState.stiff_timer > 0.0:
 		badges.append("STIFF %ds" % int(ceil(GameState.stiff_timer)))
-	if GameState.haste_timer > 0.0:
-		badges.append("ADRENAL %ds" % int(ceil(GameState.haste_timer)))
-	if GameState.barrier_timer > 0.0:
-		badges.append("DEFLETOR %ds" % int(ceil(GameState.barrier_timer)))
-	if GameState.slow_timer > 0.0:
-		badges.append("CRIO %ds" % int(ceil(GameState.slow_timer)))
 	status_badge.text = "  •  ".join(badges)
 	if GameState.infection >= 70.0:
 		status_badge.modulate = Color(1.0, 0.25, 0.3)
@@ -272,20 +304,16 @@ func _refresh_hud() -> void:
 	enemies_label.text = "Ameaças: %d" % remaining
 
 	btn_tactical.disabled = false
-	btn_tactical.text = "FECHAR\nMENU" if GameState.is_tactical_paused else "MÓDULOS\nTÁTICO"
-	btn_energy.text = "PULSO PEM (30%)"
-	btn_heal.text = "CRIO-SHOCK (30%)"
-	btn_haste.text = "ADRENAL (25%)"
-	btn_detox.text = "CRIO-AUTO (25%)"
+	btn_tactical.text = "FECHAR\nCINTO" if tactical_panel.visible else "CINTO\nCRIO"
+	var shock_cost: int = int(round(GameState.get_balance("cryo_belt", "cryo_shock_battery_cost", 30.0)))
+	var self_cost: int = int(round(GameState.get_balance("cryo_belt", "cryo_self_battery_cost", 35.0)))
+	btn_heal.text = "CRIO-SHOCK (%d%%)" % shock_cost
+	btn_detox.text = "CRIO-AUTO (%d%%)" % self_cost
+	btn_haste.text = "EXTRATO VEG (%d)" % GameState.veggie_extracts
 
 
 func _on_enemy_defeated(_n: String, _e: int, _b: int, _p: Vector2) -> void:
 	call_deferred("_refresh_hud")
-
-
-func _on_tactical_changed(active: bool, _mode_type: String) -> void:
-	tactical_panel.visible = active
-	_refresh_hud()
 
 
 func _on_toast(text: String, color: Color) -> void:
@@ -295,16 +323,13 @@ func _on_toast(text: String, color: Color) -> void:
 
 
 func _on_btn_tactical_pressed() -> void:
-	if GameState.is_tactical_paused:
-		GameState.set_tactical_pause(false)
-	else:
-		GameState.set_tactical_pause(true, "attack")
+	tactical_panel.visible = not tactical_panel.visible
+	_refresh_hud()
 
 
 func _on_btn_fire_pressed() -> void:
 	var lvl: ChildrenFirstHall = _get_level()
 	if lvl != null:
-		GameState.tactical_action_mode = "attack"
 		lvl.execute_quick_tactical_fire()
 
 
@@ -314,26 +339,33 @@ func _on_btn_attachment_pressed() -> void:
 		lvl.execute_attachment_action()
 
 
-func _on_btn_energy_pressed() -> void:
+func _on_btn_cryo_shock_pressed() -> void:
 	var lvl: ChildrenFirstHall = _get_level()
 	if lvl != null:
-		lvl.execute_pem_pulse()
+		lvl.cast_cryo_shock()
+	tactical_panel.visible = false
+	_refresh_hud()
 
 
-func _on_btn_heal_pressed() -> void:
+func _on_btn_cryo_self_pressed() -> void:
 	var lvl: ChildrenFirstHall = _get_level()
 	if lvl != null:
-		lvl.cast_slow()
+		lvl.cast_cryo_self()
+	tactical_panel.visible = false
+	_refresh_hud()
 
 
-func _on_btn_haste_pressed() -> void:
+func _on_btn_veggie_pressed() -> void:
 	var lvl: ChildrenFirstHall = _get_level()
-	if lvl != null:
-		lvl.cast_haste()
+	var pos: Vector2 = lvl.player.global_position if (lvl != null and lvl.player != null) else Vector2.ZERO
+	GameState.use_veggie_extract(pos)
+	tactical_panel.visible = false
+	_refresh_hud()
 
 
 func _on_btn_cancel_pressed() -> void:
-	GameState.set_tactical_pause(false)
+	tactical_panel.visible = false
+	_refresh_hud()
 
 
 func _on_game_over() -> void:
@@ -347,7 +379,7 @@ func _on_victory() -> void:
 	end_overlay.visible = true
 	end_title.text = "PRÓLOGO CONCLUÍDO!"
 	end_title.modulate = Color(0.35, 1.0, 0.65)
-	end_subtitle.text = "Elisabeth escapou da ONG Children First! LV.%d | %d BP acumulados." % [GameState.level, GameState.bp]
+	end_subtitle.text = "Elisabeth escapou da ONG Children First! LV.%d | %d Créditos acumulados." % [GameState.level, GameState.bp]
 
 
 func _on_interaction_prompt_changed(is_visible: bool, label: String) -> void:
@@ -376,12 +408,6 @@ func _on_btn_dash_pressed() -> void:
 	var lvl: ChildrenFirstHall = _get_level()
 	if lvl != null and lvl.player != null:
 		lvl.player.trigger_dash()
-
-
-func _on_btn_detox_pressed() -> void:
-	var lvl: ChildrenFirstHall = _get_level()
-	if lvl != null:
-		lvl.cast_detox()
 
 
 func _on_btn_boss_part_pressed() -> void:

@@ -36,7 +36,7 @@ const ITEM_REWARDS: Dictionary = {
 	},
 	"main_hall_med": {
 		"medkits": 1,
-		"pe_lights": 1,
+		"battery_cells": 1,
 		"color": Color(0.35, 1.0, 0.6),
 	},
 	"gala_save_terminal": {"color": Color(0.25, 0.85, 1.0)},

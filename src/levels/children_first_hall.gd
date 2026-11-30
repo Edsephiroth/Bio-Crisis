@@ -206,7 +206,7 @@ func load_room(room_id: String, spawn_name: String = "padrao", custom_world_pos:
 	var has_threats: bool = not get_tree().get_nodes_in_group("enemies").is_empty()
 	AudioManager.set_combat_music(has_threats)
 	if has_threats and GameState.has_weapon_perk("quickdraw"):
-		GameState.atb = 100.0
+		GameState.focus_charge = 100.0
 		EventBus.player_stats_changed.emit()
 
 	var title: String = str(current_room.get("title", room_id))
@@ -720,9 +720,9 @@ func trigger_interact() -> void:
 			if data.has("medkits"):
 				GameState.medkits += int(data["medkits"])
 				parts.append("+%d Medkit" % int(data["medkits"]))
-			if data.has("pe_lights"):
-				GameState.pe_lights += int(data["pe_lights"])
-				parts.append("+%d Célula BAT" % int(data["pe_lights"]))
+			if data.has("battery_cells"):
+				GameState.battery_cells += int(data["battery_cells"])
+				parts.append("+%d Célula BAT" % int(data["battery_cells"]))
 			if data.has("veggie_extracts"):
 				GameState.veggie_extracts += int(data["veggie_extracts"])
 				parts.append("+%d Extrato Vegetal" % int(data["veggie_extracts"]))
@@ -806,48 +806,44 @@ func _unhandled_input(event: InputEvent) -> void:
 	if GameState.is_game_over or GameState.is_victory or GameState.is_dialogue_open or GameState.is_menu_open or player.auto_walk_active:
 		return
 
-	if event.is_action_pressed("reload") and not GameState.is_tactical_paused:
+	if event.is_action_pressed("reload"):
 		GameState.reload_equipped_weapon(false)
 		get_viewport().set_input_as_handled()
 		return
 
-	if event.is_action_pressed("interact") and not GameState.is_tactical_paused:
+	if event.is_action_pressed("interact"):
 		trigger_interact()
 		get_viewport().set_input_as_handled()
 		return
 
-	if event.is_action_pressed("tactical_toggle"):
-		# PE2 Real-Time Combat: Space fires directly in real time if enemies are present!
-		if not GameState.is_tactical_paused and not get_tree().get_nodes_in_group("enemies").is_empty():
-			execute_quick_tactical_fire()
-		else:
-			GameState.set_tactical_pause(not GameState.is_tactical_paused, "attack")
+	if event.is_action_pressed("fire_weapon"):
+		execute_quick_tactical_fire()
 		get_viewport().set_input_as_handled()
 		return
 
-	if event.is_action_pressed("pe_heal"):
-		cast_heal()
+	if event.is_action_pressed("cryo_self"):
+		cast_cryo_self()
 		get_viewport().set_input_as_handled()
 		return
 
-	if event.is_action_pressed("pe_haste"):
-		cast_haste()
+	if event.is_action_pressed("cryo_shock"):
+		cast_cryo_shock()
 		get_viewport().set_input_as_handled()
 		return
 
-	if event.is_action_pressed("pe_energy_shot"):
-		execute_pem_pulse()
+	if event.is_action_pressed("veggie_extract"):
+		GameState.use_veggie_extract(player.global_position)
 		get_viewport().set_input_as_handled()
 		return
 
-	# Clicking/tapping directly on an enemy locks on and fires in real-time (or from Battle Menu)
+	# Clicking/tapping directly on an enemy locks on and fires in real-time
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		var world_pos: Vector2 = get_global_mouse_position()
 		var target: EnemyBase = _find_enemy_near_point(world_pos, 58.0)
 		if target != null:
 			locked_target = target
 			_update_locked_target()
-			execute_tactical_attack_on(target)
+			execute_weapon_attack_on(target)
 			get_viewport().set_input_as_handled()
 
 
@@ -889,21 +885,7 @@ func execute_quick_tactical_fire() -> void:
 		return
 	locked_target = target
 	_update_locked_target()
-	execute_tactical_attack_on(target)
-
-
-
-func execute_pem_pulse() -> void:
-	if not GameState.can_use_tech_module(30.0):
-		return
-	_update_locked_target()
-	var target: EnemyBase = locked_target if (locked_target != null and is_instance_valid(locked_target)) else get_nearest_enemy_in_range()
-	if target == null:
-		EventBus.toast_message.emit("Nenhum alvo para Pulso PEM!", Color(1.0, 0.72, 0.3))
-		return
-	GameState.tactical_action_mode = "energy_shot"
-	execute_tactical_attack_on(target)
-	GameState.tactical_action_mode = "attack"
+	execute_weapon_attack_on(target)
 
 
 func execute_attachment_action() -> void:
@@ -1055,17 +1037,14 @@ func _compute_pe2_attenuation(dist: float, max_r: float) -> float:
 		return 0.45
 
 
-func execute_tactical_attack_on(target: EnemyBase) -> void:
+func execute_weapon_attack_on(target: EnemyBase) -> void:
 	if target == null or not is_instance_valid(target) or target.hp <= 0:
 		return
-	var is_energy: bool = GameState.tactical_action_mode == "energy_shot"
-
-	if not is_energy:
-		if GameState.is_reloading:
-			EventBus.toast_message.emit("Aguarde a recarga terminar (%.1fs)!" % GameState.reload_timer, Color(1.0, 0.75, 0.3))
-			return
-		if GameState.weapon_cooldown > 0.02 and not GameState.is_tactical_paused:
-			return
+	if GameState.is_reloading:
+		EventBus.toast_message.emit("Aguarde a recarga terminar (%.1fs)!" % GameState.reload_timer, Color(1.0, 0.75, 0.3))
+		return
+	if GameState.weapon_cooldown > 0.02:
+		return
 
 	var dist: float = GameState.get_perspective_distance(player.global_position, target.global_position, player.y_scale_movimento)
 	var max_r: float = GameState.get_current_range_px()
@@ -1077,54 +1056,16 @@ func execute_tactical_attack_on(target: EnemyBase) -> void:
 		player.facing_dir = shot_dir
 		player.dir8 = player._vec_to_dir8(shot_dir)
 
-	if is_energy:
-		# CHILDREN FIRST TECH MODULE: Pulso PEM Direcional (Linear Electromagnetic Pulse)
-		if not GameState.can_use_tech_module(30.0):
-			return
-		GameState.consume_battery_and_add_heat(30.0, 44.0, player.global_position)
-		var beam_end: Vector2 = player.global_position + shot_dir * (max_r + 60.0)
-		EventBus.weapon_fired.emit(player.global_position + Vector2(0, -24), beam_end + Vector2(0, -24), true)
-		EventBus.screen_shake_requested.emit(6.5, 0.2)
-
-		var hit_enemies: Array[EnemyBase] = []
-		for node in get_tree().get_nodes_in_group("enemies"):
-			var en: EnemyBase = node as EnemyBase
-			if en == null or en.hp <= 0:
-				continue
-			var rel: Vector2 = en.global_position - player.global_position
-			var proj: float = rel.dot(shot_dir)
-			if proj > 0.0 and proj <= max_r + 80.0:
-				var perp: float = absf(rel.cross(shot_dir))
-				if perp <= 42.0:
-					hit_enemies.append(en)
-		hit_enemies.sort_custom(func(a: EnemyBase, b: EnemyBase) -> bool:
-			return player.global_position.distance_squared_to(a.global_position) < player.global_position.distance_squared_to(b.global_position)
-		)
-		var falloff: Array[float] = [1.0, 0.7, 0.5, 0.35]
-		var base_pwr: float = float(GameState.get_total_attack()) * 1.68
-		for i in range(hit_enemies.size()):
-			var en: EnemyBase = hit_enemies[i]
-			var mult: float = falloff[mini(i, falloff.size() - 1)]
-			var combo_tag: String = " [PEM]"
-			# ENGENHARIA CHILDREN FIRST: Choque Térmico (Criogenia + Pulso PEM = +50% dano + Stun!)
-			if en.is_chilled():
-				mult *= 1.5
-				combo_tag = " [CHOQUE TÉRMICO +50%]"
-				EventBus.floating_text_requested.emit("CHOQUE TÉRMICO +50%!", en.global_position + Vector2(0, -76), Color(0.45, 0.95, 1.0))
-			en.take_damage(int(round(base_pwr * mult)), i == 0, GameState.selected_boss_part, false, true, combo_tag)
-		GameState.start_weapon_cooldown(GameState.get_equipped_weapon())
-	else:
+	if true:
 		var weapon: WeaponData = GameState.get_equipped_weapon()
 		if weapon.mag_current <= 0:
 			GameState.reload_equipped_weapon(false)
-			GameState.set_tactical_pause(false)
 			return
 		var shots: int = GameState.consume_mag_ammo(weapon.rate_of_fire)
 		if GameState.darkness_timer > 0.0 and randf() < 0.35:
 			EventBus.weapon_fired.emit(player.global_position + Vector2(0, -24), target.global_position + Vector2(24, -40), false)
 			EventBus.floating_text_requested.emit("ERROU (DARKNESS)!", target.global_position + Vector2(0, -56), Color(0.65, 0.55, 0.9))
 			GameState.start_weapon_cooldown(weapon)
-			GameState.set_tactical_pause(false)
 			return
 
 		var ammo_info: Dictionary = BioDatabase.get_ammo_info(weapon.loaded_ammo_type)
@@ -1278,9 +1219,6 @@ func execute_tactical_attack_on(target: EnemyBase) -> void:
 		GameState.focus_charge = 25.0 if weapon.perks.has("quickdraw") else 10.0
 		GameState.start_weapon_cooldown(weapon)
 
-	if GameState.is_tactical_paused:
-		GameState.set_tactical_pause(false)
-
 
 func _execute_single_queued_bullet(shot: Dictionary) -> void:
 	var target_var: Variant = shot.get("target")
@@ -1339,7 +1277,7 @@ func _execute_single_queued_bullet(shot: Dictionary) -> void:
 
 func cast_cryo_self() -> void:
 	var bat_cost: float = GameState.get_balance("cryo_belt", "cryo_self_battery_cost", 35.0)
-	var heat_cost: float = GameState.get_balance("cryo_belt", "cryo_self_heat_cost", 38.0)
+	var heat_cost: float = GameState.get_balance("cryo_belt", "cryo_self_heat_cost", 52.0)
 	var pause_sec: float = GameState.get_balance("cryo_belt", "cryo_self_pause_sec", 22.0)
 	if not GameState.can_use_tech_module(bat_cost):
 		return
@@ -1351,55 +1289,18 @@ func cast_cryo_self() -> void:
 	GameState.purify_statuses(player.global_position)
 	EventBus.floating_text_requested.emit("CRIO-CONTENÇÃO (-%d%% MANNA / %ds)" % [int(round(red)), int(round(pause_sec))], player.global_position + Vector2(0, -64), Color(0.45, 0.95, 1.0))
 	EventBus.toast_message.emit("Pulso Criogênico Interno (Nv.%d): multiplicação congelada por %ds (-%d%% carga)!" % [GameState.cryo_pulse_level, int(round(pause_sec)), int(round(red))], Color(0.45, 0.95, 1.0))
-	GameState.set_tactical_pause(false)
 
 
-func cast_detox() -> void:
-	cast_cryo_self()
-
-
-func cast_heal() -> void:
-	if not GameState.can_use_tech_module(30.0):
-		return
-	GameState.consume_battery_and_add_heat(30.0, 38.0, player.global_position)
-	AudioManager.play_sfx("heal", -2.5, 0.02)
-	var heal_amt: int = 95 + GameState.level * 16
-	GameState.heal_player(heal_amt, player.global_position)
-	GameState.set_tactical_pause(false)
-
-
-func cast_haste() -> void:
-	if not GameState.can_use_tech_module(25.0):
-		return
-	GameState.consume_battery_and_add_heat(25.0, 35.0, player.global_position)
-	AudioManager.play_sfx("haste", -2.5, 0.02)
-	GameState.haste_timer = 18.0
-	EventBus.floating_text_requested.emit("ADRENALINA ATIVA!", player.global_position + Vector2(0, -54), Color(0.4, 0.95, 1.0))
-	EventBus.toast_message.emit("Estimulante Adrenal: velocidade, mira e recarga aceleradas!", Color(0.4, 0.95, 1.0))
-	GameState.set_tactical_pause(false)
-
-
-func cast_barrier() -> void:
-	if not GameState.can_use_tech_module(35.0):
-		return
-	GameState.consume_battery_and_add_heat(35.0, 42.0, player.global_position)
-	AudioManager.play_sfx("heal", -3.0, 0.06)
-	GameState.barrier_timer = 20.0
-	EventBus.floating_text_requested.emit("CAMPO DEFLETOR (-35%)", player.global_position + Vector2(0, -54), Color(0.35, 0.95, 0.85))
-	EventBus.toast_message.emit("Campo Defletor ativo: -35% de dano recebido por 20s!", Color(0.35, 0.95, 0.85))
-	GameState.set_tactical_pause(false)
-
-
-func cast_slow() -> void:
-	# Offensive Dual-Use Cryo-Thermal Pulse: drops enemy temperature -> CRYO-SHOCK + Slow + opens Thermal Shock combo!
+func cast_cryo_shock() -> void:
+	# Offensive Dual-Use Cryo Pulse: drops enemy temperature -> CRIO-SHOCK + Slow + opens Choque Térmico combo!
 	var bat_cost: float = GameState.get_balance("cryo_belt", "cryo_shock_battery_cost", 30.0)
-	var heat_cost: float = GameState.get_balance("cryo_belt", "cryo_shock_heat_cost", 40.0)
+	var heat_cost: float = GameState.get_balance("cryo_belt", "cryo_shock_heat_cost", 54.0)
 	if not GameState.can_use_tech_module(bat_cost):
 		return
 	GameState.consume_battery_and_add_heat(bat_cost, heat_cost, player.global_position)
 	AudioManager.play_sfx("tactical_open", -2.5, 0.08)
-	GameState.slow_timer = 14.0
 	var shock_dur: float = GameState.get_cryo_shock_duration()
+	var frost_dur: float = GameState.get_balance("cryo_belt", "cryo_shock_frost_duration_sec", 8.0)
 	var shock_range: float = GameState.get_current_range_px() + 40.0
 	var shocked_count: int = 0
 	for node in get_tree().get_nodes_in_group("enemies"):
@@ -1408,59 +1309,12 @@ func cast_slow() -> void:
 			continue
 		var d: float = GameState.get_perspective_distance(player.global_position, en.global_position, player.y_scale_movimento)
 		if d <= shock_range:
-			en.frost_timer = 8.0
+			en.frost_timer = frost_dur
 			var pdir: Vector2 = (en.global_position - player.global_position).normalized()
 			en.apply_stun_knockdown(shock_dur, pdir * 85.0, "CRIO-SHOCK!")
 			shocked_count += 1
 	EventBus.floating_text_requested.emit("PULSO CRIOGÊNICO (Nv.%d)!" % GameState.cryo_pulse_level, player.global_position + Vector2(0, -54), Color(0.55, 0.88, 1.0))
 	EventBus.toast_message.emit("Pulso Criogênico Ofensivo: %d alvo(s) em CRIO-SHOCK (%.1fs) e prontos para Choque Térmico!" % [shocked_count, shock_dur], Color(0.55, 0.88, 1.0))
-	GameState.set_tactical_pause(false)
-
-
-func cast_scan() -> void:
-	if not GameState.can_use_tech_module(15.0):
-		return
-	_update_locked_target()
-	var target: EnemyBase = locked_target if (locked_target != null and is_instance_valid(locked_target)) else get_nearest_enemy_in_range()
-	if target == null:
-		EventBus.toast_message.emit("Nenhuma ameaça detectada nesta sala.", Color(0.7, 0.85, 1.0))
-		return
-	GameState.consume_battery_and_add_heat(15.0, 20.0, player.global_position)
-	for node in get_tree().get_nodes_in_group("enemies"):
-		var en: EnemyBase = node as EnemyBase
-		if en != null:
-			en.scanned_marked = true
-	GameState.focus_charge = 100.0
-	AudioManager.play_sfx("atb_ready", -3.0, 0.0)
-	EventBus.floating_text_requested.emit("SCAN: %d/%d HP (+20%% CRIT)" % [target.hp, target.max_hp], target.global_position + Vector2(0, -64), Color(0.45, 0.95, 1.0))
-	EventBus.toast_message.emit("Scanner Biométrico — %s | HP: %d/%d | Alvos marcados (+20%% Crítico)!" % [target.enemy_name, target.hp, target.max_hp], Color(0.45, 0.95, 1.0))
-	GameState.set_tactical_pause(false)
-
-
-func cast_liberate() -> void:
-	if not GameState.can_use_tech_module(75.0):
-		return
-	var max_r: float = GameState.get_current_range_px() + 120.0
-	var targets: Array[EnemyBase] = []
-	for node in get_tree().get_nodes_in_group("enemies"):
-		var en: EnemyBase = node as EnemyBase
-		if en != null and en.hp > 0 and GameState.get_perspective_distance(player.global_position, en.global_position, player.y_scale_movimento) <= max_r:
-			targets.append(en)
-	if targets.is_empty():
-		EventBus.toast_message.emit("Nenhum alvo próximo para Descarga de Capacitância Total!", Color(1.0, 0.7, 0.3))
-		return
-	# Full Capacitance Discharge triggers immediate thermal overheat after firing!
-	GameState.consume_battery_and_add_heat(75.0, 100.0, player.global_position)
-	AudioManager.play_sfx("energy_shot", -0.5, 0.05)
-	EventBus.screen_shake_requested.emit(10.0, 0.4)
-	EventBus.floating_text_requested.emit("DESCARGA TOTAL PEM!!", player.global_position + Vector2(0, -64), Color(0.35, 0.95, 1.0))
-	var dmg: int = int(round(float(GameState.get_total_attack()) * 3.1))
-	for en in targets:
-		var push_dir: Vector2 = (en.global_position - player.global_position).normalized()
-		EventBus.weapon_fired.emit(player.global_position + Vector2(0, -24), en.global_position + Vector2(0, -24), true)
-		en.apply_stun_knockdown(2.5, push_dir * 200.0, "EMP KNOCKDOWN!")
-		en.take_damage(dmg, true, GameState.selected_boss_part, false, true, " [DESCARGA TOTAL]")
-	GameState.set_tactical_pause(false)
 
 
 func set_crt_visible(enabled: bool) -> void:
@@ -1562,11 +1416,11 @@ func _check_room_cleared() -> void:
 	if get_tree().get_nodes_in_group("enemies").is_empty():
 		AudioManager.set_combat_music(false)
 		GameState.bp += 15
-		# PE2 Post-Battle MP/Battery recovery + Thermal cooldown
-		GameState.pe = minf(GameState.max_pe, GameState.pe + 25.0)
+		# Post-Battle Battery recovery + Thermal cooldown
+		GameState.battery = minf(GameState.max_battery, GameState.battery + 25.0)
 		GameState.battery_heat = 0.0
 		GameState.battery_overheat_timer = 0.0
-		EventBus.toast_message.emit("AFTERMATH: Área limpa! +15 BP e +25% Bateria recuperada.", Color(0.35, 1.0, 0.72))
+		EventBus.toast_message.emit("Área limpa! +15 Créditos e +25% Bateria recuperada.", Color(0.35, 1.0, 0.72))
 		EventBus.player_stats_changed.emit()
 		if GameState.current_room_id == "main_hall" and GameState.defeated_enemy_keys.has("main_hall_boss") and not pending_victory_after_dialogue and not GameState.is_victory:
 			pending_victory_after_dialogue = true

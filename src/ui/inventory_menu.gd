@@ -141,9 +141,9 @@ func _refresh() -> void:
 	right_hp_val.text = "%d / %d" % [GameState.hp, GameState.max_hp]
 	right_hp_bar.max_value = GameState.max_hp
 	right_hp_bar.value = GameState.hp
-	right_pe_val.text = "%d / %d" % [int(GameState.pe), int(GameState.max_pe)]
-	right_pe_bar.max_value = GameState.max_pe
-	right_pe_bar.value = GameState.pe
+	right_pe_val.text = "%d / %d" % [int(GameState.battery), int(GameState.max_battery)]
+	right_pe_bar.max_value = GameState.max_battery
+	right_pe_bar.value = GameState.battery
 	right_exp_val.text = "%d / %d" % [GameState.exp, GameState.exp_to_next]
 	right_exp_bar.max_value = maxf(1.0, float(GameState.exp_to_next))
 	right_exp_bar.value = GameState.exp
@@ -329,7 +329,7 @@ func _build_inventory_tab() -> void:
 	eq_vb.add_child(_make_equip_mini_card(
 		a.icon_path,
 		a.display_name,
-		"DEF +%d | Dissipação +%d" % [a.defense_bonus, a.pe_defense_bonus],
+		"DEF +%d | Dissipação +%d" % [a.defense_bonus, a.thermal_defense],
 		Color(0.25, 0.92, 0.6)
 	))
 
@@ -353,7 +353,7 @@ func _build_inventory_tab() -> void:
 	bio_grid.add_theme_constant_override("h_separation", 4)
 	bio_grid.add_theme_constant_override("v_separation", 4)
 	for elem in [
-		["BAT  %d%%" % int(GameState.pe), Color(0.25, 0.92, 1.0), Color(0.04, 0.14, 0.22, 0.85)],
+		["BAT  %d%%" % int(GameState.battery), Color(0.25, 0.92, 1.0), Color(0.04, 0.14, 0.22, 0.85)],
 		["HEAT %d%%" % int(GameState.battery_heat), Color(1.0, 0.48, 0.22), Color(0.22, 0.08, 0.04, 0.85)],
 		["TOOLS  %d" % GameState.tools, Color(0.95, 0.78, 0.25), Color(0.18, 0.14, 0.04, 0.85)],
 		["S-TOOL %d" % GameState.super_tools, Color(0.92, 0.52, 1.0), Color(0.18, 0.06, 0.22, 0.85)],
@@ -541,26 +541,25 @@ func _get_inventory_rows() -> Array[Dictionary]:
 				"icon": a.icon_path,
 				"desc": a.description,
 				"stats": "DEF: +%d | Dissipação Térmica: +%d | HP: +%d | Perks (%d/%d): %s" % [
-					a.defense_bonus, a.pe_defense_bonus, a.hp_bonus, a.perks.size(), a.max_perks, aperks_str
+					a.defense_bonus, a.thermal_defense, a.hp_bonus, a.perks.size(), a.max_perks, aperks_str
 				],
 			})
 	elif inv_category == "pe":
+		var self_bat: int = int(round(GameState.get_balance("cryo_belt", "cryo_self_battery_cost", 35.0)))
+		var self_heat: int = int(round(GameState.get_balance("cryo_belt", "cryo_self_heat_cost", 52.0)))
+		var self_pause: int = int(round(GameState.get_balance("cryo_belt", "cryo_self_pause_sec", 22.0)))
+		var shock_bat: int = int(round(GameState.get_balance("cryo_belt", "cryo_shock_battery_cost", 30.0)))
+		var shock_heat: int = int(round(GameState.get_balance("cryo_belt", "cryo_shock_heat_cost", 54.0)))
 		var quick_skills: Array = [
-			["cryo_self", "PULSO CRIOGÊNICO (AUTO-CONTENÇÃO)", 25, 32, "Resfria o organismo da Elisabeth: congela a Cepa Manna por 45s e reduz -%d%% da carga." % int(round(GameState.get_cryo_self_reduction()))],
-			["slow", "PULSO CRIOGÊNICO (OFENSIVO SHOCK)", 30, 38, "Reduz bruscamente a temperatura dos Deformados próximos -> CRIO-SHOCK (%.1fs) + Choque Térmico." % GameState.get_cryo_shock_duration()],
-			["heal", "INJETOR NANOMÉDICO", 30, 38, "Nanossoro regenerativo de emergência (Restaura HP físico; não mata a bactéria)."],
-			["haste", "ESTIMULANTE ADRENAL", 25, 35, "Microdose sintética: acelera corrida, Foco Crítico e recarga."],
-			["barrier", "CAMPO DEFLETOR", 35, 42, "Barreira eletromagnética portátil (-35% dano físico por 20s)."],
-			["scan", "SCANNER BIOMÉTRICO", 15, 20, "Revela HP/ATK e marca pontos críticos (+20% Crítico nos alvos)."],
-			["energy_shot", "PULSO PEM DIRECIONAL", 30, 44, "Feixe eletromagnético perfurante (+50% Choque Térmico em alvos frios)."],
-			["liberate", "DESCARGA TOTAL PEM", 75, 100, "Descarrega o capacitor em área com Knockdown geral (causa Overheat)."],
+			["cryo_self", "PULSO CRIOGÊNICO (AUTO-CONTENÇÃO)", self_bat, self_heat, "Resfria o organismo da Elisabeth: congela a Cepa Manna por %ds e reduz -%d%% da carga." % [self_pause, int(round(GameState.get_cryo_self_reduction()))]],
+			["cryo_shock", "PULSO CRIOGÊNICO (OFENSIVO SHOCK)", shock_bat, shock_heat, "Reduz bruscamente a temperatura dos Deformados próximos -> CRIO-SHOCK (%.1fs) + abre Choque Térmico." % GameState.get_cryo_shock_duration()],
 		]
 		for sk in quick_skills:
 			rows.append({
 				"kind": "pe_skill",
 				"skill_id": str(sk[0]),
 				"name": str(sk[1]),
-				"type": "TECH",
+				"type": "CRIO",
 				"qty": int(sk[2]),
 				"bp": int(sk[3]),
 				"icon": "res://assets/icons/Pe1_icon_inv_cure.png",
@@ -571,24 +570,24 @@ func _get_inventory_rows() -> Array[Dictionary]:
 		var w_eq: WeaponData = GameState.get_equipped_weapon()
 		var a_eq: ArmorData = GameState.get_equipped_armor()
 		for upg in [
-			["gun_atk", "+3 ATK (%s)" % w_eq.display_name, 12, "Evolui diretamente o poder de fogo da arma equipada (Estilo PE1)."],
-			["gun_rng", "+15px ALCANCE (%s)" % w_eq.display_name, 10, "Amplia o alcance ótimo sem atenuação da arma equipada (Estilo PE1)."],
-			["gun_cap", "+2 PENTE (%s)" % w_eq.display_name, 12, "Expande a capacidade de munição no pente da arma equipada (Estilo PE1)."],
-			["armor_def", "+3 DEF / +2 DISSIP (%s)" % a_eq.display_name, 12, "Reforça placas balísticas e dissipação térmica do colete equipado (PE1)."],
-			["armor_hp", "+20 HP BÔNUS (%s)" % a_eq.display_name, 10, "Expande o suporte vital do colete equipado e o HP máximo (PE1)."],
-			["battery_cap", "+12% CAPACIDADE BATERIA", 10, "Aumenta a reserva do cinto tecnológico e resfria calor."],
+			["gun_atk", "+3 ATK (%s)" % w_eq.display_name, 12, "Evolui diretamente o poder de fogo da arma equipada."],
+			["gun_rng", "+15px ALCANCE (%s)" % w_eq.display_name, 10, "Amplia o alcance ótimo sem atenuação da arma equipada."],
+			["gun_cap", "+2 PENTE (%s)" % w_eq.display_name, 12, "Expande a capacidade de munição no pente da arma equipada."],
+			["armor_def", "+3 DEF / +2 DISSIP (%s)" % a_eq.display_name, 12, "Reforça placas balísticas e dissipação térmica do colete equipado."],
+			["armor_hp", "+20 HP BÔNUS (%s)" % a_eq.display_name, 10, "Expande o suporte vital do colete equipado e o HP máximo."],
+			["battery_cap", "+12% CAPACIDADE BATERIA", 10, "Aumenta a reserva de longo prazo do cinto criogênico e resfria calor."],
 			["cryo_power", "+POTÊNCIA PULSO CRIO (Nv.%d -> %d)" % [GameState.cryo_pulse_level, GameState.cryo_pulse_level + 1], 14, "Amplia a contenção da Cepa Manna na Elisabeth e a duração do Crio-Shock nos Deformados."],
 		]:
 			rows.append({
 				"kind": "bp_upgrade",
 				"stat_id": str(upg[0]),
 				"name": str(upg[1]),
-				"type": "PE1 UPG",
+				"type": "MOD",
 				"qty": 1,
 				"bp": int(upg[2]),
 				"icon": "res://assets/icons/Pe1_icon_inv_boost1.png",
 				"desc": str(upg[3]),
-				"stats": "Custo: %d BP  |  Seu BP Disponível: %d BP" % [int(upg[2]), GameState.bp],
+				"stats": "Custo: %d Créditos  |  Disponível: %d Créditos" % [int(upg[2]), GameState.bp],
 			})
 	else:
 		rows.append({
@@ -600,7 +599,7 @@ func _get_inventory_rows() -> Array[Dictionary]:
 		rows.append({
 			"kind": "purge_cartridge", "name": "Cartucho de Purga Celular", "type": "PURGA", "qty": GameState.purge_cartridges, "bp": 180,
 			"icon": "res://assets/icons/Pe1_icon_inv_card.png",
-			"desc": "Recurso raro usado na Estação de Descontaminação das Safe Rooms: erradica 100% da bactéria Manna (0%) e restaura HP!",
+			"desc": "Recurso raro usado na Estação de Descontaminação das Safe Rooms: erradica 100% da bactéria Manna (0%) e limpa todos os status!",
 			"stats": "Safe Room: %s | Manna Atual: %d%%" % [("DISPONÍVEL" if GameState.in_safe_room else "VÁ À SAFE ROOM"), int(ceil(GameState.infection))],
 		})
 		rows.append({
@@ -609,22 +608,22 @@ func _get_inventory_rows() -> Array[Dictionary]:
 			"desc": "Curativo e analgésico de emergência. Restaura +160 HP físico (não elimina contaminação Manna).", "stats": "Heal HP: +160 HP",
 		})
 		rows.append({
-			"kind": "pe_light", "name": "Célula de Bateria & Coolant", "type": "BATTERY", "qty": GameState.pe_lights, "bp": 75,
+			"kind": "battery_cell", "name": "Célula de Bateria & Coolant", "type": "BATTERY", "qty": GameState.battery_cells, "bp": 75,
 			"icon": "res://assets/icons/Pe1_icon_inv_cure.png",
-			"desc": "Célula portátil do cinto tático. Restaura +55% Bateria e resfria -40% Calor/Overheat.",
+			"desc": "Célula portátil do cinto criogênico. Restaura +55% Bateria e resfria -40% Calor/Overheat.",
 			"stats": "Bateria: +55% BAT | Calor: -40% HEAT",
 		})
 		rows.append({
-			"kind": "tool", "name": "Kit Tool (PE1 Tune)", "type": "TOOL", "qty": GameState.tools, "bp": 200,
+			"kind": "tool", "name": "Kit de Armeiro (Modificação)", "type": "KIT", "qty": GameState.tools, "bp": 200,
 			"icon": "res://assets/icons/Pe1_icon_inv_tool.png",
-			"desc": "Ferramenta PE1 usada nas abas GUN e ARMOR para transferir stats e perks (destrói o item doador).",
-			"stats": "Tune de Arma ou Armadura (Consome Doador)",
+			"desc": "Kit usado nas abas GUN e ARMOR para transferir atributos e perks (consome o item doador).",
+			"stats": "Modificação de Arma ou Armadura (Consome Doador)",
 		})
 		rows.append({
-			"kind": "super_tool", "name": "SuperTool (Kit de Precisão)", "type": "S-TOOL", "qty": GameState.super_tools, "bp": 500,
+			"kind": "super_tool", "name": "Kit de Precisão (Modificação)", "type": "PRECISÃO", "qty": GameState.super_tools, "bp": 500,
 			"icon": "res://assets/icons/Pe1_icon_inv_tool.png",
-			"desc": "Ferramenta avançada PE1: transfere stats e perks para sua Arma ou Armadura SEM destruir o equipamento doador!",
-			"stats": "Super-Tune (Preserva Equipamento Doador)",
+			"desc": "Kit avançado: transfere atributos e perks para sua Arma ou Armadura SEM destruir o equipamento doador!",
+			"stats": "Modificação de Precisão (Preserva Equipamento Doador)",
 		})
 		for ammo_id in ["9mm_pb", "9mm_hydra", "9mm_spartan", "12g_buckshot", "12g_firefly", "12g_rslug", "556_nato", "556_ap"]:
 			var ainfo: Dictionary = BioDatabase.get_ammo_info(ammo_id)
@@ -688,8 +687,8 @@ func _execute_inventory_primary(item: Dictionary) -> void:
 			feedback_msg = "Medkit utilizado (+160 HP físico)!"
 		else:
 			feedback_msg = "Sem Medkits ou HP já está cheio."
-	elif kind == "pe_light":
-		if GameState.use_pe_light():
+	elif kind == "battery_cell":
+		if GameState.use_battery_cell():
 			feedback_msg = "Célula de Bateria utilizada (+55% BAT e resfriamento térmico)!"
 		else:
 			feedback_msg = "Sem Células ou Bateria já está em 100% e fria."
@@ -768,13 +767,13 @@ func _build_pe_tab() -> void:
 	var hdr := HBoxContainer.new()
 	var tl := Label.new()
 	tl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tl.text = "⚡ MÓDULOS TECNOLÓGICOS PORTÁTEIS — ONG CHILDREN FIRST"
+	tl.text = "❄ CINTO CRIOGÊNICO — PULSO DE DUPLO USO & TERMODINÂMICA"
 	tl.modulate = Color(0.25, 0.92, 1.0)
 	tl.add_theme_font_size_override("font_size", 12)
 	hdr.add_child(tl)
 
 	var al := Label.new()
-	al.text = "BATERIA: %d%%  |  CALOR: %d%%" % [int(GameState.pe), int(GameState.battery_heat)]
+	al.text = "BATERIA: %d%%  |  CALOR: %d%%" % [int(GameState.battery), int(GameState.battery_heat)]
 	al.modulate = Color(1.0, 0.45, 0.22) if GameState.battery_heat >= 65.0 else Color(0.65, 0.92, 1.0)
 	al.add_theme_font_size_override("font_size", 11)
 	hdr.add_child(al)
@@ -791,15 +790,14 @@ func _build_pe_tab() -> void:
 	grid.add_theme_constant_override("v_separation", 8)
 	scroll.add_child(grid)
 
+	var self_bat: int = int(round(GameState.get_balance("cryo_belt", "cryo_self_battery_cost", 35.0)))
+	var self_heat: int = int(round(GameState.get_balance("cryo_belt", "cryo_self_heat_cost", 52.0)))
+	var self_pause: int = int(round(GameState.get_balance("cryo_belt", "cryo_self_pause_sec", 22.0)))
+	var shock_bat: int = int(round(GameState.get_balance("cryo_belt", "cryo_shock_battery_cost", 30.0)))
+	var shock_heat: int = int(round(GameState.get_balance("cryo_belt", "cryo_shock_heat_cost", 54.0)))
 	var skills: Array = [
-		["cryo_self", "PULSO CRIOGÊNICO (AUTO-CONTENÇÃO)", 25, 32, "Resfria o organismo da Elisabeth: congela a Cepa Manna por 45s e reduz -%d%% da carga." % int(round(GameState.get_cryo_self_reduction()))],
-		["slow", "PULSO CRIOGÊNICO (OFENSIVO SHOCK)", 30, 38, "Reduz bruscamente a temperatura dos Deformados -> CRIO-SHOCK (%.1fs) + abre Choque Térmico." % GameState.get_cryo_shock_duration()],
-		["energy_shot", "PULSO PEM DIRECIONAL", 30, 44, "Disparo eletromagnético linear perfurante (+50% Choque Térmico em alvos criogenizados)."],
-		["heal", "INJETOR NANOMÉDICO", 30, 38, "Nanossoro portátil para restaurar HP físico (não elimina contaminação Manna)."],
-		["haste", "ESTIMULANTE ADRENAL", 25, 35, "Microdose sintética: acelera movimentação, fechamento do Foco Crítico e recarga."],
-		["scan", "SCANNER BIOMÉTRICO", 15, 20, "Revela barra de HP dos inimigos na sala e marca pontos fracos (+20% Crítico)."],
-		["barrier", "CAMPO DEFLETOR", 35, 42, "Emissor portátil que reduz o dano físico recebido em 35% por 20 segundos."],
-		["liberate", "DESCARGA DE CAPACITÂNCIA", 75, 100, "Sobrecarga máxima em área com Knockdown geral (força resfriamento de 6s)."],
+		["cryo_self", "PULSO CRIOGÊNICO (AUTO-CONTENÇÃO)", self_bat, self_heat, "Resfria o organismo da Elisabeth: congela a Cepa Manna por %ds e reduz -%d%% da carga." % [self_pause, int(round(GameState.get_cryo_self_reduction()))]],
+		["cryo_shock", "PULSO CRIOGÊNICO (OFENSIVO SHOCK)", shock_bat, shock_heat, "Reduz bruscamente a temperatura dos Deformados -> CRIO-SHOCK (%.1fs) + abre Choque Térmico." % GameState.get_cryo_shock_duration()],
 	]
 
 	for sk in skills:
@@ -853,7 +851,7 @@ func _build_pe_tab() -> void:
 		cast_btn.custom_minimum_size = Vector2(78, 24)
 		cast_btn.add_theme_font_size_override("font_size", 10)
 		cast_btn.text = "ACIONAR"
-		cast_btn.disabled = overheated or GameState.pe < float(cost)
+		cast_btn.disabled = overheated or GameState.battery < float(cost)
 		_style_button(cast_btn, Color(0.06, 0.42, 0.58, 0.95), Color(0.25, 0.92, 1.0, 1.0), Color.WHITE, 1, 4)
 		cast_btn.pressed.connect(func() -> void: _cast_pe_from_menu(sid))
 		row2.add_child(cast_btn)
@@ -869,22 +867,16 @@ func _cast_pe_from_menu(skill_id: String) -> void:
 	close_menu()
 	match skill_id:
 		"cryo_self": lvl.cast_cryo_self()
-		"heal": lvl.cast_heal()
-		"haste": lvl.cast_haste()
-		"barrier": lvl.cast_barrier()
-		"slow": lvl.cast_slow()
-		"scan": lvl.cast_scan()
-		"energy_shot": lvl.execute_pem_pulse()
-		"liberate": lvl.cast_liberate()
+		"cryo_shock": lvl.cast_cryo_shock()
 
 
 # ==============================================================================
-# TAB 4: STATUS & PE1 DIRECT EQUIPMENT EVOLUTION (BP TUNE)
+# TAB 4: STATUS & BANCADA DE MODIFICAÇÃO DE EQUIPAMENTOS
 # ==============================================================================
 
 func _build_status_tune_tab() -> void:
 	var tl := Label.new()
-	tl.text = "STATUS & EVOLUÇÃO DIRETA DE EQUIPAMENTOS (SISTEMA PE1)"
+	tl.text = "STATUS & MODIFICAÇÃO DIRETA DE EQUIPAMENTOS"
 	tl.modulate = Color(0.15, 0.88, 0.98)
 	tl.add_theme_font_size_override("font_size", 12)
 	left_container.add_child(tl)
@@ -923,9 +915,9 @@ func _build_status_tune_tab() -> void:
 
 	for sc in [
 		["HP / CONTAMINAÇÃO MANNA", "%d/%d HP | %d%% MANNA" % [GameState.hp, GameState.max_hp, int(ceil(GameState.infection))], Color(1.0, 0.45, 0.5) if GameState.infection > 0.0 else Color(0.25, 0.95, 0.6)],
-		["BATERIA / PULSO CRIO", "%d%% BAT | CRIO Nv.%d" % [int(GameState.pe), GameState.cryo_pulse_level], Color(0.35, 0.92, 1.0)],
+		["BATERIA / PULSO CRIO", "%d%% BAT | CRIO Nv.%d" % [int(GameState.battery), GameState.cryo_pulse_level], Color(0.35, 0.92, 1.0)],
 		["PODER DE FOGO TOTAL", "%d ATK (%dpx)" % [GameState.get_total_attack(), int(w_eq.range_px)], Color(0.98, 0.35, 0.42)],
-		["RECARGA REAL (PE2)", "%.2fs" % GameState.get_weapon_reload_duration(w_eq), Color(0.98, 0.8, 0.22)],
+		["RECARGA EM TEMPO REAL", "%.2fs" % GameState.get_weapon_reload_duration(w_eq), Color(0.98, 0.8, 0.22)],
 	]:
 		var box := PanelContainer.new()
 		box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -944,7 +936,7 @@ func _build_status_tune_tab() -> void:
 		box.add_child(vb)
 		stat_grid.add_child(box)
 
-	# PE1 Direct Equipment Upgrade Panel via BP
+	# Direct Equipment Upgrade Panel via Credits
 	var bp_panel := PanelContainer.new()
 	bp_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	bp_panel.add_theme_stylebox_override("panel", _make_box(Color(0.04, 0.07, 0.12, 0.88), Color(0.22, 0.78, 0.96, 0.9), 1, 6, 10, 8))
@@ -957,13 +949,13 @@ func _build_status_tune_tab() -> void:
 	var bp_hdr := HBoxContainer.new()
 	var btitle := Label.new()
 	btitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btitle.text = "BANCADA PE1 — EVOLUÇÃO DIRETA DA ARMA, COLETE E CINTO"
+	btitle.text = "BANCADA — EVOLUÇÃO DIRETA DA ARMA, COLETE E CINTO"
 	btitle.modulate = Color(0.45, 0.92, 1.0)
 	btitle.add_theme_font_size_override("font_size", 11)
 	bp_hdr.add_child(btitle)
 
 	var bval := Label.new()
-	bval.text = "BP DISPONÍVEL: %d" % GameState.bp
+	bval.text = "CRÉDITOS DISPONÍVEIS: %d" % GameState.bp
 	bval.modulate = Color(0.98, 0.8, 0.22)
 	bval.add_theme_font_size_override("font_size", 12)
 	bp_hdr.add_child(bval)
@@ -980,8 +972,8 @@ func _build_status_tune_tab() -> void:
 		["gun_rng", "+15px ALCANCE ARMA", "%s (Atual: %dpx)" % [w_eq.display_name, int(w_eq.range_px)], 10, Color(0.98, 0.8, 0.22)],
 		["gun_cap", "+2 PENTE NA ARMA", "%s (Atual: %d balas)" % [w_eq.display_name, w_eq.capacity], 12, Color(0.45, 0.95, 1.0)],
 		["armor_def", "+3 DEF / +2 DISSIP", "%s (Atual: +%d DEF)" % [a_eq.display_name, a_eq.defense_bonus], 12, Color(0.35, 0.95, 0.68)],
-		["battery_cap", "+12% BATERIA CINTO", "Reserva: %d%% BAT" % int(GameState.max_pe), 10, Color(0.65, 0.78, 1.0)],
-		["cryo_power", "+POTÊNCIA PULSO CRIO", "Nv.%d -> Nv.%d (-%d%% Manna / %.1fs Shock)" % [GameState.cryo_pulse_level, GameState.cryo_pulse_level + 1, int(round(GameState.get_cryo_self_reduction() + 5.0)), GameState.get_cryo_shock_duration() + 0.45], 14, Color(0.35, 0.95, 1.0)],
+		["battery_cap", "+12% BATERIA CINTO", "Reserva: %d%% BAT" % int(GameState.max_battery), 10, Color(0.65, 0.78, 1.0)],
+		["cryo_power", "+POTÊNCIA PULSO CRIO", "Nv.%d -> Nv.%d (-%d%% Manna / %.1fs Shock)" % [GameState.cryo_pulse_level, GameState.cryo_pulse_level + 1, int(round(GameState.get_cryo_self_reduction() + 4.0)), GameState.get_cryo_shock_duration() + 0.45], 14, Color(0.35, 0.95, 1.0)],
 	]:
 		var uid: String = str(upg[0])
 		var cost: int = int(upg[3])

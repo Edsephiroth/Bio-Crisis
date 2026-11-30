@@ -63,7 +63,7 @@ func _process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not visible:
 		return
-	if event.is_action_pressed("ui_accept") or event.is_action_pressed("tactical_toggle") or event.is_action_pressed("interact"):
+	if event.is_action_pressed("ui_accept") or event.is_action_pressed("fire_weapon") or event.is_action_pressed("interact"):
 		_advance()
 		get_viewport().set_input_as_handled()
 
