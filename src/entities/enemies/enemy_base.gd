@@ -7,6 +7,8 @@ enum AIState { IDLE, CHASE, WINDUP, SPIT_WINDUP, SHOCKWAVE_WINDUP, SHOCK, COOLDO
 @export var bestiary_id: String = "deformed_common"
 @export var enemy_name: String = "Executiva Deformada"
 @export var is_boss: bool = false
+@export var can_spit: bool = false
+@export var infection_inoculation: float = 14.0
 @export var max_hp: int = 95
 @export var move_speed: float = 76.0
 @export var attack_damage: int = 38
@@ -267,7 +269,7 @@ func _physics_process(delta: float) -> void:
 				dir8 = _vec_to_dir8(to_player.normalized())
 				velocity = Vector2.ZERO
 				queue_redraw()
-			elif spit_cooldown <= 0.0 and dist > 105.0 and dist <= 290.0:
+			elif (is_boss or can_spit) and spit_cooldown <= 0.0 and dist > 105.0 and dist <= 290.0:
 				state = AIState.SPIT_WINDUP
 				state_timer = 0.55
 				dir8 = _vec_to_dir8(to_player.normalized())
@@ -290,6 +292,9 @@ func _physics_process(delta: float) -> void:
 				dir = dir.normalized()
 
 				var spd: float = move_speed * (1.28 if (is_boss and boss_phase == 2) else 1.0)
+				# Reload Punish (Faro de Recarga): common Deformados rush +35% faster when hearing Elisabeth reload!
+				if GameState.is_reloading:
+					spd *= 1.35
 				var slow_mult: float = 0.52 if (GameState.slow_timer > 0.0 or frost_timer > 0.0) else 1.0
 				velocity = Vector2(dir.x, dir.y * player.y_scale_movimento) * spd * slow_mult
 				move_and_slide()
@@ -297,7 +302,7 @@ func _physics_process(delta: float) -> void:
 				if atlas != null:
 					dir8 = _vec_to_dir8(dir)
 					anim_elapsed += delta
-					_play_atlas_action("walk", dir8, anim_elapsed, 1.35 * slow_mult)
+					_play_atlas_action("walk", dir8, anim_elapsed, 1.35 * slow_mult * (1.25 if GameState.is_reloading else 1.0))
 				else:
 					dir_row = 1 if dir.y < -0.2 else 0
 					sprite.flip_h = dir.x < -0.15
@@ -317,6 +322,7 @@ func _physics_process(delta: float) -> void:
 				if dist <= attack_range + 24.0 and not player.is_invulnerable():
 					var dmg: int = int(round(float(attack_damage) * (0.65 if arms_broken else 1.0)))
 					GameState.apply_damage(dmg, player.global_position)
+					GameState.add_infection(22.0 if is_boss else infection_inoculation, player.global_position)
 					if is_boss and randf() < 0.35:
 						GameState.apply_status("stiff", 5.0, player.global_position)
 				state = AIState.COOLDOWN
@@ -351,6 +357,7 @@ func _physics_process(delta: float) -> void:
 				if dist <= 122.0 and not player.is_invulnerable():
 					var dmg: int = int(round(float(attack_damage) * (0.85 if arms_broken else 1.35)))
 					GameState.apply_damage(dmg, player.global_position)
+					GameState.add_infection(18.0, player.global_position)
 				shockwave_cooldown = 5.0
 				state = AIState.COOLDOWN
 				state_timer = 1.0

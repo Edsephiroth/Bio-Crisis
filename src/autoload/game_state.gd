@@ -19,8 +19,17 @@ var play_time_seconds: float = 0.0
 
 var medkits: int = 3
 var pe_lights: int = 2
+var veggie_extracts: int = 2
+var purge_cartridges: int = 2
 var tools: int = 2
 var super_tools: int = 1
+var cryo_pulse_level: int = 1
+
+## Manna Bacterial Contamination System (0% = Clean -> 100% = Irreversible Deformation)
+var infection: float = 0.0
+var infection_pause_timer: float = 0.0
+var veggie_slow_timer: float = 0.0
+var _infection_drain_accum: float = 0.0
 
 var ammo_by_caliber: Dictionary = {
 	"9mm": 120,
@@ -171,8 +180,15 @@ func reset_run() -> void:
 	play_time_seconds = 0.0
 	medkits = 3
 	pe_lights = 2
+	veggie_extracts = 2
+	purge_cartridges = 2
 	tools = 2
 	super_tools = 1
+	cryo_pulse_level = 1
+	infection = 0.0
+	infection_pause_timer = 0.0
+	veggie_slow_timer = 0.0
+	_infection_drain_accum = 0.0
 	ammo_by_type = {
 		"9mm_pb": 120,
 		"9mm_hydra": 36,
@@ -223,6 +239,7 @@ func reset_run() -> void:
 	seen_dialogues = {}
 	virtual_move_vector = Vector2.ZERO
 	EventBus.player_stats_changed.emit()
+
 
 
 func _sync_caliber_totals_from_types() -> void:
@@ -693,6 +710,74 @@ func use_pe_light() -> bool:
 	return true
 
 
+func add_infection(amount: float, world_pos: Vector2) -> void:
+	if is_game_over or is_victory or amount <= 0.0:
+		return
+	var mult: float = 0.55 if veggie_slow_timer > 0.0 else 1.0
+	if infection_pause_timer > 0.0:
+		mult *= 0.45
+	var gained: float = amount * mult
+	infection = clampf(infection + gained, 0.0, 100.0)
+	EventBus.floating_text_requested.emit("+%d%% MANNA!" % int(round(gained)), world_pos + Vector2(0, -68), Color(1.0, 0.35, 0.55))
+	EventBus.player_stats_changed.emit()
+	if infection >= 100.0:
+		is_game_over = true
+		set_tactical_pause(false)
+		EventBus.toast_message.emit("CONTAMINAÇÃO MANNA 100%: Deformação irreversível!", Color(1.0, 0.2, 0.25))
+		EventBus.game_over_triggered.emit()
+
+
+func use_veggie_extract(world_pos: Vector2 = Vector2.ZERO) -> bool:
+	if veggie_extracts <= 0:
+		return false
+	if infection <= 0.0 and hp >= max_hp and veggie_slow_timer > 30.0:
+		return false
+	veggie_extracts -= 1
+	veggie_slow_timer = maxf(veggie_slow_timer, 90.0)
+	var mild_heal: int = mini(max_hp - hp, 35)
+	hp += mild_heal
+	AudioManager.play_sfx("heal", -3.0, 0.05)
+	if world_pos != Vector2.ZERO:
+		EventBus.floating_text_requested.emit("EXTRATO VEGETAL (-65% AVANÇO)", world_pos + Vector2(0, -56), Color(0.45, 1.0, 0.55))
+	EventBus.toast_message.emit("Extrato Vegetal VitaTable: avanço da bactéria desacelerado (-65% por 90s)!", Color(0.45, 1.0, 0.55))
+	EventBus.player_stats_changed.emit()
+	return true
+
+
+func use_purge_station(world_pos: Vector2 = Vector2.ZERO) -> bool:
+	if not in_safe_room:
+		EventBus.toast_message.emit("Cartucho de Purga só pode ser usado na Estação da Safe Room!", Color(1.0, 0.65, 0.28))
+		return false
+	if purge_cartridges <= 0:
+		EventBus.toast_message.emit("Sem Cartuchos de Purga disponíveis!", Color(1.0, 0.35, 0.35))
+		return false
+	if infection <= 0.0 and poison_timer <= 0.0 and darkness_timer <= 0.0 and stiff_timer <= 0.0:
+		EventBus.toast_message.emit("Organismo já está limpo (0% contaminação)!", Color(0.45, 0.95, 1.0))
+		return false
+	purge_cartridges -= 1
+	infection = 0.0
+	infection_pause_timer = 0.0
+	_infection_drain_accum = 0.0
+	poison_timer = 0.0
+	darkness_timer = 0.0
+	stiff_timer = 0.0
+	hp = max_hp
+	AudioManager.play_sfx("level_up", -2.0, 0.04)
+	if world_pos != Vector2.ZERO:
+		EventBus.floating_text_requested.emit("PURGA COMPLETA: 0% MANNA!", world_pos + Vector2(0, -64), Color(0.35, 1.0, 0.85))
+	EventBus.toast_message.emit("Estação de Descontaminação: Cepa Manna erradicada (0%%)! Restam %d cartucho(s)." % purge_cartridges, Color(0.35, 1.0, 0.82))
+	EventBus.player_stats_changed.emit()
+	return true
+
+
+func get_cryo_self_reduction() -> float:
+	return 14.0 + float(cryo_pulse_level - 1) * 5.0
+
+
+func get_cryo_shock_duration() -> float:
+	return 1.8 + float(cryo_pulse_level - 1) * 0.45
+
+
 func spend_bp_upgrade(stat_type: String) -> String:
 	var w: WeaponData = get_equipped_weapon()
 	var a: ArmorData = get_equipped_armor()
@@ -747,6 +832,13 @@ func spend_bp_upgrade(stat_type: String) -> String:
 			pe = minf(max_pe, pe + 12.0)
 			battery_heat = maxf(0.0, battery_heat - 20.0)
 			msg = "Bateria Children First: +12% Capacidade & Resfriamento!"
+		"cryo_power":
+			cost = 14
+			if bp < cost:
+				return "BP insuficiente (precisa de %d BP)." % cost
+			bp -= cost
+			cryo_pulse_level += 1
+			msg = "Pulso Criogênico Nv.%d! Maior contenção de Manna e Shock mais longo!" % cryo_pulse_level
 		_:
 			return ""
 	AudioManager.play_sfx("level_up", -3.0, 0.05)
@@ -832,11 +924,40 @@ func tick_realtime(delta: float, is_player_moving_fast: bool = false) -> void:
 		focus_rate *= 1.45
 	if haste_timer > 0.0:
 		focus_rate *= 1.25
+	if infection >= 70.0:
+		focus_rate *= 0.60
+	elif infection >= 40.0:
+		focus_rate *= 0.78
 	if laser_crit_ready:
 		focus_charge = 100.0
 	elif focus_charge < 100.0 and not is_reloading:
 		focus_charge = minf(100.0, focus_charge + focus_rate * delta)
 		changed = true
+
+	# Manna Bacterial Contamination Proliferation (slowed by VitaTable veggies, frozen by Cryo-Self Pulse)
+	if veggie_slow_timer > 0.0:
+		veggie_slow_timer = maxf(0.0, veggie_slow_timer - delta)
+		changed = true
+	if infection_pause_timer > 0.0:
+		infection_pause_timer = maxf(0.0, infection_pause_timer - delta)
+		changed = true
+	elif infection > 0.0 and not in_safe_room:
+		var mult_rate: float = 0.52 # ~0.52% per second when active in body heat
+		if veggie_slow_timer > 0.0:
+			mult_rate *= 0.35 # VitaTable vegetable extract slows proliferation by -65%!
+		infection = clampf(infection + mult_rate * delta, 0.0, 100.0)
+		changed = true
+		if infection >= 70.0:
+			_infection_drain_accum += delta
+			if _infection_drain_accum >= 2.0:
+				_infection_drain_accum -= 2.0
+				hp = maxi(1, hp - 5)
+		if infection >= 100.0:
+			is_game_over = true
+			set_tactical_pause(false)
+			EventBus.toast_message.emit("CONTAMINAÇÃO MANNA 100%: Deformação irreversível!", Color(1.0, 0.2, 0.25))
+			EventBus.game_over_triggered.emit()
+			return
 
 	# Children First Battery Thermodynamics (Heat dissipation & Overheat timer)
 	if battery_overheat_timer > 0.0:
@@ -1070,8 +1191,12 @@ func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
 		"play_time_seconds": play_time_seconds,
 		"medkits": medkits,
 		"pe_lights": pe_lights,
+		"veggie_extracts": veggie_extracts,
+		"purge_cartridges": purge_cartridges,
 		"tools": tools,
 		"super_tools": super_tools,
+		"cryo_pulse_level": cryo_pulse_level,
+		"infection": infection,
 		"ammo_by_caliber": ammo_by_caliber,
 		"ammo_by_type": ammo_by_type,
 		"weapons": serialized_weapons,
@@ -1093,7 +1218,7 @@ func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
 	f.store_string(JSON.stringify(payload, "\t"))
 	f.close()
 	AudioManager.play_sfx("heal", -3.0, 0.0)
-	EventBus.toast_message.emit("Progresso salvo no Terminal de Segurança!", Color(0.35, 1.0, 0.7))
+	EventBus.toast_message.emit("Progresso salvo GRÁTIS no Terminal de Segurança!", Color(0.35, 1.0, 0.7))
 	return true
 
 
@@ -1133,8 +1258,12 @@ func load_game() -> bool:
 	play_time_seconds = float(data.get("play_time_seconds", 0.0))
 	medkits = int(data.get("medkits", 3))
 	pe_lights = int(data.get("pe_lights", 2))
+	veggie_extracts = int(data.get("veggie_extracts", 2))
+	purge_cartridges = int(data.get("purge_cartridges", 2))
 	tools = int(data.get("tools", 2))
 	super_tools = int(data.get("super_tools", 1))
+	cryo_pulse_level = maxi(1, int(data.get("cryo_pulse_level", 1)))
+	infection = clampf(float(data.get("infection", 0.0)), 0.0, 99.0)
 
 	if data.get("ammo_by_type") is Dictionary:
 		var saved_types: Dictionary = data["ammo_by_type"] as Dictionary

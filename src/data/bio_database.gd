@@ -222,27 +222,33 @@ static func get_documents() -> Array[Dictionary]:
 	return [
 		{
 			"id": "doc-1",
-			"title": "Relatório do Incidente de Gala — ONG Children First",
+			"title": "Incidente na Gala — ONG Children First / Aurelia",
 			"date": "24/10/2026 21:15",
-			"content": "Registro de emergência da sede da ONG Children First. Durante a festa de gala de celebração do novo projeto, convidados e funcionários sofreram mutações grotescas e atacaram violentamente a multidão. Sobrevivente confirmada: Elisabeth Shelley, Professora de Inglês, socorrida no ataque inicial por um desconhecido misterioso.",
+			"content": "Registro de emergência da sede da ONG Children First (mantida pela Aurelia Services, subsidiária da gigante alimentícia W&P — Wanley & Partners). Durante o baile de gala, funcionários contaminados da Aurelia serviram pratos de carne infectados com a cepa Manna. Elisabeth Shelley e poucos sobreviventes escaparam da ingestão por razões médicas ou particulares.",
 		},
 		{
 			"id": "doc-2",
-			"title": "Bilhete Deixado pelo Desconhecido",
-			"date": "24/10/2026 21:30",
-			"content": "\"Elisabeth, as portas do Hall Principal foram seladas pelo terminal central. Deixei com você esta arma, munições especiais e um cinto tecnológico da divisão secreta da Children First. Encontre o Keycard de Evacuação no Corredor Leste e saia do edifício!\"",
+			"title": "Dossiê do Denunciante da Clarabóia",
+			"date": "24/10/2026 21:24",
+			"content": "Encontrado junto ao cinto que caiu com o corpo pela clarabóia sobre o palco iluminado: \"Eles burlaram a proibição da W&P. A Aurelia testou a bactéria em proteína animal e perdeu o controle. Trouxe o protótipo do Cinto Termogênico, esta arma e munições para me proteger enquanto denunciava tudo, mas há um Deformado em estágio avançado no terraço... Se eu não conseguir, use o pulso criogênico para conter a cepa!\"",
 		},
 		{
 			"id": "doc-3",
-			"title": "Manual Técnico — Módulos Portáteis & Termodinâmica",
-			"date": "24/10/2026 21:45",
-			"content": "Protótipos táticos alimentados por Bateria de Alta Capacitância desenvolvidos secretamente nos laboratórios da ONG Children First: Injetor Nanomédico, Estimulante Adrenal, Pulso PEM Direcional, Campo Defletor e Emissor Criogênico. ATENÇÃO: O acionamento contínuo gera CALOR (HEAT). Evite atingir 100% de calor para não entrar em Superaquecimento (Overheat).",
+			"title": "Manual Técnico — Cinto Termogênico & Pulso Criogênico",
+			"date": "24/10/2026 21:35",
+			"content": "Protótipo de contenção térmica da divisão de pesquisa. O Pulso Criogênico reduz bruscamente a temperatura do alvo, podendo ser usado de duas formas:\n• USO PESSOAL (CRIO-AUTO): Congela a multiplicação da cepa Manna no organismo do hospedeiro e reduz a carga bacteriana.\n• USO OFENSIVO (CRIO-SHOCK): Aplica choque térmico imediato em Deformados, paralisando-os e reduzindo sua velocidade.\nATENÇÃO: Cada disparo eleva o CALOR (HEAT) do cinto. Evite 100% de calor (Superaquecimento). Expanda Bateria e Potência do Pulso na bancada com BP.",
 		},
 		{
 			"id": "doc-4",
-			"title": "Guia de Munições Especiais & Acessórios Acoplados",
-			"date": "24/10/2026 21:55",
-			"content": "Arsenal Tático da Divisão de Contenção:\n• 9mm Hydra: alto choque cinético para interromper ataques.\n• 9mm Spartan / 5.56mm AP: perfurantes de blindagem.\n• 12G Firefly: incendiária que espalha fogo entre mutantes agrupados.\n• 12G R.Slug: balote pesado que derruba ameaças de grande porte.\n• Acessórios de Slot Físico: Lanterna Estroboscópica (cega/atordoa sem gastar bala), Baioneta M9, Mira Laser e Taser Sub-Cano.",
+			"title": "Relatório Confidencial W&P — Cepas Eden-9 a Manna",
+			"date": "18/10/2026 14:10",
+			"content": "Evolução da bactéria comestível sob demanda da Wanley & Partners:\n1. EDEN-9: Cultura primordial isolada.\n2. CERES (VitaTable): Estabilizada em vegetais comestíveis. Extratos vegetais da VitaTable desaceleram a cepa em humanos, pois a bactéria se acomoda em tecidos vegetais.\n3. AMBROSIA (Aurelia — PROIBIDO): Testes clandestinos em carnes; crescimento acelerado e deformação celular.\n4. MANNA (Cepa Final): Proliferação agressiva em carne humana. Só é erradicada em Estações de Purga Celular nas Safe Rooms usando Cartuchos de Purga (o registro/save no terminal é gratuito).",
+		},
+		{
+			"id": "doc-5",
+			"title": "Memorando Interno VitaTable — Acompanhamento Pediátrico",
+			"date": "20/10/2026 09:40",
+			"content": "[CLASSIFICADO — ENCAMINHAR À MATRIZ W&P]\nAs crianças acolhidas pela ONG Children First alimentadas com o lote piloto de vegetais enriquecidos com a cepa Ceres não apresentam deformações físicas. Contudo, os exames neurológicos e celulares revelam alterações silenciosas fora do padrão esperado. Ordem direta da diretoria central da W&P: manter os testes sob sigilo absoluto e não reportar à imprensa.",
 		},
 	]
 
@@ -252,18 +258,18 @@ static func get_bestiary_entries() -> Array[Dictionary]:
 		{
 			"id": "deformed_common",
 			"name": "EXECUTIVA DEFORMADA",
-			"scientific": "Homo Aberrans",
+			"scientific": "Homo Aberrans (Cepa Manna — Estágio I)",
 			"threat": "MÉDIO",
-			"weakness": "Costas / 9mm Hydra / 12G Firefly",
-			"description": "Executiva ou convidada da gala da ONG Children First corrompida pelo surto biológico súbito. Vulnerável a atordoamento por Lanterna Estroboscópica e disparos pelas costas.",
+			"weakness": "Costas / Crio-Shock / 9mm Hydra / 12G Firefly",
+			"description": "Convidada ou funcionária da gala contaminada pela ingestão da cepa Manna. Ataca apenas em curta distância inoculando a bactéria, mas sente o som da recarga (Faro de Recarga) e acelera para punir quem recarrega exposto.",
 		},
 		{
 			"id": "alpha_mutant",
-			"name": "MUTANTE ALFA (ORGANISMO CENTRAL)",
-			"scientific": "Organismus Primus Alfa",
+			"name": "MUTANTE ALFA (PREDADOR DO TERRAÇO)",
+			"scientific": "Organismus Primus Alfa (Cepa Manna — Estágio Avançado)",
 			"threat": "OMEGA",
-			"weakness": "Pulso PEM (Choque Térmico) / 12G R.Slug / 5.56mm AP",
-			"description": "A aberração primária que comandou o massacre no salão de festas da ONG Children First. Destrua seus Braços para reduzir seu poder ofensivo e mire no Núcleo exposto.",
+			"weakness": "Crio-Shock / Pulso PEM / 12G R.Slug / 5.56mm AP",
+			"description": "O Deformado em estágio avançado que emboscou o denunciante no terraço acima da clarabóia. Destrua seus Braços para reduzir seu poder ofensivo e mire no Núcleo exposto.",
 		},
 		{
 			"id": "winged_final_entity",
@@ -271,7 +277,7 @@ static func get_bestiary_entries() -> Array[Dictionary]:
 			"scientific": "Seraphim Aberrans Ultimus",
 			"threat": "APOCALÍPTICO",
 			"weakness": "Núcleo Torácico / Olhos das Asas / Choque Térmico",
-			"description": "Classificação máxima registrada nos arquivos secretos. Entidade biomecânica colossal com asas cravejadas de olhos dourados luminosos, núcleo incandescente no tórax e tentáculos inferiores.",
+			"description": "Classificação máxima registrada nos arquivos secretos da matriz W&P. Entidade biomecânica colossal com asas cravejadas de olhos dourados luminosos, núcleo incandescente no tórax e tentáculos inferiores.",
 		},
 		{
 			"id": "mutant_rat",
@@ -279,15 +285,15 @@ static func get_bestiary_entries() -> Array[Dictionary]:
 			"scientific": "Rattus Aberrans",
 			"threat": "BAIXO",
 			"weakness": "12G Buckshot / Firefly",
-			"description": "Roedor urbano sofrendo mutação súbita. Desenvolveu mandíbulas alongadas e agressividade em enxame.",
+			"description": "Roedor urbano contaminado por restos de carne da cozinha da Aurelia. Ataca em enxame e inocula baixas cargas de Manna.",
 		},
 		{
 			"id": "mutant_dog",
 			"name": "CÃO DE PATRULHA MUTADO",
 			"scientific": "Canis Aberrans",
 			"threat": "MÉDIO",
-			"weakness": "Lanterna Estroboscópica / Emissor Criogênico",
-			"description": "Cão de guarda da segurança da ONG Children First corrompido pela anomalia. O flash da Lanterna interrompe sua investida.",
+			"weakness": "Lanterna Estroboscópica / Pulso Criogênico",
+			"description": "Cão de guarda da segurança da ONG Children First corrompido pela cepa Manna. O flash da Lanterna interrompe sua investida.",
 		},
 	]
 

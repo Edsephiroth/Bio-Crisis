@@ -200,6 +200,15 @@ func _refresh_hud() -> void:
 	level_label.text = "%s  LV.%d  |  BP %d" % [ch_name, GameState.level, GameState.bp]
 
 	var badges: PackedStringArray = PackedStringArray()
+	if GameState.infection > 0.0:
+		var inf_tag: String = "MANNA %d%%" % int(ceil(GameState.infection))
+		if GameState.infection_pause_timer > 0.0:
+			inf_tag += " [CRIO %ds]" % int(ceil(GameState.infection_pause_timer))
+		elif GameState.veggie_slow_timer > 0.0:
+			inf_tag += " [VEG %ds]" % int(ceil(GameState.veggie_slow_timer))
+		badges.append(inf_tag)
+	elif GameState.veggie_slow_timer > 0.0:
+		badges.append("VEGETAL %ds" % int(ceil(GameState.veggie_slow_timer)))
 	if GameState.in_safe_room:
 		badges.append("SAFE ROOM")
 	if GameState.has_keycard:
@@ -219,6 +228,12 @@ func _refresh_hud() -> void:
 	if GameState.slow_timer > 0.0:
 		badges.append("CRIO %ds" % int(ceil(GameState.slow_timer)))
 	status_badge.text = "  •  ".join(badges)
+	if GameState.infection >= 70.0:
+		status_badge.modulate = Color(1.0, 0.25, 0.3)
+	elif GameState.infection > 0.0 and GameState.infection_pause_timer <= 0.0:
+		status_badge.modulate = Color(1.0, 0.58, 0.32)
+	else:
+		status_badge.modulate = Color(0.4, 1.0, 0.75)
 
 	var weapon: WeaponData = GameState.get_equipped_weapon()
 	var ammo_info: Dictionary = BioDatabase.get_ammo_info(weapon.loaded_ammo_type)
@@ -255,10 +270,10 @@ func _refresh_hud() -> void:
 
 	btn_tactical.disabled = false
 	btn_tactical.text = "FECHAR\nMENU" if GameState.is_tactical_paused else "MÓDULOS\nTÁTICO"
-	btn_energy.text = "PULSO PEM (30% BAT)"
-	btn_heal.text = "NANOMÉDICO (30%)"
-	btn_haste.text = "ADRENALINA (25%)"
-	btn_detox.text = "PURIFICAR (20%)"
+	btn_energy.text = "PULSO PEM (30%)"
+	btn_heal.text = "CRIO-SHOCK (30%)"
+	btn_haste.text = "ADRENAL (25%)"
+	btn_detox.text = "CRIO-AUTO (25%)"
 
 
 func _on_enemy_defeated(_n: String, _e: int, _b: int, _p: Vector2) -> void:
@@ -305,7 +320,7 @@ func _on_btn_energy_pressed() -> void:
 func _on_btn_heal_pressed() -> void:
 	var lvl: ChildrenFirstHall = _get_level()
 	if lvl != null:
-		lvl.cast_heal()
+		lvl.cast_slow()
 
 
 func _on_btn_haste_pressed() -> void:

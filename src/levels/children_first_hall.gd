@@ -566,6 +566,7 @@ func _process(delta: float) -> void:
 			if ppos.distance_to(player.global_position + Vector2(0, -18)) <= 20.0:
 				if not player.is_invulnerable():
 					GameState.apply_damage(int(pr["damage"]), player.global_position)
+					GameState.add_infection(10.0, player.global_position)
 					var st: String = str(pr.get("status", ""))
 					if st != "" and randf() < 0.65:
 						GameState.apply_status(st, 7.0, player.global_position)
@@ -722,6 +723,12 @@ func trigger_interact() -> void:
 			if data.has("pe_lights"):
 				GameState.pe_lights += int(data["pe_lights"])
 				parts.append("+%d Célula BAT" % int(data["pe_lights"]))
+			if data.has("veggie_extracts"):
+				GameState.veggie_extracts += int(data["veggie_extracts"])
+				parts.append("+%d Extrato Vegetal" % int(data["veggie_extracts"]))
+			if data.has("purge_cartridges"):
+				GameState.purge_cartridges += int(data["purge_cartridges"])
+				parts.append("+%d Cartucho Purga" % int(data["purge_cartridges"]))
 			if data.has("tools"):
 				GameState.tools += int(data["tools"])
 				parts.append("+%d Tool" % int(data["tools"]))
@@ -1330,13 +1337,22 @@ func _execute_single_queued_bullet(shot: Dictionary) -> void:
 	fx_layer.queue_redraw()
 
 
-func cast_detox() -> void:
-	if not GameState.can_use_tech_module(20.0):
+func cast_cryo_self() -> void:
+	if not GameState.can_use_tech_module(25.0):
 		return
-	GameState.consume_battery_and_add_heat(20.0, 28.0, player.global_position)
+	GameState.consume_battery_and_add_heat(25.0, 32.0, player.global_position)
 	AudioManager.play_sfx("heal", -2.5, 0.08)
+	var red: float = GameState.get_cryo_self_reduction()
+	GameState.infection = maxf(0.0, GameState.infection - red)
+	GameState.infection_pause_timer = maxf(GameState.infection_pause_timer, 45.0)
 	GameState.purify_statuses(player.global_position)
+	EventBus.floating_text_requested.emit("CRIO-CONTENÇÃO (-%d%% MANNA / 45s)" % int(round(red)), player.global_position + Vector2(0, -64), Color(0.45, 0.95, 1.0))
+	EventBus.toast_message.emit("Pulso Criogênico Interno (Nv.%d): multiplicação congelada por 45s (-%d%% carga)!" % [GameState.cryo_pulse_level, int(round(red))], Color(0.45, 0.95, 1.0))
 	GameState.set_tactical_pause(false)
+
+
+func cast_detox() -> void:
+	cast_cryo_self()
 
 
 func cast_heal() -> void:
@@ -1372,13 +1388,27 @@ func cast_barrier() -> void:
 
 
 func cast_slow() -> void:
+	# Offensive Dual-Use Cryo-Thermal Pulse: drops enemy temperature -> CRYO-SHOCK + Slow + opens Thermal Shock combo!
 	if not GameState.can_use_tech_module(30.0):
 		return
-	GameState.consume_battery_and_add_heat(30.0, 40.0, player.global_position)
+	GameState.consume_battery_and_add_heat(30.0, 38.0, player.global_position)
 	AudioManager.play_sfx("tactical_open", -2.5, 0.08)
 	GameState.slow_timer = 14.0
-	EventBus.floating_text_requested.emit("EMISSOR CRIOGÊNICO!", player.global_position + Vector2(0, -54), Color(0.55, 0.78, 1.0))
-	EventBus.toast_message.emit("Emissor Criogênico: inimigos 50% mais lentos e vulneráveis a Choque Térmico!", Color(0.55, 0.78, 1.0))
+	var shock_dur: float = GameState.get_cryo_shock_duration()
+	var shock_range: float = GameState.get_current_range_px() + 40.0
+	var shocked_count: int = 0
+	for node in get_tree().get_nodes_in_group("enemies"):
+		var en: EnemyBase = node as EnemyBase
+		if en == null or en.hp <= 0:
+			continue
+		var d: float = GameState.get_perspective_distance(player.global_position, en.global_position, player.y_scale_movimento)
+		if d <= shock_range:
+			en.frost_timer = 8.0
+			var pdir: Vector2 = (en.global_position - player.global_position).normalized()
+			en.apply_stun_knockdown(shock_dur, pdir * 85.0, "CRIO-SHOCK!")
+			shocked_count += 1
+	EventBus.floating_text_requested.emit("PULSO CRIOGÊNICO (Nv.%d)!" % GameState.cryo_pulse_level, player.global_position + Vector2(0, -54), Color(0.55, 0.88, 1.0))
+	EventBus.toast_message.emit("Pulso Criogênico Ofensivo: %d alvo(s) em CRIO-SHOCK (%.1fs) e prontos para Choque Térmico!" % [shocked_count, shock_dur], Color(0.55, 0.88, 1.0))
 	GameState.set_tactical_pause(false)
 
 
@@ -1469,12 +1499,12 @@ func _on_enemy_projectile_spawned(origin: Vector2, dir: Vector2, damage: int, st
 func _on_enemy_defeated(e_name: String, exp_r: int, bp_r: int, pos: Vector2) -> void:
 	EventBus.toast_message.emit("%s eliminado! +%d EXP / +%d BP" % [e_name, exp_r, bp_r], Color(0.55, 1.0, 0.72))
 
-	# 65% chance to drop a glowing supply pickup on defeat (including PE2 Special Ammo & Tools!)
-	if randf() < 0.65:
+	# 68% chance to drop a glowing supply pickup on defeat (Special Ammo, VitaTable Veggie, Purge Cartridge, Tools)
+	if randf() < 0.68:
 		var drop_pos: Array = [pos.x, pos.y]
 		var drop_id: String = "drop_%d_%d" % [int(pos.x), Time.get_ticks_msec()]
 		var roll: float = randf()
-		if roll < 0.55:
+		if roll < 0.45:
 			var special_pool: Array[Array] = [
 				["9mm_hydra", 16, "9mm Hydra", Color(0.35, 0.92, 1.0)],
 				["9mm_spartan", 12, "9mm Spartan", Color(1.0, 0.45, 0.35)],
@@ -1489,13 +1519,25 @@ func _on_enemy_defeated(e_name: String, exp_r: int, bp_r: int, pos: Vector2) -> 
 				"ammo_type": str(pick[0]), "ammo_amount": int(pick[1]),
 				"color": pick[3] as Color,
 			})
+		elif roll < 0.65:
+			active_pickups.append({
+				"id": drop_id, "pos": drop_pos, "raio": 34.0, "kind": "supply",
+				"label": "Pegar Drop: Extrato Vegetal VitaTable",
+				"veggie_extracts": 1, "color": Color(0.4, 1.0, 0.45),
+			})
 		elif roll < 0.80:
 			active_pickups.append({
 				"id": drop_id, "pos": drop_pos, "raio": 34.0, "kind": "supply",
 				"label": "Pegar Drop: Medkit",
 				"medkits": 1, "color": Color(0.35, 1.0, 0.6),
 			})
-		elif roll < 0.93:
+		elif roll < 0.90:
+			active_pickups.append({
+				"id": drop_id, "pos": drop_pos, "raio": 34.0, "kind": "supply",
+				"label": "Pegar Drop Raro: Cartucho de Purga",
+				"purge_cartridges": 1, "color": Color(0.35, 0.95, 1.0),
+			})
+		elif roll < 0.96:
 			active_pickups.append({
 				"id": drop_id, "pos": drop_pos, "raio": 34.0, "kind": "supply",
 				"label": "Pegar Drop: Weapon Tool",
