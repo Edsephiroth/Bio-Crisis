@@ -157,8 +157,37 @@ const PE_EXP_CHART: Dictionary = {
 }
 
 
+const BALANCE_PATH: String = "res://src/data/combat_balance.json"
+var balance_config: Dictionary = {}
+
+
 func _ready() -> void:
+	load_balance_config()
 	reset_run()
+
+
+func load_balance_config() -> void:
+	if not FileAccess.file_exists(BALANCE_PATH):
+		balance_config = {}
+		return
+	var f: FileAccess = FileAccess.open(BALANCE_PATH, FileAccess.READ)
+	if f == null:
+		balance_config = {}
+		return
+	var parsed: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if typeof(parsed) == TYPE_DICTIONARY:
+		balance_config = parsed as Dictionary
+	else:
+		balance_config = {}
+
+
+func get_balance(section: String, key: String, fallback: float) -> float:
+	if balance_config.has(section):
+		var sec: Variant = balance_config[section]
+		if typeof(sec) == TYPE_DICTIONARY and (sec as Dictionary).has(key):
+			return float((sec as Dictionary)[key])
+	return fallback
 
 
 func reset_run() -> void:
@@ -771,11 +800,15 @@ func use_purge_station(world_pos: Vector2 = Vector2.ZERO) -> bool:
 
 
 func get_cryo_self_reduction() -> float:
-	return 14.0 + float(cryo_pulse_level - 1) * 5.0
+	var base_red: float = get_balance("cryo_belt", "cryo_self_base_reduction", 12.0)
+	var per_lvl: float = get_balance("cryo_belt", "cryo_self_level_bonus", 4.0)
+	return base_red + float(cryo_pulse_level - 1) * per_lvl
 
 
 func get_cryo_shock_duration() -> float:
-	return 1.8 + float(cryo_pulse_level - 1) * 0.45
+	var base_dur: float = get_balance("cryo_belt", "cryo_shock_base_duration_sec", 2.4)
+	var per_lvl: float = get_balance("cryo_belt", "cryo_shock_level_bonus_sec", 0.45)
+	return base_dur + float(cryo_pulse_level - 1) * per_lvl
 
 
 func spend_bp_upgrade(stat_type: String) -> String:
@@ -942,16 +975,19 @@ func tick_realtime(delta: float, is_player_moving_fast: bool = false) -> void:
 		infection_pause_timer = maxf(0.0, infection_pause_timer - delta)
 		changed = true
 	elif infection > 0.0 and not in_safe_room:
-		var mult_rate: float = 0.52 # ~0.52% per second when active in body heat
+		var mult_rate: float = get_balance("manna", "growth_per_sec", 0.34)
 		if veggie_slow_timer > 0.0:
-			mult_rate *= 0.35 # VitaTable vegetable extract slows proliferation by -65%!
+			mult_rate *= get_balance("manna", "veggie_slow_mult", 0.35)
 		infection = clampf(infection + mult_rate * delta, 0.0, 100.0)
 		changed = true
-		if infection >= 70.0:
+		var crisis_pct: float = get_balance("manna", "crisis_threshold_pct", 70.0)
+		if infection >= crisis_pct:
+			var drain_int: float = get_balance("manna", "crisis_hp_drain_interval_sec", 2.0)
+			var drain_amt: int = int(round(get_balance("manna", "crisis_hp_drain_amount", 5.0)))
 			_infection_drain_accum += delta
-			if _infection_drain_accum >= 2.0:
-				_infection_drain_accum -= 2.0
-				hp = maxi(1, hp - 5)
+			if _infection_drain_accum >= drain_int:
+				_infection_drain_accum -= drain_int
+				hp = maxi(1, hp - drain_amt)
 		if infection >= 100.0:
 			is_game_over = true
 			set_tactical_pause(false)
@@ -959,16 +995,19 @@ func tick_realtime(delta: float, is_player_moving_fast: bool = false) -> void:
 			EventBus.game_over_triggered.emit()
 			return
 
-	# Children First Battery Thermodynamics (Heat dissipation & Overheat timer)
+	# Portable Tech Battery Thermodynamics (Heat dissipation & Overheat timer)
+	var overheat_dur: float = maxf(0.5, get_balance("cryo_belt", "overheat_duration_sec", 6.0))
 	if battery_overheat_timer > 0.0:
 		battery_overheat_timer = maxf(0.0, battery_overheat_timer - delta)
-		battery_heat = (battery_overheat_timer / 6.0) * 100.0
+		battery_heat = (battery_overheat_timer / overheat_dur) * 100.0
 		if battery_overheat_timer <= 0.0:
 			battery_heat = 0.0
-			EventBus.toast_message.emit("Módulos Children First resfriados e operacionais!", Color(0.35, 0.95, 1.0))
+			EventBus.toast_message.emit("Módulos do cinto resfriados e operacionais!", Color(0.35, 0.95, 1.0))
 		changed = true
 	elif battery_heat > 0.0:
-		var cool_rate: float = 34.0 if in_safe_room else (15.5 + float(get_equipped_armor().pe_defense_bonus) * 0.25)
+		var cool_safe: float = get_balance("cryo_belt", "heat_cool_safe_room_per_sec", 28.0)
+		var cool_base: float = get_balance("cryo_belt", "heat_cool_per_sec", 6.5)
+		var cool_rate: float = cool_safe if in_safe_room else (cool_base + float(get_equipped_armor().pe_defense_bonus) * 0.18)
 		battery_heat = maxf(0.0, battery_heat - cool_rate * delta)
 		changed = true
 
@@ -1000,7 +1039,7 @@ func tick_realtime(delta: float, is_player_moving_fast: bool = false) -> void:
 		stiff_timer = maxf(0.0, stiff_timer - delta)
 		changed = true
 
-	var pe_regen: float = 14.0 if in_safe_room else 2.6
+	var pe_regen: float = get_balance("cryo_belt", "battery_regen_safe_room_per_sec", 12.0) if in_safe_room else get_balance("cryo_belt", "battery_regen_per_sec", 0.85)
 	if pe < max_pe and battery_overheat_timer <= 0.0:
 		pe = minf(max_pe, pe + pe_regen * delta)
 		changed = true

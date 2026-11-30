@@ -1338,16 +1338,19 @@ func _execute_single_queued_bullet(shot: Dictionary) -> void:
 
 
 func cast_cryo_self() -> void:
-	if not GameState.can_use_tech_module(25.0):
+	var bat_cost: float = GameState.get_balance("cryo_belt", "cryo_self_battery_cost", 35.0)
+	var heat_cost: float = GameState.get_balance("cryo_belt", "cryo_self_heat_cost", 38.0)
+	var pause_sec: float = GameState.get_balance("cryo_belt", "cryo_self_pause_sec", 22.0)
+	if not GameState.can_use_tech_module(bat_cost):
 		return
-	GameState.consume_battery_and_add_heat(25.0, 32.0, player.global_position)
+	GameState.consume_battery_and_add_heat(bat_cost, heat_cost, player.global_position)
 	AudioManager.play_sfx("heal", -2.5, 0.08)
 	var red: float = GameState.get_cryo_self_reduction()
 	GameState.infection = maxf(0.0, GameState.infection - red)
-	GameState.infection_pause_timer = maxf(GameState.infection_pause_timer, 45.0)
+	GameState.infection_pause_timer = maxf(GameState.infection_pause_timer, pause_sec)
 	GameState.purify_statuses(player.global_position)
-	EventBus.floating_text_requested.emit("CRIO-CONTENÇÃO (-%d%% MANNA / 45s)" % int(round(red)), player.global_position + Vector2(0, -64), Color(0.45, 0.95, 1.0))
-	EventBus.toast_message.emit("Pulso Criogênico Interno (Nv.%d): multiplicação congelada por 45s (-%d%% carga)!" % [GameState.cryo_pulse_level, int(round(red))], Color(0.45, 0.95, 1.0))
+	EventBus.floating_text_requested.emit("CRIO-CONTENÇÃO (-%d%% MANNA / %ds)" % [int(round(red)), int(round(pause_sec))], player.global_position + Vector2(0, -64), Color(0.45, 0.95, 1.0))
+	EventBus.toast_message.emit("Pulso Criogênico Interno (Nv.%d): multiplicação congelada por %ds (-%d%% carga)!" % [GameState.cryo_pulse_level, int(round(pause_sec)), int(round(red))], Color(0.45, 0.95, 1.0))
 	GameState.set_tactical_pause(false)
 
 
@@ -1389,9 +1392,11 @@ func cast_barrier() -> void:
 
 func cast_slow() -> void:
 	# Offensive Dual-Use Cryo-Thermal Pulse: drops enemy temperature -> CRYO-SHOCK + Slow + opens Thermal Shock combo!
-	if not GameState.can_use_tech_module(30.0):
+	var bat_cost: float = GameState.get_balance("cryo_belt", "cryo_shock_battery_cost", 30.0)
+	var heat_cost: float = GameState.get_balance("cryo_belt", "cryo_shock_heat_cost", 40.0)
+	if not GameState.can_use_tech_module(bat_cost):
 		return
-	GameState.consume_battery_and_add_heat(30.0, 38.0, player.global_position)
+	GameState.consume_battery_and_add_heat(bat_cost, heat_cost, player.global_position)
 	AudioManager.play_sfx("tactical_open", -2.5, 0.08)
 	GameState.slow_timer = 14.0
 	var shock_dur: float = GameState.get_cryo_shock_duration()

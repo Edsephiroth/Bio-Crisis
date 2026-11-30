@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "description": "Parâmetros balanceáveis de Carga Bacteriana (MANNA), Bateria e Termodinâmica do Cinto (Decisões M4 & I1). Editável sem recompilar.",
+  "manna": {
+    "hit_inoculation_common": 14.0,
+    "hit_inoculation_boss": 22.0,
+    "hit_inoculation_projectile": 10.0,
+    "growth_per_sec": 0.34,
+    "veggie_slow_mult": 0.35,
+    "veggie_duration_sec": 90.0,
+    "veggie_hp_relief": 35,
+    "pause_in_safe_room": true,
+    "crisis_threshold_pct": 70.0,
+    "crisis_hp_drain_amount": 5,
+    "crisis_hp_drain_interval_sec": 2.0
+  },
+  "cryo_belt": {
+    "battery_regen_per_sec": 0.85,
+    "battery_regen_safe_room_per_sec": 12.0,
+    "heat_cool_per_sec": 6.5,
+    "heat_cool_safe_room_per_sec": 28.0,
+    "overheat_duration_sec": 6.0,
+    "cryo_self_battery_cost": 35.0,
+    "cryo_self_heat_cost": 38.0,
+    "cryo_self_pause_sec": 22.0,
+    "cryo_self_base_reduction": 12.0,
+    "cryo_self_level_bonus": 4.0,
+    "cryo_self_pause_inoculation_mult": 0.5,
+    "cryo_shock_battery_cost": 30.0,
+    "cryo_shock_heat_cost": 40.0,
+    "cryo_shock_base_duration_sec": 2.4,
+    "cryo_shock_level_bonus_sec": 0.45,
+    "cryo_shock_frost_duration_sec": 8.0
+  }
+}

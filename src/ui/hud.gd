@@ -180,9 +180,12 @@ func _refresh_hud() -> void:
 	if GameState.battery_overheat_timer > 0.0:
 		pe_bar.modulate = Color(1.0, 0.32, 0.2)
 		pe_label.text = "OVERHEAT! (%.1fs)" % GameState.battery_overheat_timer
-	else:
-		pe_bar.modulate = Color(1.0, 0.62, 0.22) if GameState.battery_heat >= 65.0 else Color(0.25, 0.85, 1.0)
+	elif GameState.battery_heat >= 35.0:
+		pe_bar.modulate = Color(1.0, 0.62, 0.22) if GameState.battery_heat >= 65.0 else Color(0.45, 0.85, 0.95)
 		pe_label.text = "BAT %d%%  |  CALOR %d%%" % [int(GameState.pe), int(GameState.battery_heat)]
+	else:
+		pe_bar.modulate = Color(0.25, 0.85, 1.0)
+		pe_label.text = "BAT %d%%" % int(GameState.pe)
 
 	if GameState.is_reloading and GameState.reload_duration > 0.01:
 		atb_bar.max_value = 100.0
