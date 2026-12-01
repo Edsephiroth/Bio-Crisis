@@ -27,6 +27,8 @@ var action_anim_elapsed: float = 0.0
 var action_anim_speed: float = 1.0
 var pending_melee_payload: Dictionary = {}
 var melee_impact_fired: bool = false
+var _joy_running: bool = false
+var _fever_pulse: float = 0.0
 signal melee_impact_frame(payload: Dictionary)
 
 var dash_timer: float = 0.0
@@ -104,6 +106,8 @@ func start_melee_attack(payload: Dictionary, speed_mult: float = 1.10) -> void:
 
 
 func _ready() -> void:
+	motion_mode = CharacterBody2D.MOTION_MODE_FLOATING
+	wall_min_slide_angle = 0.0
 	add_to_group("player")
 	apply_active_character()
 	EventBus.screen_shake_requested.connect(_on_screen_shake)
@@ -231,7 +235,9 @@ func _pick_atlas_for_action(action: String, d8: int) -> CharacterAtlas:
 			use_knife = true
 	if use_knife:
 		var kres: Dictionary = knife_atlas.resolve_8dir(action, d8)
-		if str(kres.get("anim", "")) != "":
+		var kanim: String = str(kres.get("anim", ""))
+		# Never pick knife_atlas for 'run' if it fell back to a 'walk_' animation while basic atlas has true 'run_'!
+		if kanim != "" and not (action == "run" and not kanim.begins_with("run_")):
 			return knife_atlas
 	return atlas
 
@@ -303,6 +309,14 @@ func _physics_process(delta: float) -> void:
 		sprite.modulate = Color(0.75, 1.15, 0.72, 1.0)
 	elif GameState.stiff_timer > 0.0:
 		sprite.modulate = Color(0.7, 0.8, 1.2, 1.0)
+	elif GameState.infection >= 70.0:
+		_fever_pulse += delta * 4.2
+		var fp: float = 0.5 + 0.5 * sin(_fever_pulse)
+		sprite.modulate = Color(1.0, 0.89 - 0.09 * fp, 0.86 - 0.09 * fp, 1.0)
+	elif GameState.infection >= 40.0:
+		_fever_pulse += delta * 2.2
+		var fp2: float = 0.5 + 0.5 * sin(_fever_pulse)
+		sprite.modulate = Color(0.97, 0.96 - 0.04 * fp2, 0.91 - 0.04 * fp2, 1.0)
 	else:
 		sprite.modulate = Color.WHITE
 
@@ -324,8 +338,8 @@ func _physics_process(delta: float) -> void:
 		flashlight.position = Vector2(0, -18) + dash_dir * 34.0
 		return
 
-	# Lock movement during combat one-shots ('attack', 'damage') so Elisabeth never moonwalks!
-	if action_anim == "attack" or action_anim == "damage":
+	# Lock movement during 'attack', 'damage', 'collect', and 'scare' so they play cleanly without moonwalk or direction cancel!
+	if action_anim == "attack" or action_anim == "damage" or action_anim == "collect" or action_anim == "scare":
 		velocity = Vector2.ZERO
 		action_anim_elapsed += delta
 		var act_atlas: CharacterAtlas = _pick_atlas_for_action(action_anim, dir8)
@@ -353,6 +367,8 @@ func _physics_process(delta: float) -> void:
 			var done: bool = act_atlas.is_one_shot_finished(act_anim_name, action_anim_elapsed, action_anim_speed)
 			if action_anim == "damage" and cur_fidx >= 18:
 				done = true
+			elif action_anim == "collect" and cur_fidx >= 26:
+				done = true
 			if done:
 				if action_anim == "attack" and not melee_impact_fired and not pending_melee_payload.is_empty():
 					melee_impact_fired = true
@@ -364,15 +380,26 @@ func _physics_process(delta: float) -> void:
 
 	var input_vec: Vector2 = Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	var using_joy: bool = false
-	if input_vec.length() < 0.05 and GameState.virtual_move_vector.length() > 0.05:
+	if input_vec.length() < 0.08 and GameState.virtual_move_vector.length() > 0.08:
 		input_vec = GameState.virtual_move_vector
 		using_joy = true
 
 	var raw_len: float = input_vec.length()
-	if raw_len > 1.0:
-		input_vec = input_vec.normalized()
+	var is_moving: bool = raw_len > 0.14
+	var is_running: bool = false
+	if is_moving:
+		if using_joy:
+			if raw_len >= 0.82:
+				_joy_running = true
+			elif raw_len < 0.60:
+				_joy_running = false
+			is_running = _joy_running
+		else:
+			_joy_running = false
+			is_running = Input.is_action_pressed("run")
+	else:
+		_joy_running = false
 
-	var is_running: bool = (raw_len > 0.75) if using_joy else Input.is_action_pressed("run")
 	if GameState.is_reloading:
 		is_running = false
 
@@ -385,11 +412,14 @@ func _physics_process(delta: float) -> void:
 		speed_mult *= 0.78
 
 	var base_spd: float = run_speed if is_running else walk_speed
-	velocity = Vector2(input_vec.x, input_vec.y * y_scale_movimento) * base_spd * speed_mult
+	if is_moving:
+		var move_dir: Vector2 = input_vec.normalized()
+		velocity = Vector2(move_dir.x, move_dir.y * y_scale_movimento) * base_spd * speed_mult
+	else:
+		velocity = Vector2.ZERO
 	move_and_slide()
 
-	# Non-combat one-shots (collect/open_door/scare) cancel smoothly if player starts walking
-	if raw_len > 0.1 and action_anim != "":
+	if is_moving and action_anim != "":
 		action_anim = ""
 
 	if action_anim != "":
@@ -403,7 +433,7 @@ func _physics_process(delta: float) -> void:
 		flashlight.position = Vector2(0, -18) + facing_dir * 34.0
 		return
 
-	if raw_len > 0.1:
+	if is_moving:
 		facing_dir = input_vec.normalized()
 		dir8 = _vec_to_dir8(facing_dir)
 		var anim_speed: float = 0.85 if GameState.infection >= 70.0 else 1.0

@@ -557,6 +557,19 @@ func _process(delta: float) -> void:
 		if is_instance_valid(lt):
 			lt.energy = pulse_energy
 
+	if vignette_rect != null and vignette_rect.material is ShaderMaterial:
+		var smat: ShaderMaterial = vignette_rect.material as ShaderMaterial
+		if GameState.infection >= 70.0:
+			var hb: float = 0.5 + 0.5 * sin(emergency_time * 1.65)
+			smat.set_shader_parameter("bio_tint", Vector3(0.42, 0.05, 0.12))
+			smat.set_shader_parameter("bio_strength", 0.45 + 0.35 * hb)
+		elif GameState.infection >= 40.0:
+			var hb2: float = 0.5 + 0.5 * sin(emergency_time * 0.95)
+			smat.set_shader_parameter("bio_tint", Vector3(0.30, 0.18, 0.05))
+			smat.set_shader_parameter("bio_strength", 0.22 + 0.16 * hb2)
+		else:
+			smat.set_shader_parameter("bio_strength", 0.0)
+
 	# Phase B Skylight heartbeat pulse (0.9 Hz dual-peak + rare 2-frame flicker every ~3s per LEIA-ME_animacao.txt)
 	if is_instance_valid(skylight_puddle) or is_instance_valid(skylight_beam):
 		skylight_time += delta
@@ -751,7 +764,7 @@ func trigger_interact() -> void:
 			GameState.has_keycard = true
 			active_pickups.erase(data)
 			AudioManager.play_sfx("level_up", -2.5, 0.0)
-			player.play_action_anim("collect", 1.35)
+			player.play_action_anim("collect", 1.65)
 			EventBus.player_stats_changed.emit()
 			EventBus.floating_text_requested.emit("KEYCARD OBTIDO!", player.global_position + Vector2(0, -56), Color(1.0, 0.88, 0.25))
 			_trigger_dialogue_by_id(str(data.get("dialogue_id", "")))
@@ -788,7 +801,7 @@ func trigger_interact() -> void:
 				var aname2: String = GameState.add_ammo(cal, amt)
 				parts.append("+%d %s" % [amt, aname2])
 			AudioManager.play_sfx("heal", -4.0, 0.05)
-			player.play_action_anim("collect", 1.35)
+			player.play_action_anim("collect", 1.65)
 			EventBus.player_stats_changed.emit()
 			EventBus.toast_message.emit("Coletado: %s" % ", ".join(parts), Color(0.4, 1.0, 0.65))
 		nearby_interactable = {}
@@ -861,7 +874,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if event.is_action_pressed("fire_weapon"):
-		execute_quick_tactical_fire()
+		if GameState.dialogue_close_grace_timer <= 0.0:
+			execute_quick_tactical_fire()
 		get_viewport().set_input_as_handled()
 		return
 
@@ -882,6 +896,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	# Clicking/tapping directly on an enemy or environmental hazard fires in real-time
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		if GameState.dialogue_close_grace_timer > 0.0:
+			return
 		var world_pos: Vector2 = get_global_mouse_position()
 		var hz: Dictionary = _find_hazard_near_point(world_pos, 46.0)
 		if not hz.is_empty():
@@ -1038,7 +1054,7 @@ func get_nearest_enemy_in_range() -> EnemyBase:
 
 
 func execute_quick_tactical_fire() -> void:
-	if GameState.is_dialogue_open or GameState.is_menu_open or GameState.is_game_over or GameState.is_victory:
+	if GameState.is_dialogue_open or GameState.is_menu_open or GameState.is_game_over or GameState.is_victory or GameState.dialogue_close_grace_timer > 0.0:
 		return
 	_update_locked_target()
 	var target: EnemyBase = locked_target if (locked_target != null and is_instance_valid(locked_target) and locked_target.hp > 0) else get_nearest_enemy_in_range()
@@ -1203,39 +1219,73 @@ func _compute_pe2_attenuation(dist: float, max_r: float) -> float:
 
 
 func _on_player_melee_impact(payload: Dictionary) -> void:
-	var target_v: Variant = payload.get("target")
-	if not is_instance_valid(target_v):
-		return
-	var target: EnemyBase = target_v as EnemyBase
-	if target == null or target.hp <= 0:
-		return
 	var weapon: WeaponData = payload.get("weapon") as WeaponData
 	if weapon == null:
 		weapon = GameState.get_equipped_weapon()
 	var max_r: float = float(payload.get("max_r", GameState.get_current_range_px()))
-	var cur_dist: float = GameState.get_perspective_distance(player.global_position, target.global_position, player.y_scale_movimento)
-	if cur_dist > max_r + 52.0:
-		# Target backed away completely before blade connected
+	var sweep_r: float = max_r + 28.0
+
+	var target_v: Variant = payload.get("target")
+	var aim_dir: Vector2 = payload.get("shot_dir", player.facing_dir) as Vector2
+	if is_instance_valid(target_v):
+		var primary: EnemyBase = target_v as EnemyBase
+		if primary != null and primary.hp > 0:
+			var tdir: Vector2 = (primary.global_position - player.global_position).normalized()
+			if tdir.length_squared() > 0.01:
+				aim_dir = tdir
+	if aim_dir.length_squared() < 0.01:
+		aim_dir = player.facing_dir if player.facing_dir.length_squared() > 0.01 else Vector2.DOWN
+
+	# Physical steel slash arc visual (subtle, non-magical)
+	var arc_pts: Array[Vector2] = []
+	for a_step in [-0.90, -0.45, 0.0, 0.45, 0.90]:
+		arc_pts.append(player.global_position + Vector2(0, -24) + aim_dir.rotated(a_step) * (max_r * 0.85))
+	for i in range(arc_pts.size() - 1):
+		tracer_lines.append({
+			"from": arc_pts[i],
+			"to": arc_pts[i + 1],
+			"color": Color(0.92, 0.95, 1.0, 0.72),
+			"width": 2.6,
+			"ttl": 0.11,
+		})
+
+	# Area Cleave: hits ALL enemies clustered inside the blade sweep (like Cryo-Shock!)
+	var base_melee: float = float(GameState.get_total_attack()) * 0.92
+	var hit_count: int = 0
+	for node in get_tree().get_nodes_in_group("enemies"):
+		var en: EnemyBase = node as EnemyBase
+		if en == null or en.hp <= 0:
+			continue
+		var dist: float = GameState.get_perspective_distance(player.global_position, en.global_position, player.y_scale_movimento)
+		if dist > sweep_r:
+			continue
+		var rel: Vector2 = en.global_position - player.global_position
+		var in_arc: bool = (dist <= 46.0) or (rel.length_squared() > 0.01 and absf(aim_dir.angle_to(rel.normalized())) <= 1.15)
+		if not in_arc:
+			continue
+		var hit_dir: Vector2 = rel.normalized() if rel.length_squared() > 0.01 else aim_dir
+		var dmg: float = base_melee
+		var tags: String = ""
+		var is_back: bool = hit_dir.dot(en.get_facing_vector()) > 0.38
+		if is_back:
+			dmg *= 1.35
+			tags += " [COSTAS +35%]"
+		var is_cryo_vuln: bool = en.is_chilled() or en.state == EnemyBase.AIState.SHOCK
+		if is_cryo_vuln:
+			dmg *= 1.40
+			tags += " [CRIO +40%]"
+		en.take_damage(int(round(dmg)), is_back or is_cryo_vuln, GameState.selected_boss_part, false, false, tags)
+		en.knockback_vel += hit_dir * 78.0
+		hit_count += 1
+
+	if hit_count > 0:
+		AudioManager.play_sfx("hit_enemy", -2.5, 0.16)
+		EventBus.screen_shake_requested.emit(4.2 if hit_count == 1 else 5.8, 0.12)
+		GameState.record_weapon_fire(weapon)
+		if hit_count >= 2:
+			EventBus.floating_text_requested.emit("CORTE EM ÁREA (%dx)!" % hit_count, player.global_position + Vector2(0, -64), Color(0.95, 0.95, 1.0))
+	else:
 		AudioManager.play_sfx("step", -6.0, 0.35)
-		return
-	var shot_dir: Vector2 = (target.global_position - player.global_position).normalized()
-	if shot_dir.length_squared() < 0.01:
-		shot_dir = payload.get("shot_dir", player.facing_dir) as Vector2
-	var melee_dmg: float = float(GameState.get_total_attack()) * 0.92
-	var tags: String = ""
-	var is_back: bool = shot_dir.dot(target.get_facing_vector()) > 0.38
-	if is_back:
-		melee_dmg *= 1.35
-		tags += " [COSTAS +35%]"
-	var is_cryo_vuln: bool = target.is_chilled() or target.state == EnemyBase.AIState.SHOCK
-	if is_cryo_vuln:
-		melee_dmg *= 1.40
-		tags += " [CRIO +40%]"
-	AudioManager.play_sfx("hit_enemy", -3.0, 0.16)
-	EventBus.screen_shake_requested.emit(4.0, 0.11)
-	target.take_damage(int(round(melee_dmg)), is_back or is_cryo_vuln, GameState.selected_boss_part, false, false, tags)
-	target.knockback_vel += shot_dir * 78.0
-	GameState.record_weapon_fire(weapon)
 	fx_layer.queue_redraw()
 
 

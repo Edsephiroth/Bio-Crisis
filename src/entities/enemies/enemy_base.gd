@@ -59,6 +59,8 @@ var death_fade_timer: float = 0.0
 
 
 func _ready() -> void:
+	motion_mode = CharacterBody2D.MOTION_MODE_FLOATING
+	wall_min_slide_angle = 0.0
 	hp = max_hp
 	add_to_group("enemies")
 	EventBus.tactical_mode_changed.connect(_on_tactical_changed)

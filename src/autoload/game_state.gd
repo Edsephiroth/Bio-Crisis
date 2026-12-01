@@ -28,6 +28,9 @@ var infection: float = 0.0
 var infection_pause_timer: float = 0.0
 var veggie_slow_timer: float = 0.0
 var _infection_drain_accum: float = 0.0
+var _manna_stage_announced: int = 0
+var _hud_sync_accum: float = 0.0
+var dialogue_close_grace_timer: float = 0.0
 
 var ammo_by_caliber: Dictionary = {
 	"9mm": 120,
@@ -209,6 +212,9 @@ func reset_run() -> void:
 	infection_pause_timer = 0.0
 	veggie_slow_timer = 0.0
 	_infection_drain_accum = 0.0
+	_manna_stage_announced = 0
+	_hud_sync_accum = 0.0
+	dialogue_close_grace_timer = 0.0
 	ammo_by_type = {
 		"9mm_pb": int(round(get_balance("prologue_ammo", "start_9mm_pb", 15.0))),
 		"9mm_hydra": int(round(get_balance("prologue_ammo", "start_9mm_hydra", 6.0))),
@@ -426,6 +432,10 @@ func get_weapon_reload_duration(w: WeaponData) -> float:
 	var mult: float = lerpf(1.0, 0.72, fam)
 	if w.attachment_id == "ext_mag":
 		mult *= 0.75
+	if infection >= 70.0:
+		mult *= 1.30
+	elif infection >= 40.0:
+		mult *= 1.15
 	return maxf(0.45, base_t * mult)
 
 
@@ -728,6 +738,31 @@ func use_battery_cell() -> bool:
 	return true
 
 
+func _get_player_world_pos() -> Vector2:
+	var nodes: Array[Node] = get_tree().get_nodes_in_group("player")
+	if not nodes.is_empty() and nodes[0] is Node2D:
+		return (nodes[0] as Node2D).global_position
+	return Vector2.ZERO
+
+
+func _check_manna_stage_transitions(world_pos: Vector2 = Vector2.ZERO) -> void:
+	var crisis_pct: float = get_balance("manna", "crisis_threshold_pct", 70.0)
+	var ppos: Vector2 = world_pos if world_pos != Vector2.ZERO else _get_player_world_pos()
+	var new_stage: int = 2 if infection >= crisis_pct else (1 if infection >= 40.0 else 0)
+	if new_stage > _manna_stage_announced:
+		if new_stage == 1:
+			AudioManager.play_sfx("player_hurt", -6.0, 0.12)
+			if ppos != Vector2.ZERO:
+				EventBus.floating_text_requested.emit("FEBRE MANNA (40%)!", ppos + Vector2(0, -76), Color(1.0, 0.68, 0.28))
+			EventBus.toast_message.emit("ALERTA MANNA (40% — FEBRE): Tremor nas mãos! Precisão -8% e recarga +15% lenta.", Color(1.0, 0.68, 0.28))
+		elif new_stage == 2:
+			AudioManager.play_sfx("player_hurt", -3.0, 0.08)
+			if ppos != Vector2.ZERO:
+				EventBus.floating_text_requested.emit("CRISE MANNA (70%)!", ppos + Vector2(0, -78), Color(1.0, 0.25, 0.35))
+			EventBus.toast_message.emit("CRISE MANNA (70% — NECROSE): Dreno de HP ativo, fadiga motora (-18%) e mira instável!", Color(1.0, 0.25, 0.35))
+	_manna_stage_announced = new_stage
+
+
 func add_infection(amount: float, world_pos: Vector2) -> void:
 	if is_game_over or is_victory or amount <= 0.0:
 		return
@@ -737,6 +772,7 @@ func add_infection(amount: float, world_pos: Vector2) -> void:
 	var gained: float = amount * mult
 	infection = clampf(infection + gained, 0.0, 100.0)
 	EventBus.floating_text_requested.emit("+%d%% MANNA!" % int(round(gained)), world_pos + Vector2(0, -68), Color(1.0, 0.35, 0.55))
+	_check_manna_stage_transitions(world_pos)
 	EventBus.player_stats_changed.emit()
 	if infection >= 100.0:
 		is_game_over = true
@@ -892,13 +928,15 @@ func compute_hit_chance(w: WeaponData, dist_px: float) -> float:
 	var max_mult: float = maxf(1.2, get_balance("accuracy", "falloff_max_mult", 2.0))
 	var focus_bonus: float = get_balance("accuracy", "focus_crit_bonus", 0.12) if (focus_charge >= 85.0 or laser_crit_ready) else 0.0
 	var fam: float = get_weapon_familiarity(w)
-	var in_chance: float = clampf(base_in + focus_bonus, 0.0, 1.0)
+	# Manna biological fever tremor reduces steadiness (-8% at >=40%, -15% at >=70%)
+	var manna_mult: float = 0.85 if infection >= 70.0 else (0.92 if infection >= 40.0 else 1.0)
+	var in_chance: float = clampf((base_in + focus_bonus) * manna_mult, 0.0, 1.0)
 	if dist_px <= eff_r:
 		return in_chance
 	# Smooth progressive accuracy drop from 1x to 2x effective radius (Cora's curve, no abrupt cliff)
 	var t: float = clampf((dist_px - eff_r) / maxf(1.0, eff_r * (max_mult - 1.0)), 0.0, 1.0)
 	var smooth_t: float = t * t * (3.0 - 2.0 * t)
-	var out_floor: float = clampf(lerpf(min_nov, min_exp, fam) + focus_bonus * 0.5, 0.1, 0.96)
+	var out_floor: float = clampf((lerpf(min_nov, min_exp, fam) + focus_bonus * 0.5) * manna_mult, 0.1, 0.96)
 	return clampf(lerpf(in_chance, out_floor, smooth_t), 0.1, 1.0)
 
 
@@ -931,6 +969,9 @@ func get_formatted_play_time() -> String:
 
 
 func tick_realtime(delta: float, is_player_moving_fast: bool = false) -> void:
+	if dialogue_close_grace_timer > 0.0:
+		dialogue_close_grace_timer = maxf(0.0, dialogue_close_grace_timer - delta)
+
 	if not is_game_over and not is_victory:
 		play_time_seconds += delta
 
@@ -938,6 +979,7 @@ func tick_realtime(delta: float, is_player_moving_fast: bool = false) -> void:
 		return
 
 	var changed: bool = false
+	var immediate_sync: bool = false
 
 	# Real-time weapon cycle cooldown
 	if weapon_cooldown > 0.0:
@@ -963,9 +1005,9 @@ func tick_realtime(delta: float, is_player_moving_fast: bool = false) -> void:
 	if w.attachment_id == "laser_sight":
 		focus_rate *= 1.45
 	if infection >= 70.0:
-		focus_rate *= 0.60
+		focus_rate *= 0.55
 	elif infection >= 40.0:
-		focus_rate *= 0.78
+		focus_rate *= 0.72
 	if laser_crit_ready:
 		focus_charge = 100.0
 	elif focus_charge < 100.0 and not is_reloading:
@@ -984,6 +1026,7 @@ func tick_realtime(delta: float, is_player_moving_fast: bool = false) -> void:
 		if veggie_slow_timer > 0.0:
 			mult_rate *= get_balance("manna", "veggie_slow_mult", 0.35)
 		infection = clampf(infection + mult_rate * delta, 0.0, 100.0)
+		_check_manna_stage_transitions()
 		changed = true
 		var crisis_pct: float = get_balance("manna", "crisis_threshold_pct", 70.0)
 		if infection >= crisis_pct:
@@ -993,11 +1036,17 @@ func tick_realtime(delta: float, is_player_moving_fast: bool = false) -> void:
 			if _infection_drain_accum >= drain_int:
 				_infection_drain_accum -= drain_int
 				hp = maxi(1, hp - drain_amt)
+				immediate_sync = true
+				var ppos: Vector2 = _get_player_world_pos()
+				if ppos != Vector2.ZERO:
+					EventBus.floating_text_requested.emit("-%d HP (MANNA)" % drain_amt, ppos + Vector2(0, -52), Color(0.96, 0.26, 0.42))
 		if infection >= 100.0:
 			is_game_over = true
 			EventBus.toast_message.emit("CONTAMINAÇÃO MANNA 100%: Deformação irreversível!", Color(1.0, 0.2, 0.25))
 			EventBus.game_over_triggered.emit()
 			return
+	else:
+		_check_manna_stage_transitions()
 
 	# Portable Tech Battery Thermodynamics (Heat dissipation & Overheat timer)
 	var overheat_dur: float = maxf(0.5, get_balance("cryo_belt", "overheat_duration_sec", 6.0))
@@ -1006,6 +1055,7 @@ func tick_realtime(delta: float, is_player_moving_fast: bool = false) -> void:
 		battery_heat = (battery_overheat_timer / overheat_dur) * 100.0
 		if battery_overheat_timer <= 0.0:
 			battery_heat = 0.0
+			immediate_sync = true
 			EventBus.toast_message.emit("Módulos do cinto resfriados e operacionais!", Color(0.35, 0.95, 1.0))
 		changed = true
 	elif battery_heat > 0.0:
@@ -1021,6 +1071,7 @@ func tick_realtime(delta: float, is_player_moving_fast: bool = false) -> void:
 		if _poison_accum >= 1.0:
 			_poison_accum -= 1.0
 			hp = maxi(1, hp - 10)
+			immediate_sync = true
 		changed = true
 
 	if darkness_timer > 0.0:
@@ -1047,7 +1098,10 @@ func tick_realtime(delta: float, is_player_moving_fast: bool = false) -> void:
 			changed = true
 
 	if changed:
-		EventBus.player_stats_changed.emit()
+		_hud_sync_accum += delta
+		if immediate_sync or _hud_sync_accum >= 0.08:
+			_hud_sync_accum = 0.0
+			EventBus.player_stats_changed.emit()
 
 
 func is_atb_ready() -> bool:
@@ -1129,6 +1183,8 @@ func set_menu_open(open: bool) -> void:
 
 func set_dialogue_open(open: bool) -> void:
 	is_dialogue_open = open
+	if not open:
+		dialogue_close_grace_timer = 0.22
 	EventBus.player_stats_changed.emit()
 
 

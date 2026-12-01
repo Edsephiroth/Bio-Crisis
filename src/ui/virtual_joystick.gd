@@ -32,8 +32,8 @@ func _input(event: InputEvent) -> void:
 
 
 func _gui_input(event: InputEvent) -> void:
-	# Desktop mouse fallback only when touch is not active
-	if Time.get_ticks_msec() - _last_touch_ms < 400:
+	# Never let synthesized browser mouse events hijack an active finger hold (even after >2s still)
+	if (active_touch_index >= 0 and active_touch_index != 999) or (Time.get_ticks_msec() - _last_touch_ms < 600):
 		return
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event as InputEventMouseButton
@@ -71,6 +71,7 @@ func _reset_knob() -> void:
 func _draw() -> void:
 	var center: Vector2 = size * 0.5
 	draw_circle(center, max_radius, Color(0.06, 0.12, 0.18, 0.45))
+	draw_arc(center, max_radius * 0.72, 0.0, TAU, 32, Color(0.25, 0.85, 0.95, 0.22), 1.2, true)
 	draw_arc(center, max_radius, 0.0, TAU, 40, Color(0.25, 0.85, 0.95, 0.55), 2.0, true)
 	draw_circle(center + knob_offset, 22.0, Color(0.25, 0.9, 1.0, 0.72))
 	draw_arc(center + knob_offset, 22.0, 0.0, TAU, 24, Color(0.85, 0.98, 1.0, 0.9), 2.0, true)

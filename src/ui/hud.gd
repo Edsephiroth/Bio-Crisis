@@ -47,6 +47,7 @@ var btn_attachment: Button = null
 var btn_ammo_cycle: Button = null
 var heat_track: ColorRect = null
 var heat_fill: ColorRect = null
+var _last_icon_path: String = ""
 
 
 func _ready() -> void:
@@ -187,6 +188,17 @@ func _process(delta: float) -> void:
 	if _fs_sync_timer >= 0.4:
 		_fs_sync_timer = 0.0
 		_sync_fullscreen_btn()
+	var controls_visible: bool = not GameState.is_dialogue_open and not GameState.is_menu_open and not GameState.is_game_over and not GameState.is_victory
+	if btn_rt_fire != null:
+		btn_rt_fire.visible = controls_visible
+	if btn_attachment != null:
+		btn_attachment.visible = controls_visible
+	btn_dash.visible = controls_visible
+	btn_reload.visible = controls_visible
+	btn_tactical.visible = controls_visible
+	if not controls_visible and tactical_panel.visible:
+		tactical_panel.visible = false
+
 	var lvl: ChildrenFirstHall = _get_level()
 	if lvl != null and lvl.player != null:
 		var cd: float = lvl.player.dash_cooldown
@@ -308,8 +320,10 @@ func _refresh_hud() -> void:
 	btn_boss_part.visible = boss_bar_panel.visible
 	var part_names: Dictionary = {"body": "CORPO", "arms": "BRAÇOS", "core": "NÚCLEO"}
 	btn_boss_part.text = "ALVO: %s" % str(part_names.get(GameState.selected_boss_part, "CORPO"))
-	if ResourceLoader.exists(weapon.icon_path):
-		weapon_icon.texture = load(weapon.icon_path) as Texture2D
+	if weapon.icon_path != _last_icon_path:
+		_last_icon_path = weapon.icon_path
+		if ResourceLoader.exists(weapon.icon_path):
+			weapon_icon.texture = load(weapon.icon_path) as Texture2D
 
 	var remaining: int = get_tree().get_nodes_in_group("enemies").size()
 	enemies_label.text = "Ameaças: %d" % remaining
