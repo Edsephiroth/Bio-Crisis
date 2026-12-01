@@ -104,7 +104,7 @@ const PLAYABLE_CHARACTERS: Array[Dictionary] = [
 		"short_name": "ELISABETH",
 		"role": "ENGLISH TEACHER",
 		"atlas_id": "elisabeth",
-		"fallback_walk": "res://assets/sprites/elisabeth_sheet.png",
+		"fallback_walk": "res://assets/legacy/elisabeth/elisabeth_sheet.png",
 		"fallback_scale": 0.813,
 		"scale": 0.48,
 	},

@@ -3,15 +3,15 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://mpyklbgjtwg4"
-path="res://.godot/imported/elisabeth_sheet.png-473f8bb5ab8bf695cfa65be49f5972af.ctex"
+path="res://.godot/imported/elisabeth_sheet.png-2304b7e7029ff22e88e6c33710b16d58.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/sprites/elisabeth_sheet.png"
-dest_files=["res://.godot/imported/elisabeth_sheet.png-473f8bb5ab8bf695cfa65be49f5972af.ctex"]
+source_file="res://assets/legacy/elisabeth/elisabeth_sheet.png"
+dest_files=["res://.godot/imported/elisabeth_sheet.png-2304b7e7029ff22e88e6c33710b16d58.ctex"]
 
 [params]
 

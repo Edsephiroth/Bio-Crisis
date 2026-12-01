@@ -10,6 +10,7 @@ extends CharacterBody2D
 @onready var camera: Camera2D = $Camera2D
 
 var atlas: CharacterAtlas = null
+var knife_atlas: CharacterAtlas = null
 var fallback_walk_tex: Texture2D = null
 var char_scale: float = 0.48
 var fallback_scale: float = 0.76
@@ -20,6 +21,11 @@ var dir8: int = 0
 var anim_elapsed: float = 0.0
 var last_step_half: int = -1
 var idle_timer: float = 0.0
+
+var action_anim: String = ""
+var action_anim_elapsed: float = 0.0
+var action_anim_speed: float = 1.0
+var _last_known_hp: int = 9999
 
 var dash_timer: float = 0.0
 var dash_dir: Vector2 = Vector2.DOWN
@@ -50,30 +56,62 @@ func start_auto_walk(target_pos: Vector2, duration: float = 1.1) -> void:
 	dash_timer = 0.0
 	recoil_lock_timer = 0.0
 	recoil_velocity = Vector2.ZERO
+	action_anim = ""
 	var d: Vector2 = target_pos - global_position
 	if d.length_squared() > 1.0:
 		facing_dir = d.normalized()
 		dir8 = _vec_to_dir8(facing_dir)
 
 
+func play_action_anim(act: String, speed_mult: float = 1.0) -> void:
+	if act == "":
+		return
+	# Never interrupt death animation
+	if action_anim == "death" and GameState.is_game_over:
+		return
+	var target_atlas: CharacterAtlas = _pick_atlas_for_action(act, dir8)
+	if target_atlas == null:
+		return
+	var res: Dictionary = target_atlas.resolve_8dir(act, dir8)
+	if str(res.get("anim", "")) == "":
+		return
+	action_anim = act
+	action_anim_elapsed = 0.0
+	action_anim_speed = maxf(0.25, speed_mult)
+
+
 func _ready() -> void:
 	add_to_group("player")
+	_last_known_hp = GameState.hp
 	apply_active_character()
 	EventBus.screen_shake_requested.connect(_on_screen_shake)
 	EventBus.tactical_mode_changed.connect(_on_tactical_changed)
-	EventBus.player_stats_changed.connect(queue_redraw)
+	EventBus.player_stats_changed.connect(_on_player_stats_changed)
+
+
+func _on_player_stats_changed() -> void:
+	if GameState.is_game_over or GameState.hp <= 0:
+		if action_anim != "death":
+			play_action_anim("death", 1.0)
+	elif GameState.hp < _last_known_hp:
+		if action_anim == "" or action_anim == "collect":
+			play_action_anim("damage", 1.25)
+	_last_known_hp = GameState.hp
+	queue_redraw()
 
 
 func apply_active_character() -> void:
 	var ch: Dictionary = GameState.get_active_character()
 	var atlas_id: String = str(ch.get("atlas_id", "elisabeth"))
 	atlas = CharacterAtlas.get_atlas(atlas_id)
+	knife_atlas = CharacterAtlas.get_atlas("elisabeth_knife") if atlas_id == "elisabeth" else null
 	char_scale = float(ch.get("scale", 0.48))
 	fallback_scale = float(ch.get("fallback_scale", 0.76))
 	var fb_path: String = str(ch.get("fallback_walk", ""))
 	fallback_walk_tex = (load(fb_path) as Texture2D) if fb_path != "" else null
 	anim_elapsed = 0.0
-	_render_pose("walk", dir8, 0.0, false)
+	action_anim = ""
+	_render_pose("idle", dir8, 0.0, true)
 
 
 func is_invulnerable() -> bool:
@@ -158,14 +196,34 @@ func _process(delta: float) -> void:
 		queue_redraw()
 
 
+func _pick_atlas_for_action(action: String, d8: int) -> CharacterAtlas:
+	var use_knife: bool = false
+	if knife_atlas != null:
+		var w: WeaponData = GameState.get_equipped_weapon()
+		if action == "attack" or (w != null and w.is_melee):
+			use_knife = true
+	if use_knife:
+		var kres: Dictionary = knife_atlas.resolve_8dir(action, d8)
+		if str(kres.get("anim", "")) != "":
+			return knife_atlas
+	return atlas
+
+
 func _render_pose(action: String, d8: int, elapsed: float, is_idle: bool, speed_mult: float = 1.0) -> void:
-	var resolved: Dictionary = atlas.resolve_8dir(action, d8) if atlas != null else {"anim": "", "flip_h": false}
+	var active_atlas: CharacterAtlas = _pick_atlas_for_action(action, d8)
+	var resolved: Dictionary = active_atlas.resolve_8dir(action, d8) if active_atlas != null else {"anim": "", "flip_h": false}
 	var anim_name: String = str(resolved.get("anim", ""))
-	if atlas != null and anim_name != "":
-		var fidx: int = 0 if is_idle else atlas.get_frame_index(anim_name, elapsed, speed_mult)
-		atlas.apply_to_sprite(sprite, anim_name, fidx, bool(resolved.get("flip_h", false)))
-		if is_idle:
-			var wave: float = sin(idle_timer)
+	if active_atlas != null and anim_name == "" and action == "idle" and atlas != null:
+		# Fallback to walk frame 0 if a character has no dedicated idle animation
+		active_atlas = atlas
+		resolved = active_atlas.resolve_8dir("walk", d8)
+		anim_name = str(resolved.get("anim", ""))
+	if active_atlas != null and anim_name != "":
+		var is_real_idle_anim: bool = (action == "idle" and anim_name.begins_with("idle"))
+		var fidx: int = 0 if (is_idle and not is_real_idle_anim) else active_atlas.get_frame_index(anim_name, elapsed, speed_mult)
+		active_atlas.apply_to_sprite(sprite, anim_name, fidx, bool(resolved.get("flip_h", false)))
+		if is_idle and not is_real_idle_anim:
+			var wave: float = sin(idle_timer * 3.2)
 			sprite.scale = Vector2(char_scale * (1.0 - 0.008 * wave), char_scale * (1.0 + 0.018 * wave))
 			sprite.position = Vector2(0.0, 4.0 - 0.6 * wave)
 		else:
@@ -181,7 +239,7 @@ func _render_pose(action: String, d8: int, elapsed: float, is_idle: bool, speed_
 		var fidx_fb: int = 0 if is_idle else (int(elapsed * 9.5 * speed_mult) % 8)
 		sprite.frame = d8 * 8 + fidx_fb
 		if is_idle:
-			var wave2: float = sin(idle_timer)
+			var wave2: float = sin(idle_timer * 3.2)
 			sprite.scale = Vector2(fallback_scale * (1.0 - 0.008 * wave2), fallback_scale * (1.0 + 0.018 * wave2))
 			sprite.position = Vector2(0.0, 4.0 - 0.6 * wave2)
 		else:
@@ -203,6 +261,13 @@ func _physics_process(delta: float) -> void:
 			auto_walk_finished.emit()
 		return
 
+	# Allow death animation to play out even during game_over pause
+	if action_anim == "death":
+		velocity = Vector2.ZERO
+		action_anim_elapsed += delta
+		_render_pose("death", dir8, action_anim_elapsed, false, action_anim_speed)
+		return
+
 	if GameState.is_world_paused():
 		velocity = Vector2.ZERO
 		return
@@ -219,7 +284,7 @@ func _physics_process(delta: float) -> void:
 		velocity = recoil_velocity
 		move_and_slide()
 		recoil_velocity = recoil_velocity.move_toward(Vector2.ZERO, 920.0 * delta)
-		_render_pose("walk", dir8, 0.0, true)
+		_render_pose("idle", dir8, idle_timer, true)
 		if recoil_lock_timer > 0.0:
 			return
 
@@ -258,6 +323,21 @@ func _physics_process(delta: float) -> void:
 	velocity = Vector2(input_vec.x, input_vec.y * y_scale_movimento) * base_spd * speed_mult
 	move_and_slide()
 
+	# If player starts moving during non-combat one-shot (collect/open_door/scare), cancel gracefully
+	if raw_len > 0.1 and (action_anim == "collect" or action_anim == "open_door" or action_anim == "scare"):
+		action_anim = ""
+
+	if action_anim != "":
+		action_anim_elapsed += delta
+		var act_atlas: CharacterAtlas = _pick_atlas_for_action(action_anim, dir8)
+		var act_res: Dictionary = act_atlas.resolve_8dir(action_anim, dir8) if act_atlas != null else {"anim": ""}
+		var act_anim_name: String = str(act_res.get("anim", ""))
+		_render_pose(action_anim, dir8, action_anim_elapsed, false, action_anim_speed)
+		if act_atlas == null or act_anim_name == "" or act_atlas.is_one_shot_finished(act_anim_name, action_anim_elapsed, action_anim_speed):
+			action_anim = ""
+		flashlight.position = Vector2(0, -18) + facing_dir * 34.0
+		return
+
 	if raw_len > 0.1:
 		facing_dir = input_vec.normalized()
 		dir8 = _vec_to_dir8(facing_dir)
@@ -271,9 +351,9 @@ func _physics_process(delta: float) -> void:
 			last_step_half = step_tick
 			AudioManager.play_sfx("step", -11.0, 0.14)
 	else:
-		idle_timer += delta * 3.2
+		idle_timer += delta
 		last_step_half = -1
-		_render_pose("walk", dir8, 0.0, true)
+		_render_pose("idle", dir8, idle_timer, true)
 
 	flashlight.position = Vector2(0, -18) + facing_dir * 34.0
 

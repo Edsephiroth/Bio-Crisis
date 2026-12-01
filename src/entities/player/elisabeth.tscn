@@ -1,7 +1,7 @@
 [gd_scene load_steps=5 format=3]
 
 [ext_resource type="Script" path="res://src/entities/player/elisabeth.gd" id="1_script"]
-[ext_resource type="Texture2D" path="res://assets/sprites/elisabeth_sheet.png" id="2_sheet"]
+[ext_resource type="Texture2D" path="res://assets/legacy/elisabeth/elisabeth_sheet.png" id="2_sheet"]
 [ext_resource type="Texture2D" path="res://assets/lights/light_radial.png" id="3_light"]
 
 [sub_resource type="CircleShape2D" id="CircleShape2D_body"]

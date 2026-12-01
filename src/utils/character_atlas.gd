@@ -8,6 +8,7 @@ extends RefCounted
 static var _cache: Dictionary = {}
 
 var character_id: String = ""
+var side_faces_right: bool = false
 var pages: Array[Texture2D] = []
 ## anim_name -> { fps: float, tipo: String, anchor: Vector2, frames: Array[AtlasTexture] }
 var animations: Dictionary = {}
@@ -38,6 +39,7 @@ func load_from_folder(folder_path: String, char_id: String) -> bool:
 	if not (parsed is Dictionary):
 		return false
 	var data: Dictionary = parsed as Dictionary
+	side_faces_right = bool(data.get("side_faces_right", false))
 
 	# Load PNG pages referenced by the JSON
 	pages.clear()
@@ -175,10 +177,12 @@ func _pick_first_existing(candidates: Array) -> String:
 
 
 ## Resolves 8-direction index (0=D, 1=U, 2=L, 3=R, 4=DL, 5=DR, 6=UL, 7=UR) to {anim, flip_h}.
-## Per LEIA-ME.txt: lateral & diagonal frames face LEFT by default (except Elisabeth's run_lateral_PLACEHOLDER which faces RIGHT).
+## Respects side_faces_right from JSON (true for new Elisabeth packs where Side/Diagonal face RIGHT; false for legacy packs facing LEFT).
 func resolve_8dir(action: String, dir8: int) -> Dictionary:
 	var anim: String = ""
 	var flip_h: bool = false
+	var left_flip: bool = side_faces_right
+	var right_flip: bool = not side_faces_right
 
 	match action:
 		"walk":
@@ -187,69 +191,110 @@ func resolve_8dir(action: String, dir8: int) -> Dictionary:
 				1: anim = _pick_first_existing(["walk_cima", "caminhada_cima"])
 				2:
 					anim = _pick_first_existing(["walk_lateral", "caminhada_lateral"])
-					flip_h = false
+					flip_h = left_flip
 				3:
 					anim = _pick_first_existing(["walk_lateral", "caminhada_lateral"])
-					flip_h = true
+					flip_h = right_flip
 				4:
 					anim = _pick_first_existing(["walk_diagonal_baixo", "walk_diag_baixo", "caminhada_diagonal_walk_diag_baixo"])
-					flip_h = false
+					flip_h = left_flip
 				5:
 					anim = _pick_first_existing(["walk_diagonal_baixo", "walk_diag_baixo", "caminhada_diagonal_walk_diag_baixo"])
-					flip_h = true
+					flip_h = right_flip
 				6:
 					anim = _pick_first_existing(["walk_diagonal_cima", "walk_diag_cima", "caminhada_diagonal_walk_diag_cima"])
-					flip_h = false
+					flip_h = left_flip
 				7:
 					anim = _pick_first_existing(["walk_diagonal_cima", "walk_diag_cima", "caminhada_diagonal_walk_diag_cima"])
-					flip_h = true
+					flip_h = right_flip
 		"run":
 			match dir8:
 				0: anim = _pick_first_existing(["run_baixo", "walk_baixo", "caminhada_baixo"])
 				1: anim = _pick_first_existing(["run_cima", "run_cima_PLACEHOLDER", "walk_cima", "caminhada_cima"])
 				2:
 					anim = _pick_first_existing(["run_lateral", "run_lateral_PLACEHOLDER", "walk_lateral", "caminhada_lateral"])
-					flip_h = (anim == "run_lateral_PLACEHOLDER")
+					flip_h = true if (anim == "run_lateral_PLACEHOLDER") else left_flip
 				3:
 					anim = _pick_first_existing(["run_lateral", "run_lateral_PLACEHOLDER", "walk_lateral", "caminhada_lateral"])
-					flip_h = (anim != "run_lateral_PLACEHOLDER")
+					flip_h = false if (anim == "run_lateral_PLACEHOLDER") else right_flip
 				4:
 					anim = _pick_first_existing(["run_diagonal_baixo", "run_diag_baixo", "walk_diagonal_baixo", "walk_diag_baixo"])
-					flip_h = false
+					flip_h = left_flip
 				5:
 					anim = _pick_first_existing(["run_diagonal_baixo", "run_diag_baixo", "walk_diagonal_baixo", "walk_diag_baixo"])
-					flip_h = true
+					flip_h = right_flip
 				6:
 					anim = _pick_first_existing(["run_diagonal_cima", "run_diag_cima", "walk_diagonal_cima", "walk_diag_cima"])
-					flip_h = false
+					flip_h = left_flip
 				7:
 					anim = _pick_first_existing(["run_diagonal_cima", "run_diag_cima", "walk_diagonal_cima", "walk_diag_cima"])
-					flip_h = true
+					flip_h = right_flip
 		"attack":
 			match dir8:
 				0: anim = _pick_first_existing(["ataque_baixo"])
 				1: anim = _pick_first_existing(["ataque_cima"])
 				2:
 					anim = _pick_first_existing(["ataque_lateral"])
-					flip_h = false
+					flip_h = left_flip
 				3:
 					anim = _pick_first_existing(["ataque_lateral"])
-					flip_h = true
+					flip_h = right_flip
 				4:
-					anim = _pick_first_existing(["ataque_diagonal_atk_diag_baixo"])
-					flip_h = false
+					anim = _pick_first_existing(["ataque_diagonal_atk_diag_baixo", "ataque_baixo", "ataque_lateral"])
+					flip_h = left_flip if anim != "ataque_baixo" else false
 				5:
-					anim = _pick_first_existing(["ataque_diagonal_atk_diag_baixo"])
-					flip_h = true
+					anim = _pick_first_existing(["ataque_diagonal_atk_diag_baixo", "ataque_baixo", "ataque_lateral"])
+					flip_h = right_flip if anim != "ataque_baixo" else false
 				6:
-					anim = _pick_first_existing(["ataque_diagonal_atk_diag_cima"])
-					flip_h = false
+					anim = _pick_first_existing(["ataque_diagonal_atk_diag_cima", "ataque_cima", "ataque_lateral"])
+					flip_h = left_flip if anim != "ataque_cima" else false
 				7:
-					anim = _pick_first_existing(["ataque_diagonal_atk_diag_cima"])
-					flip_h = true
+					anim = _pick_first_existing(["ataque_diagonal_atk_diag_cima", "ataque_cima", "ataque_lateral"])
+					flip_h = right_flip if anim != "ataque_cima" else false
 		"idle":
-			var is_up: bool = (dir8 == 1 or dir8 == 6 or dir8 == 7)
-			anim = _pick_first_existing(["idle_idle_cima", "idle_idle_baixo"] if is_up else ["idle_idle_baixo", "idle_idle_cima"])
-			flip_h = false
+			match dir8:
+				0: anim = _pick_first_existing(["idle_baixo", "idle_idle_baixo"])
+				1: anim = _pick_first_existing(["idle_cima", "idle_idle_cima"])
+				2:
+					anim = _pick_first_existing(["idle_lateral", "idle_baixo", "idle_idle_baixo"])
+					flip_h = left_flip if anim == "idle_lateral" else false
+				3:
+					anim = _pick_first_existing(["idle_lateral", "idle_baixo", "idle_idle_baixo"])
+					flip_h = right_flip if anim == "idle_lateral" else false
+				4:
+					anim = _pick_first_existing(["idle_diagonal_baixo", "idle_lateral", "idle_baixo", "idle_idle_baixo"])
+					flip_h = left_flip if (anim == "idle_diagonal_baixo" or anim == "idle_lateral") else false
+				5:
+					anim = _pick_first_existing(["idle_diagonal_baixo", "idle_lateral", "idle_baixo", "idle_idle_baixo"])
+					flip_h = right_flip if (anim == "idle_diagonal_baixo" or anim == "idle_lateral") else false
+				6:
+					anim = _pick_first_existing(["idle_cima", "idle_lateral", "idle_idle_cima"])
+					flip_h = left_flip if anim == "idle_lateral" else false
+				7:
+					anim = _pick_first_existing(["idle_cima", "idle_lateral", "idle_idle_cima"])
+					flip_h = right_flip if anim == "idle_lateral" else false
+		"damage", "collect", "open_door", "scare":
+			match dir8:
+				0: anim = _pick_first_existing(["%s_baixo" % action])
+				1: anim = _pick_first_existing(["%s_cima" % action])
+				2, 4, 6:
+					anim = _pick_first_existing(["%s_lateral" % action, "%s_baixo" % action])
+					flip_h = left_flip if anim.ends_with("_lateral") else false
+				3, 5, 7:
+					anim = _pick_first_existing(["%s_lateral" % action, "%s_baixo" % action])
+					flip_h = right_flip if anim.ends_with("_lateral") else false
+		"death", "death_heavy":
+			match dir8:
+				0: anim = _pick_first_existing(["death_heavy_baixo", "death_light_baixo"])
+				1: anim = _pick_first_existing(["death_heavy_cima", "death_light_cima"])
+				2, 4, 6:
+					anim = _pick_first_existing(["death_heavy_lateral", "death_heavy_baixo"])
+					flip_h = left_flip if anim.ends_with("_lateral") else false
+				3, 5, 7:
+					anim = _pick_first_existing(["death_heavy_lateral", "death_heavy_baixo"])
+					flip_h = right_flip if anim.ends_with("_lateral") else false
+		"death_light":
+			var up_dir: bool = (dir8 == 1 or dir8 == 6 or dir8 == 7)
+			anim = _pick_first_existing(["death_light_cima", "death_heavy_cima"] if up_dir else ["death_light_baixo", "death_heavy_baixo"])
 
 	return {"anim": anim, "flip_h": flip_h}

@@ -750,6 +750,7 @@ func trigger_interact() -> void:
 			GameState.has_keycard = true
 			active_pickups.erase(data)
 			AudioManager.play_sfx("level_up", -2.5, 0.0)
+			player.play_action_anim("collect", 1.35)
 			EventBus.player_stats_changed.emit()
 			EventBus.floating_text_requested.emit("KEYCARD OBTIDO!", player.global_position + Vector2(0, -56), Color(1.0, 0.88, 0.25))
 			_trigger_dialogue_by_id(str(data.get("dialogue_id", "")))
@@ -786,6 +787,7 @@ func trigger_interact() -> void:
 				var aname2: String = GameState.add_ammo(cal, amt)
 				parts.append("+%d %s" % [amt, aname2])
 			AudioManager.play_sfx("heal", -4.0, 0.05)
+			player.play_action_anim("collect", 1.35)
 			EventBus.player_stats_changed.emit()
 			EventBus.toast_message.emit("Coletado: %s" % ", ".join(parts), Color(0.4, 1.0, 0.65))
 		nearby_interactable = {}
@@ -813,6 +815,7 @@ func trigger_interact() -> void:
 		if target_room_v == null or str(target_room_v) == "":
 			return
 		AudioManager.play_sfx("tactical_open", -3.0, 0.04)
+		player.play_action_anim("open_door", 1.35)
 		var target_room: String = str(target_room_v)
 		var target_spawn_name: String = str(data.get("target_spawn", "padrao"))
 		nearby_interactable = {}
@@ -1233,6 +1236,7 @@ func execute_weapon_attack_on(target: EnemyBase) -> void:
 			melee_dmg *= 1.40
 			tags += " [CRIO +40%]"
 		AudioManager.play_sfx("player_hurt", -5.0, 0.25)
+		player.play_action_anim("attack", 1.25)
 		EventBus.screen_shake_requested.emit(3.5, 0.10)
 		target.take_damage(int(round(melee_dmg)), is_back or is_cryo_vuln, GameState.selected_boss_part, false, false, tags)
 		target.knockback_vel += shot_dir * 70.0
