@@ -1,6 +1,6 @@
 {
-  "version": 1,
-  "description": "Parâmetros balanceáveis de Carga Bacteriana (MANNA), Bateria e Termodinâmica do Cinto (Decisões M4 & I1). Editável sem recompilar.",
+  "version": 2,
+  "description": "Parâmetros balanceáveis de Bio Crisis (Carga Bacteriana, Cinto Criogênico, Precisão Progressiva, Reflexo Predatório, Perigos Ambientais e Escassez do Prólogo). Editável sem recompilar.",
   "manna": {
     "hit_inoculation_common": 14.0,
     "hit_inoculation_boss": 22.0,
@@ -31,5 +31,52 @@
     "cryo_shock_base_duration_sec": 2.4,
     "cryo_shock_level_bonus_sec": 0.45,
     "cryo_shock_frost_duration_sec": 8.0
+  },
+  "accuracy": {
+    "in_range_pistol": 0.92,
+    "in_range_shotgun": 0.95,
+    "in_range_smg": 0.86,
+    "in_range_rifle": 0.94,
+    "focus_crit_bonus": 0.12,
+    "out_novice_pistol": 0.35,
+    "out_expert_pistol": 0.72,
+    "out_novice_shotgun": 0.25,
+    "out_expert_shotgun": 0.55,
+    "out_novice_smg": 0.22,
+    "out_expert_smg": 0.58,
+    "out_novice_rifle": 0.48,
+    "out_expert_rifle": 0.84,
+    "falloff_max_mult": 2.0
+  },
+  "reload_reflex": {
+    "hearing_range_px": 300.0,
+    "perception_sec": 0.22,
+    "telegraph_sec": 0.43,
+    "lunge_sec": 0.30,
+    "lunge_speed_mult": 2.05,
+    "recovery_sec": 0.55,
+    "cooldown_sec": 5.5
+  },
+  "hazards": {
+    "gas_cylinder_radius_px": 115.0,
+    "gas_cylinder_enemy_dmg": 145,
+    "gas_cylinder_player_dmg": 110,
+    "chandelier_radius_px": 105.0,
+    "chandelier_enemy_dmg": 165,
+    "chandelier_player_dmg": 95,
+    "electric_panel_radius_px": 110.0,
+    "electric_panel_enemy_dmg": 85,
+    "electric_panel_player_dmg": 65,
+    "electric_stun_sec": 2.8
+  },
+  "prologue_ammo": {
+    "start_9mm_pb": 15,
+    "start_9mm_hydra": 6,
+    "start_9mm_spartan": 0,
+    "start_12g_buckshot": 6,
+    "start_12g_firefly": 0,
+    "start_12g_rslug": 0,
+    "start_556_nato": 0,
+    "start_556_ap": 0
   }
 }

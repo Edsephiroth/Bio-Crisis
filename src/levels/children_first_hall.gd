@@ -35,6 +35,7 @@ var debug_draw_enabled: bool = false
 var safe_room_rect: Rect2 = Rect2()
 var active_doors: Array = []
 var active_pickups: Array = []
+var active_hazards: Array[Dictionary] = []
 var nearby_interactable: Dictionary = {}
 var retrigger_blocked_door_id: String = ""
 
@@ -199,6 +200,7 @@ func load_room(room_id: String, spawn_name: String = "padrao", custom_world_pos:
 
 	_configure_camera()
 	_spawn_room_enemies(room_id)
+	_spawn_room_hazards(room_id)
 
 	queue_redraw()
 	fx_layer.queue_redraw()
@@ -493,6 +495,44 @@ func _spawn_enemy(pos: Vector2, is_alpha: bool, idx: int, key: String) -> void:
 		enemy.max_hp = 95 + (idx % 2) * 20
 		enemy.move_speed = 74.0 + float(idx % 3) * 6.0
 	entities_root.add_child(enemy)
+
+
+func _spawn_room_hazards(room_id: String) -> void:
+	active_hazards.clear()
+	if room_id == "gala_hall":
+		active_hazards.append({
+			"id": "gala_gas_1",
+			"kind": "gas_cylinder",
+			"label": "CILINDRO DE GÁS",
+			"pos": Vector2(585.0, 515.0),
+			"radius": GameState.get_balance("hazards", "gas_cylinder_radius_px", 115.0),
+			"enemy_dmg": int(GameState.get_balance("hazards", "gas_cylinder_enemy_dmg", 145.0)),
+			"player_dmg": int(GameState.get_balance("hazards", "gas_cylinder_player_dmg", 110.0)),
+			"triggered": false,
+		})
+		active_hazards.append({
+			"id": "gala_chandelier_1",
+			"kind": "chandelier",
+			"label": "LUSTRE SUSPENSO",
+			"pos": Vector2(384.0, 345.0),
+			"radius": GameState.get_balance("hazards", "chandelier_radius_px", 105.0),
+			"enemy_dmg": int(GameState.get_balance("hazards", "chandelier_enemy_dmg", 165.0)),
+			"player_dmg": int(GameState.get_balance("hazards", "chandelier_player_dmg", 95.0)),
+			"triggered": false,
+		})
+	elif room_id == "corridor":
+		active_hazards.append({
+			"id": "corridor_electric_1",
+			"kind": "electric_panel",
+			"label": "QUADRO ELÉTRICO + POÇA",
+			"pos": Vector2(260.0, 355.0),
+			"radius": GameState.get_balance("hazards", "electric_panel_radius_px", 110.0),
+			"enemy_dmg": int(GameState.get_balance("hazards", "electric_panel_enemy_dmg", 85.0)),
+			"player_dmg": int(GameState.get_balance("hazards", "electric_panel_player_dmg", 65.0)),
+			"stun_sec": GameState.get_balance("hazards", "electric_stun_sec", 2.8),
+			"triggered": false,
+		})
+
 
 
 func _is_point_blocked_by_mask(pos: Vector2) -> bool:
@@ -836,9 +876,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 
-	# Clicking/tapping directly on an enemy locks on and fires in real-time
+	# Clicking/tapping directly on an enemy or environmental hazard fires in real-time
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		var world_pos: Vector2 = get_global_mouse_position()
+		var hz: Dictionary = _find_hazard_near_point(world_pos, 46.0)
+		if not hz.is_empty():
+			shoot_hazard(hz)
+			get_viewport().set_input_as_handled()
+			return
 		var target: EnemyBase = _find_enemy_near_point(world_pos, 58.0)
 		if target != null:
 			locked_target = target
@@ -859,6 +904,119 @@ func _find_enemy_near_point(world_pos: Vector2, pick_radius: float) -> EnemyBase
 			best_dist = d
 			best = en
 	return best
+
+
+func _find_hazard_near_point(world_pos: Vector2, pick_radius: float) -> Dictionary:
+	var best: Dictionary = {}
+	var best_dist: float = pick_radius
+	for hz in active_hazards:
+		if bool(hz.get("triggered", false)):
+			continue
+		var hpos: Vector2 = hz.get("pos", Vector2.ZERO) as Vector2
+		var d: float = hpos.distance_to(world_pos)
+		if d < best_dist:
+			best_dist = d
+			best = hz
+	return best
+
+
+func shoot_hazard(hz: Dictionary) -> void:
+	if hz.is_empty() or bool(hz.get("triggered", false)):
+		return
+	if GameState.is_reloading:
+		EventBus.toast_message.emit("Aguarde a recarga terminar (%.1fs)!" % GameState.reload_timer, Color(1.0, 0.75, 0.3))
+		return
+	if GameState.weapon_cooldown > 0.02:
+		return
+
+	var weapon: WeaponData = GameState.get_equipped_weapon()
+	var hpos: Vector2 = hz.get("pos", Vector2.ZERO) as Vector2
+	var shot_dir: Vector2 = (hpos - player.global_position).normalized()
+	if shot_dir.length_squared() > 0.01:
+		player.facing_dir = shot_dir
+		player.dir8 = player._vec_to_dir8(shot_dir)
+
+	if weapon.is_melee:
+		EventBus.toast_message.emit("Use uma arma de fogo para detonar %s à distância!" % str(hz.get("label", "o perigo")), Color(1.0, 0.78, 0.3))
+		return
+	if weapon.mag_current <= 0:
+		GameState.reload_equipped_weapon(false)
+		return
+
+	# Consume 1 bullet to trigger the hazard
+	GameState.consume_mag_ammo(1)
+	GameState.start_weapon_cooldown(weapon)
+	hz["triggered"] = true
+
+	var kind: String = str(hz.get("kind", "gas_cylinder"))
+	var rad: float = float(hz.get("radius", 110.0))
+	var en_dmg: int = int(hz.get("enemy_dmg", 140))
+	var pl_dmg: int = int(hz.get("player_dmg", 95))
+	var burst_col: Color = Color(1.0, 0.48, 0.14, 1.0)
+	var event_title: String = "EXPLOSÃO DE GÁS!"
+	if kind == "chandelier":
+		burst_col = Color(0.95, 0.88, 0.55, 1.0)
+		event_title = "LUSTRE DESABOU!"
+	elif kind == "electric_panel":
+		burst_col = Color(0.35, 0.92, 1.0, 1.0)
+		event_title = "CURTO-CIRCUITO!"
+
+	AudioManager.play_weapon_sfx(weapon.id, false)
+	EventBus.screen_shake_requested.emit(9.5, 0.32)
+	tracer_lines.append({
+		"from": player.global_position + Vector2(0, -24),
+		"to": hpos,
+		"color": Color(1.0, 0.92, 0.55, 1.0),
+		"width": 2.6,
+		"ttl": 0.16,
+	})
+	# Radial blast lines for immediate visual impact
+	for i in range(10):
+		var ang: float = (TAU / 10.0) * float(i)
+		tracer_lines.append({
+			"from": hpos,
+			"to": hpos + Vector2(cos(ang), sin(ang)) * rad * 0.78,
+			"color": burst_col,
+			"width": 3.4,
+			"ttl": 0.24,
+		})
+
+	var hit_enemies: int = 0
+	for node in get_tree().get_nodes_in_group("enemies"):
+		var en: EnemyBase = node as EnemyBase
+		if en == null or en.hp <= 0:
+			continue
+		var d: float = GameState.get_perspective_distance(hpos, en.global_position, player.y_scale_movimento)
+		if d <= rad:
+			hit_enemies += 1
+			var push_dir: Vector2 = (en.global_position - hpos).normalized()
+			if push_dir.length_squared() < 0.01:
+				push_dir = Vector2.DOWN
+			if kind == "gas_cylinder":
+				en.apply_burn(6.0)
+				en.apply_stun_knockdown(1.5, push_dir * 185.0, "QUEIMADURA!")
+			elif kind == "chandelier":
+				en.apply_stun_knockdown(2.2, push_dir * 140.0, "ESMAGADO!")
+			elif kind == "electric_panel":
+				var stun_s: float = float(hz.get("stun_sec", 2.8))
+				en.apply_stun_knockdown(stun_s, push_dir * 95.0, "ELETROCUTADO!")
+			en.take_damage(en_dmg, true, "body", false, true, " [AMBIENTAL]")
+
+	# Dual-Risk: Elisabeth ALSO takes heavy damage if standing inside the blast radius!
+	var pl_dist: float = GameState.get_perspective_distance(hpos, player.global_position, player.y_scale_movimento)
+	var hit_player: bool = pl_dist <= rad
+	if hit_player:
+		GameState.apply_damage(pl_dmg, player.global_position)
+		EventBus.floating_text_requested.emit("PERIGO AMBIENTAL! -%d HP" % pl_dmg, player.global_position + Vector2(0, -64), Color(1.0, 0.28, 0.22))
+
+	EventBus.floating_text_requested.emit(event_title, hpos + Vector2(0, -44), burst_col)
+	var summary_msg: String = "%s (%d ameaça(s) atingida(s))" % [event_title, hit_enemies]
+	if hit_player:
+		summary_msg += " — Elisabeth sofreu -%d HP!" % pl_dmg
+	EventBus.toast_message.emit(summary_msg, burst_col)
+	GameState.record_weapon_fire(weapon)
+	fx_layer.queue_redraw()
+
 
 
 func get_nearest_enemy_in_range() -> EnemyBase:
@@ -1131,6 +1289,20 @@ func execute_weapon_attack_on(target: EnemyBase) -> void:
 			hit_tags += " [QUEIMA-ROUPA]"
 		elif not in_range:
 			EventBus.floating_text_requested.emit("ATENUAÇÃO (DISTÂNCIA)", target.global_position + Vector2(0, -72), Color(1.0, 0.65, 0.25))
+
+		var hit_chance: float = GameState.compute_hit_chance(weapon, dist)
+		if randf() > hit_chance:
+			var miss_offset: Vector2 = Vector2(randf_range(-42.0, 42.0), randf_range(-38.0, 18.0))
+			if miss_offset.length() < 18.0:
+				miss_offset = Vector2(32.0, -16.0)
+			EventBus.weapon_fired.emit(player.global_position + Vector2(0, -24), target.global_position + miss_offset, false)
+			var miss_lbl: String = "ERROU! (LONGE)" if not in_range else "ERROU!"
+			EventBus.floating_text_requested.emit(miss_lbl, target.global_position + Vector2(0, -64), Color(1.0, 0.62, 0.25))
+			GameState.record_weapon_fire(weapon)
+			GameState.focus_charge = 25.0 if weapon.perks.has("quickdraw") else 10.0
+			GameState.start_weapon_cooldown(weapon)
+			fx_layer.queue_redraw()
+			return
 
 		var hit_part: String = GameState.selected_boss_part if (in_range or bool(ammo_info.get("armor_pierce", false))) else "body"
 		var fam: float = GameState.get_weapon_familiarity(weapon)
@@ -1483,6 +1655,55 @@ func draw_fx_layer() -> void:
 		fx_layer.draw_arc(pos, 11.0 + 2.5 * pulse, 0.0, TAU, 24, Color(col.r, col.g, col.b, 0.78), 1.8, true)
 		if kind == "char_switcher":
 			fx_layer.draw_string(fx_font, pos + Vector2(-58, -18), "TROCAR PERSONAGEM", HORIZONTAL_ALIGNMENT_CENTER, 116, 11, Color(1.0, 0.9, 0.35, 0.95))
+
+	# Environmental Hazards (subtle diegetic cues + Cora's Golden Diamond '!' reticle in combat/aim)
+	var has_combat_threats: bool = not get_tree().get_nodes_in_group("enemies").is_empty()
+	var mouse_w: Vector2 = get_global_mouse_position()
+	for hz in active_hazards:
+		var hpos: Vector2 = hz.get("pos", Vector2.ZERO) as Vector2
+		var hkind: String = str(hz.get("kind", "gas_cylinder"))
+		var is_trig: bool = bool(hz.get("triggered", false))
+		if is_trig:
+			# Subtle aftermath scorch / debris mark
+			var mark_col: Color = Color(0.08, 0.08, 0.1, 0.42) if hkind == "gas_cylinder" else Color(0.75, 0.78, 0.85, 0.25)
+			fx_layer.draw_circle(hpos, 18.0, mark_col)
+			continue
+
+		# Subtle diegetic cue (never neon red barrels during exploration!)
+		if hkind == "gas_cylinder":
+			fx_layer.draw_rect(Rect2(hpos + Vector2(-7, -18), Vector2(14, 22)), Color(0.32, 0.36, 0.40, 0.85), true)
+			fx_layer.draw_rect(Rect2(hpos + Vector2(-7, -18), Vector2(14, 22)), Color(0.62, 0.66, 0.70, 0.85), false, 1.2)
+			# Faint gas hiss puff
+			var hiss_a: float = clampf(sin(emergency_time * 3.4) * 0.5 + 0.5, 0.0, 1.0) * 0.28
+			fx_layer.draw_circle(hpos + Vector2(0, -22), 5.0 + hiss_a * 8.0, Color(0.85, 0.9, 0.95, hiss_a))
+		elif hkind == "chandelier":
+			# Subtle overhead shadow on floor indicating suspended chandelier
+			fx_layer.draw_circle(hpos, 26.0, Color(0.04, 0.05, 0.08, 0.22))
+			fx_layer.draw_arc(hpos, 16.0, 0.0, TAU, 20, Color(0.92, 0.85, 0.60, 0.22), 1.0, true)
+		elif hkind == "electric_panel":
+			# Subtle water puddle + occasional tiny electrical spark
+			fx_layer.draw_circle(hpos + Vector2(0, 6), 24.0, Color(0.20, 0.35, 0.48, 0.24))
+			if sin(emergency_time * 7.5) > 0.72:
+				fx_layer.draw_line(hpos + Vector2(-6, -12), hpos + Vector2(4, -4), Color(0.65, 0.95, 1.0, 0.85), 1.6)
+				fx_layer.draw_line(hpos + Vector2(4, -4), hpos + Vector2(-2, 4), Color(0.65, 0.95, 1.0, 0.85), 1.6)
+
+		# Cora's Golden Diamond '!' reticle appears when combat is active or player hovers/targets it
+		var hovered: bool = mouse_w.distance_to(hpos) <= 58.0
+		if has_combat_threats or hovered:
+			var d_rad: float = (13.0 if hovered else 10.5) + 1.5 * pulse
+			var d_col: Color = Color(1.0, 0.82, 0.24, 0.96 if hovered else 0.78)
+			var pts := PackedVector2Array([
+				hpos + Vector2(0.0, -d_rad),
+				hpos + Vector2(d_rad, 0.0),
+				hpos + Vector2(0.0, d_rad),
+				hpos + Vector2(-d_rad, 0.0),
+				hpos + Vector2(0.0, -d_rad),
+			])
+			fx_layer.draw_polyline(pts, d_col, 2.0 if hovered else 1.6, true)
+			fx_layer.draw_string(fx_font, hpos + Vector2(-4, 5), "!", HORIZONTAL_ALIGNMENT_CENTER, 8, 13, d_col)
+			if hovered:
+				var hlbl: String = str(hz.get("label", "PERIGO"))
+				fx_layer.draw_string(fx_font, hpos + Vector2(-64, -d_rad - 6), hlbl, HORIZONTAL_ALIGNMENT_CENTER, 128, 10, d_col)
 
 	# Weapon tracers + muzzle flash & impact burst
 	for line_data in tracer_lines:

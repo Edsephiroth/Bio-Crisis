@@ -1,7 +1,7 @@
 class_name EnemyBase
 extends CharacterBody2D
 
-enum AIState { IDLE, CHASE, WINDUP, SPIT_WINDUP, SHOCKWAVE_WINDUP, SHOCK, COOLDOWN, DYING }
+enum AIState { IDLE, CHASE, WINDUP, SPIT_WINDUP, SHOCKWAVE_WINDUP, RELOAD_PERCEIVE, RELOAD_TELEGRAPH, RELOAD_LUNGE, SHOCK, COOLDOWN, DYING }
 
 @export var enemy_key: String = ""
 @export var bestiary_id: String = "deformed_common"
@@ -37,6 +37,8 @@ var state: AIState = AIState.IDLE
 var state_timer: float = 0.0
 var spit_cooldown: float = 3.2
 var shockwave_cooldown: float = 4.5
+var reload_reflex_cooldown: float = 0.0
+var lunge_dir: Vector2 = Vector2.DOWN
 var nav_repath_timer: float = 0.0
 var anim_timer: float = 0.0
 var anim_frame: int = 0
@@ -275,11 +277,20 @@ func _physics_process(delta: float) -> void:
 				dir8 = _vec_to_dir8(to_player.normalized())
 				velocity = Vector2.ZERO
 				queue_redraw()
+			elif not is_boss and GameState.is_reloading and reload_reflex_cooldown <= 0.0 and dist <= GameState.get_balance("reload_reflex", "hearing_range_px", 300.0):
+				# Reflexo Predatório (M10 / Cora Seção 4): 0.22s percepção -> 0.43s aviso -> 0.30s investida -> 0.55s recuperação
+				state = AIState.RELOAD_PERCEIVE
+				state_timer = GameState.get_balance("reload_reflex", "perception_sec", 0.22)
+				dir8 = _vec_to_dir8(to_player.normalized())
+				velocity = Vector2.ZERO
+				queue_redraw()
 			elif dist > detection_range * 1.45 and not is_boss:
 				state = AIState.IDLE
 				anim_elapsed = 0.0
 				velocity = Vector2.ZERO
 			else:
+				if reload_reflex_cooldown > 0.0:
+					reload_reflex_cooldown = maxf(0.0, reload_reflex_cooldown - delta)
 				nav_repath_timer -= delta
 				if nav_repath_timer <= 0.0:
 					nav_repath_timer = 0.16
@@ -292,9 +303,6 @@ func _physics_process(delta: float) -> void:
 				dir = dir.normalized()
 
 				var spd: float = move_speed * (1.28 if (is_boss and boss_phase == 2) else 1.0)
-				# Reload Punish (Faro de Recarga): common Deformados rush +35% faster when hearing Elisabeth reload!
-				if GameState.is_reloading:
-					spd *= 1.35
 				var slow_mult: float = 0.52 if frost_timer > 0.0 else 1.0
 				velocity = Vector2(dir.x, dir.y * player.y_scale_movimento) * spd * slow_mult
 				move_and_slide()
@@ -302,7 +310,7 @@ func _physics_process(delta: float) -> void:
 				if atlas != null:
 					dir8 = _vec_to_dir8(dir)
 					anim_elapsed += delta
-					_play_atlas_action("walk", dir8, anim_elapsed, 1.35 * slow_mult * (1.25 if GameState.is_reloading else 1.0))
+					_play_atlas_action("walk", dir8, anim_elapsed, 1.35 * slow_mult)
 				else:
 					dir_row = 1 if dir.y < -0.2 else 0
 					sprite.flip_h = dir.x < -0.15
@@ -311,6 +319,55 @@ func _physics_process(delta: float) -> void:
 						anim_timer -= 1.0
 						anim_frame = (anim_frame + 1) % 6
 					sprite.frame = dir_row * 6 + anim_frame
+
+		AIState.RELOAD_PERCEIVE:
+			velocity = Vector2.ZERO
+			state_timer -= delta
+			if state_timer <= 0.0:
+				state = AIState.RELOAD_TELEGRAPH
+				state_timer = GameState.get_balance("reload_reflex", "telegraph_sec", 0.43)
+				lunge_dir = to_player.normalized()
+				dir8 = _vec_to_dir8(lunge_dir)
+				AudioManager.play_sfx("player_hurt", -6.0, -0.35)
+				EventBus.floating_text_requested.emit("! REFLEXO !", global_position + Vector2(0, -68), Color(1.0, 0.72, 0.22))
+				queue_redraw()
+
+		AIState.RELOAD_TELEGRAPH:
+			velocity = Vector2.ZERO
+			state_timer -= delta
+			sprite.modulate = Color(1.45, 0.95, 0.35, 1.0)
+			queue_redraw()
+			if state_timer <= 0.0:
+				state = AIState.RELOAD_LUNGE
+				state_timer = GameState.get_balance("reload_reflex", "lunge_sec", 0.30)
+				lunge_dir = (player.global_position - global_position).normalized()
+				dir8 = _vec_to_dir8(lunge_dir)
+				queue_redraw()
+
+		AIState.RELOAD_LUNGE:
+			state_timer -= delta
+			var lunge_mult: float = GameState.get_balance("reload_reflex", "lunge_speed_mult", 2.05)
+			var slow_m: float = 0.52 if frost_timer > 0.0 else 1.0
+			velocity = Vector2(lunge_dir.x, lunge_dir.y * player.y_scale_movimento) * move_speed * lunge_mult * slow_m
+			move_and_slide()
+			if atlas != null:
+				anim_elapsed += delta
+				_play_atlas_action("walk", dir8, anim_elapsed, 2.2 * slow_m)
+			if dist <= attack_range + 8.0:
+				if not player.is_invulnerable():
+					GameState.apply_damage(attack_damage, player.global_position)
+					GameState.add_infection(infection_inoculation, player.global_position)
+				reload_reflex_cooldown = GameState.get_balance("reload_reflex", "cooldown_sec", 5.5)
+				state = AIState.COOLDOWN
+				state_timer = GameState.get_balance("reload_reflex", "recovery_sec", 0.55)
+				velocity = Vector2.ZERO
+				queue_redraw()
+			elif state_timer <= 0.0:
+				reload_reflex_cooldown = GameState.get_balance("reload_reflex", "cooldown_sec", 5.5)
+				state = AIState.COOLDOWN
+				state_timer = GameState.get_balance("reload_reflex", "recovery_sec", 0.55)
+				velocity = Vector2.ZERO
+				queue_redraw()
 
 		AIState.WINDUP:
 			velocity = Vector2.ZERO
@@ -502,18 +559,48 @@ func _draw() -> void:
 		draw_arc(Vector2.ZERO, 120.0, 0.0, TAU, 48, Color(1.0, 0.2, 0.3, 0.85), 2.5, true)
 		draw_arc(Vector2.ZERO, rad, 0.0, TAU, 48, Color(1.0, 0.8, 0.3, 0.9), 2.0, true)
 
-	# Real-time Lock-On Reticle + Closing Critical Focus Ring
+	elif state == AIState.RELOAD_TELEGRAPH:
+		draw_arc(Vector2(0, -34), 24.0, 0.0, TAU, 24, Color(1.0, 0.72, 0.2, 0.9), 2.4, true)
+
+	# Cora's Accessible 3-State Lock-On Reticle (shape + motion, not just color!)
 	if is_locked_target:
 		var focus_ratio: float = clampf(GameState.focus_charge / 100.0, 0.0, 1.0)
 		var crit_ready: bool = (focus_ratio >= 0.85 or GameState.laser_crit_ready) and is_in_tactical_range
-		var reticle_col: Color = Color(1.0, 0.88, 0.22, 0.95) if crit_ready else (Color(0.2, 1.0, 0.9, 0.88) if is_in_tactical_range else Color(1.0, 0.58, 0.2, 0.72))
-		var outer_r: float = lerpf(38.0, 21.0, focus_ratio)
-		draw_arc(Vector2(0, -26), 21.0, 0.0, TAU, 32, Color(reticle_col.r, reticle_col.g, reticle_col.b, 0.45), 1.6, true)
-		draw_arc(Vector2(0, -26), outer_r, 0.0, TAU, 32, reticle_col, 2.4 if crit_ready else 1.8, true)
-		draw_line(Vector2(-30, -26), Vector2(-17, -26), reticle_col, 2.0)
-		draw_line(Vector2(17, -26), Vector2(30, -26), reticle_col, 2.0)
-		draw_line(Vector2(0, -54), Vector2(0, -41), reticle_col, 2.0)
-		draw_line(Vector2(0, -11), Vector2(0, 2), reticle_col, 2.0)
+		var center: Vector2 = Vector2(0.0, -26.0)
+		if crit_ready:
+			# State 1 — Foco Crítico: contracted, steady double ring + center dot
+			var c_col := Color(0.28, 0.95, 0.68, 0.98)
+			draw_arc(center, 18.0, 0.0, TAU, 32, c_col, 2.4, true)
+			draw_arc(center, 11.0, 0.0, TAU, 24, Color(1.0, 0.92, 0.35, 0.95), 1.8, true)
+			draw_circle(center, 2.5, c_col)
+			draw_line(center + Vector2(-24, 0), center + Vector2(-13, 0), c_col, 2.2)
+			draw_line(center + Vector2(13, 0), center + Vector2(24, 0), c_col, 2.2)
+			draw_line(center + Vector2(0, -24), center + Vector2(0, -13), c_col, 2.2)
+			draw_line(center + Vector2(0, 13), center + Vector2(0, 24), c_col, 2.2)
+		elif is_in_tactical_range:
+			# State 2 — Raio Efetivo: continuous centered ring, closing with focus
+			var r_col := Color(0.88, 0.94, 0.96, 0.92)
+			var outer_r: float = lerpf(32.0, 20.0, focus_ratio)
+			draw_arc(center, outer_r, 0.0, TAU, 32, r_col, 2.0, true)
+			draw_line(center + Vector2(-outer_r - 6, 0), center + Vector2(-outer_r + 4, 0), r_col, 1.8)
+			draw_line(center + Vector2(outer_r - 4, 0), center + Vector2(outer_r + 6, 0), r_col, 1.8)
+			draw_line(center + Vector2(0, -outer_r - 6), center + Vector2(0, -outer_r + 4), r_col, 1.8)
+			draw_line(center + Vector2(0, outer_r - 4), center + Vector2(0, outer_r + 6), r_col, 1.8)
+		else:
+			# State 3 — Fora do Raio: expanded, segmented (dashed) & oscillating reticle!
+			var t_sec: float = float(Time.get_ticks_msec()) * 0.006
+			var jitter: Vector2 = Vector2(sin(t_sec * 1.7) * 2.8, cos(t_sec * 1.3) * 2.2)
+			var o_center: Vector2 = center + jitter
+			var o_r: float = 34.0 + sin(t_sec * 2.1) * 2.5
+			var o_col := Color(0.95, 0.62, 0.22, 0.88)
+			for seg in range(8):
+				var a0: float = float(seg) * (TAU / 8.0) + t_sec * 0.35
+				var a1: float = a0 + (TAU / 14.0)
+				draw_arc(o_center, o_r, a0, a1, 6, o_col, 2.0, true)
+			draw_line(o_center + Vector2(-o_r - 5, 0), o_center + Vector2(-o_r + 5, 0), o_col, 1.8)
+			draw_line(o_center + Vector2(o_r - 5, 0), o_center + Vector2(o_r + 5, 0), o_col, 1.8)
+			draw_line(o_center + Vector2(0, -o_r - 5), o_center + Vector2(0, -o_r + 5), o_col, 1.8)
+			draw_line(o_center + Vector2(0, o_r - 5), o_center + Vector2(0, o_r + 5), o_col, 1.8)
 
 	if not is_boss and (hp < max_hp or is_locked_target or scanned_marked):
 		var bar_w: float = 44.0

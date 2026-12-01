@@ -283,7 +283,7 @@ func _draw() -> void:
 	draw_circle(Vector2.ZERO, 14.0, Color(0.0, 0.0, 0.0, 0.42))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
-	# Real-time reload bar overhead (PE2 style: cancelable on hit!)
+	# Real-time reload bar overhead (cancelable on hit!)
 	if GameState.is_reloading and GameState.reload_duration > 0.01:
 		var prog: float = clampf(1.0 - (GameState.reload_timer / GameState.reload_duration), 0.0, 1.0)
 		var bw: float = 48.0
@@ -292,15 +292,4 @@ func _draw() -> void:
 		draw_rect(Rect2(tl, Vector2(bw, bh)), Color(0.05, 0.08, 0.12, 0.92))
 		draw_rect(Rect2(tl, Vector2(bw * prog, bh)), Color(0.25, 0.92, 1.0, 0.98))
 		draw_rect(Rect2(tl, Vector2(bw, bh)), Color(0.85, 0.96, 1.0, 0.8), false, 1.0)
-
-	# Subtle real-time optimal range & point-blank ring during active combat
-	var has_enemies: bool = not get_tree().get_nodes_in_group("enemies").is_empty()
-	if has_enemies:
-		var r: float = GameState.get_current_range_px()
-		var base_col: Color = Color(0.15, 0.92, 0.96, 1.0)
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.0, y_scale_movimento))
-		draw_arc(Vector2.ZERO, r, 0.0, TAU, 64, Color(base_col.r, base_col.g, base_col.b, 0.22), 1.3, true)
-		if GameState.get_equipped_weapon().fire_pattern == "spread":
-			draw_arc(Vector2.ZERO, 68.0, 0.0, TAU, 36, Color(1.0, 0.72, 0.22, 0.25), 1.1, true)
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 

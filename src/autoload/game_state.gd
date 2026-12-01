@@ -210,14 +210,14 @@ func reset_run() -> void:
 	veggie_slow_timer = 0.0
 	_infection_drain_accum = 0.0
 	ammo_by_type = {
-		"9mm_pb": 120,
-		"9mm_hydra": 36,
-		"9mm_spartan": 24,
-		"12g_buckshot": 24,
-		"12g_firefly": 12,
-		"12g_rslug": 10,
-		"556_nato": 90,
-		"556_ap": 32,
+		"9mm_pb": int(round(get_balance("prologue_ammo", "start_9mm_pb", 15.0))),
+		"9mm_hydra": int(round(get_balance("prologue_ammo", "start_9mm_hydra", 6.0))),
+		"9mm_spartan": int(round(get_balance("prologue_ammo", "start_9mm_spartan", 0.0))),
+		"12g_buckshot": int(round(get_balance("prologue_ammo", "start_12g_buckshot", 6.0))),
+		"12g_firefly": int(round(get_balance("prologue_ammo", "start_12g_firefly", 0.0))),
+		"12g_rslug": int(round(get_balance("prologue_ammo", "start_12g_rslug", 0.0))),
+		"556_nato": int(round(get_balance("prologue_ammo", "start_556_nato", 0.0))),
+		"556_ap": int(round(get_balance("prologue_ammo", "start_556_ap", 0.0))),
 	}
 	_sync_caliber_totals_from_types()
 	bestiary_kills = {}
@@ -869,11 +869,35 @@ func spend_bp_upgrade(stat_type: String) -> String:
 func get_current_range_px() -> float:
 	var w: WeaponData = get_equipped_weapon()
 	var base_range: float = w.range_px
-	var ammo_info: Dictionary = BioDatabase.get_ammo_info(w.loaded_ammo_type)
-	base_range *= float(ammo_info.get("range_mult", 1.0))
-	if w.attachment_id == "laser_sight":
+	if not w.is_melee:
+		var ammo_info: Dictionary = BioDatabase.get_ammo_info(w.loaded_ammo_type)
+		base_range *= float(ammo_info.get("range_mult", 1.0))
+	if w.supports_attachment and w.attachment_id == "laser_sight":
 		base_range *= 1.12
 	return base_range
+
+
+func compute_hit_chance(w: WeaponData, dist_px: float) -> float:
+	if w == null:
+		return 0.9
+	var eff_r: float = maxf(1.0, get_current_range_px())
+	if w.is_melee:
+		return 1.0 if dist_px <= eff_r + 14.0 else 0.0
+	var cls: String = get_weapon_class_key(w)
+	var base_in: float = get_balance("accuracy", "in_range_" + cls, 0.92)
+	var min_nov: float = get_balance("accuracy", "out_novice_" + cls, 0.35)
+	var min_exp: float = get_balance("accuracy", "out_expert_" + cls, 0.72)
+	var max_mult: float = maxf(1.2, get_balance("accuracy", "falloff_max_mult", 2.0))
+	var focus_bonus: float = get_balance("accuracy", "focus_crit_bonus", 0.12) if (focus_charge >= 85.0 or laser_crit_ready) else 0.0
+	var fam: float = get_weapon_familiarity(w)
+	var in_chance: float = clampf(base_in + focus_bonus, 0.0, 1.0)
+	if dist_px <= eff_r:
+		return in_chance
+	# Smooth progressive accuracy drop from 1x to 2x effective radius (Cora's curve, no abrupt cliff)
+	var t: float = clampf((dist_px - eff_r) / maxf(1.0, eff_r * (max_mult - 1.0)), 0.0, 1.0)
+	var smooth_t: float = t * t * (3.0 - 2.0 * t)
+	var out_floor: float = clampf(lerpf(min_nov, min_exp, fam) + focus_bonus * 0.5, 0.1, 0.96)
+	return clampf(lerpf(in_chance, out_floor, smooth_t), 0.1, 1.0)
 
 
 func get_total_attack() -> int:
