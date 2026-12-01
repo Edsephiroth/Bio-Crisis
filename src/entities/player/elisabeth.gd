@@ -11,6 +11,7 @@ extends CharacterBody2D
 
 var atlas: CharacterAtlas = null
 var knife_atlas: CharacterAtlas = null
+var pistol_atlas: CharacterAtlas = null
 var fallback_walk_tex: Texture2D = null
 var char_scale: float = 0.48
 var fallback_scale: float = 0.76
@@ -21,16 +22,28 @@ var dir8: int = 0
 var anim_elapsed: float = 0.0
 var last_step_half: int = -1
 var idle_timer: float = 0.0
+var _step_sfx_cooldown: float = 0.0
+
+# Typematic key-repeat debounce grace (bridges browser/OS 30Hz keyup+keydown repeat micro-gaps!)
+const KEY_HOLD_GRACE: float = 0.095
+var _hold_left: float = 0.0
+var _hold_right: float = 0.0
+var _hold_up: float = 0.0
+var _hold_down: float = 0.0
+var _hold_run: float = 0.0
 
 var action_anim: String = ""
 var action_anim_elapsed: float = 0.0
 var action_anim_speed: float = 1.0
 var pending_melee_payload: Dictionary = {}
 var melee_impact_fired: bool = false
+var pending_ranged_payload: Dictionary = {}
+var ranged_shot_fired: bool = false
 var pending_door_payload: Dictionary = {}
 var _joy_running: bool = false
 var _fever_pulse: float = 0.0
 signal melee_impact_frame(payload: Dictionary)
+signal ranged_shot_frame(payload: Dictionary)
 signal open_door_finished(payload: Dictionary)
 
 var dash_timer: float = 0.0
@@ -65,6 +78,8 @@ func start_auto_walk(target_pos: Vector2, duration: float = 1.1) -> void:
 	action_anim = ""
 	pending_melee_payload = {}
 	melee_impact_fired = false
+	pending_ranged_payload = {}
+	ranged_shot_fired = false
 	pending_door_payload = {}
 	var d: Vector2 = target_pos - global_position
 	if d.length_squared() > 1.0:
@@ -79,6 +94,12 @@ func play_action_anim(act: String, speed_mult: float = 1.0) -> void:
 		return
 	if action_anim == "open_door" and act != "death":
 		return
+	# Flush any pending shot/melee before replacing action
+	if action_anim == "shoot" and not ranged_shot_fired and not pending_ranged_payload.is_empty():
+		ranged_shot_fired = true
+		var rp: Dictionary = pending_ranged_payload
+		pending_ranged_payload = {}
+		ranged_shot_frame.emit(rp)
 	var target_atlas: CharacterAtlas = _pick_atlas_for_action(act, dir8)
 	if target_atlas == null:
 		return
@@ -91,6 +112,9 @@ func play_action_anim(act: String, speed_mult: float = 1.0) -> void:
 	if act != "attack":
 		pending_melee_payload = {}
 		melee_impact_fired = false
+	if act != "shoot":
+		pending_ranged_payload = {}
+		ranged_shot_fired = false
 
 
 func start_open_door(door_dir: Vector2, payload: Dictionary, speed_mult: float = 1.55) -> void:
@@ -104,6 +128,8 @@ func start_open_door(door_dir: Vector2, payload: Dictionary, speed_mult: float =
 	recoil_velocity = Vector2.ZERO
 	pending_melee_payload = {}
 	melee_impact_fired = false
+	pending_ranged_payload = {}
+	ranged_shot_fired = false
 	var target_atlas: CharacterAtlas = _pick_atlas_for_action("open_door", dir8)
 	if target_atlas == null or str(target_atlas.resolve_8dir("open_door", dir8).get("anim", "")) == "":
 		open_door_finished.emit(payload)
@@ -121,7 +147,6 @@ func start_melee_attack(payload: Dictionary, speed_mult: float = 1.10) -> void:
 	melee_impact_fired = false
 	var target_atlas: CharacterAtlas = _pick_atlas_for_action("attack", dir8)
 	if target_atlas == null or str(target_atlas.resolve_8dir("attack", dir8).get("anim", "")) == "":
-		# Fallback for characters without attack animation: emit impact immediately
 		melee_impact_fired = true
 		melee_impact_frame.emit(payload)
 		pending_melee_payload = {}
@@ -129,6 +154,23 @@ func start_melee_attack(payload: Dictionary, speed_mult: float = 1.10) -> void:
 	action_anim = "attack"
 	action_anim_elapsed = 0.0
 	action_anim_speed = maxf(0.5, speed_mult)
+
+
+func start_ranged_shot(shot_dir: Vector2, payload: Dictionary, speed_mult: float = 1.0) -> void:
+	if action_anim == "open_door" or (action_anim == "death" and GameState.is_game_over):
+		return
+	if shot_dir.length_squared() > 0.01:
+		facing_dir = shot_dir.normalized()
+		dir8 = _vec_to_dir8(facing_dir)
+	var target_atlas: CharacterAtlas = _pick_atlas_for_action("shoot", dir8)
+	if target_atlas == null or str(target_atlas.resolve_8dir("shoot", dir8).get("anim", "")) == "":
+		ranged_shot_frame.emit(payload)
+		return
+	pending_ranged_payload = payload
+	ranged_shot_fired = false
+	action_anim = "shoot"
+	action_anim_elapsed = 0.0
+	action_anim_speed = maxf(0.6, speed_mult)
 
 
 func _ready() -> void:
@@ -145,7 +187,6 @@ func _ready() -> void:
 func _on_player_hit_flinch() -> void:
 	if GameState.is_game_over or GameState.hp <= 0 or is_invulnerable():
 		return
-	# Only physical/impact damage triggers Damage flinch (never Manna bacterial drain or poison)
 	if action_anim != "death":
 		play_action_anim("damage", 1.85)
 
@@ -154,6 +195,8 @@ func _on_player_stats_changed() -> void:
 	if GameState.is_game_over or GameState.hp <= 0:
 		if action_anim != "death":
 			play_action_anim("death", 1.0)
+	elif not auto_walk_active and action_anim == "" and velocity.length_squared() < 4.0:
+		_render_pose("idle", dir8, idle_timer, true)
 	queue_redraw()
 
 
@@ -162,6 +205,7 @@ func apply_active_character() -> void:
 	var atlas_id: String = str(ch.get("atlas_id", "elisabeth"))
 	atlas = CharacterAtlas.get_atlas(atlas_id)
 	knife_atlas = CharacterAtlas.get_atlas("elisabeth_knife") if atlas_id == "elisabeth" else null
+	pistol_atlas = CharacterAtlas.get_atlas("elisabeth_9mm") if atlas_id == "elisabeth" else null
 	char_scale = float(ch.get("scale", 0.48))
 	fallback_scale = float(ch.get("fallback_scale", 0.76))
 	var fb_path: String = str(ch.get("fallback_walk", ""))
@@ -169,6 +213,8 @@ func apply_active_character() -> void:
 	anim_elapsed = 0.0
 	action_anim = ""
 	pending_door_payload = {}
+	pending_ranged_payload = {}
+	ranged_shot_fired = false
 	_render_pose("idle", dir8, 0.0, true)
 
 
@@ -228,6 +274,59 @@ func _on_tactical_changed(_active: bool, _mode_type: String) -> void:
 	queue_redraw()
 
 
+func _input(event: InputEvent) -> void:
+	# Bridge browser/OS typematic key-repeat micro-gaps: refresh hold timer on every key press (including echo=true!)
+	if event is InputEventKey:
+		var kev: InputEventKey = event as InputEventKey
+		if kev.pressed:
+			if event.is_action("move_left"):
+				_hold_left = KEY_HOLD_GRACE
+				if not kev.echo:
+					_hold_right = 0.0
+			if event.is_action("move_right"):
+				_hold_right = KEY_HOLD_GRACE
+				if not kev.echo:
+					_hold_left = 0.0
+			if event.is_action("move_up"):
+				_hold_up = KEY_HOLD_GRACE
+				if not kev.echo:
+					_hold_down = 0.0
+			if event.is_action("move_down"):
+				_hold_down = KEY_HOLD_GRACE
+				if not kev.echo:
+					_hold_up = 0.0
+			if event.is_action("run"):
+				_hold_run = KEY_HOLD_GRACE
+
+
+func _get_debounced_keyboard_vector(delta: float) -> Vector2:
+	if Input.is_action_pressed("move_left"):
+		_hold_left = KEY_HOLD_GRACE
+	else:
+		_hold_left = maxf(0.0, _hold_left - delta)
+	if Input.is_action_pressed("move_right"):
+		_hold_right = KEY_HOLD_GRACE
+	else:
+		_hold_right = maxf(0.0, _hold_right - delta)
+	if Input.is_action_pressed("move_up"):
+		_hold_up = KEY_HOLD_GRACE
+	else:
+		_hold_up = maxf(0.0, _hold_up - delta)
+	if Input.is_action_pressed("move_down"):
+		_hold_down = KEY_HOLD_GRACE
+	else:
+		_hold_down = maxf(0.0, _hold_down - delta)
+	if Input.is_action_pressed("run"):
+		_hold_run = KEY_HOLD_GRACE
+	else:
+		_hold_run = maxf(0.0, _hold_run - delta)
+
+	var kx: float = (1.0 if _hold_right > 0.0 else 0.0) - (1.0 if _hold_left > 0.0 else 0.0)
+	var ky: float = (1.0 if _hold_down > 0.0 else 0.0) - (1.0 if _hold_up > 0.0 else 0.0)
+	var kv := Vector2(kx, ky)
+	return kv.normalized() if kv.length_squared() > 1.0 else kv
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if auto_walk_active:
 		return
@@ -255,17 +354,17 @@ func _process(delta: float) -> void:
 
 
 func _pick_atlas_for_action(action: String, d8: int) -> CharacterAtlas:
-	var use_knife: bool = false
-	if knife_atlas != null:
-		var w: WeaponData = GameState.get_equipped_weapon()
-		if action == "attack" or (w != null and w.is_melee):
-			use_knife = true
-	if use_knife:
+	var w: WeaponData = GameState.get_equipped_weapon()
+	if knife_atlas != null and (action == "attack" or (w != null and w.is_melee)):
 		var kres: Dictionary = knife_atlas.resolve_8dir(action, d8)
 		var kanim: String = str(kres.get("anim", ""))
-		# Never pick knife_atlas for 'run' if it fell back to a 'walk_' animation while basic atlas has true 'run_'!
 		if kanim != "" and not (action == "run" and not kanim.begins_with("run_")):
 			return knife_atlas
+	if pistol_atlas != null and (action == "shoot" or (w != null and w.id == "tactical_9mm")):
+		var pres: Dictionary = pistol_atlas.resolve_8dir(action, d8)
+		var panim: String = str(pres.get("anim", ""))
+		if panim != "" and not (action == "run" and not panim.begins_with("run_")):
+			return pistol_atlas
 	return atlas
 
 
@@ -274,7 +373,6 @@ func _render_pose(action: String, d8: int, elapsed: float, is_idle: bool, speed_
 	var resolved: Dictionary = active_atlas.resolve_8dir(action, d8) if active_atlas != null else {"anim": "", "flip_h": false}
 	var anim_name: String = str(resolved.get("anim", ""))
 	if active_atlas != null and anim_name == "" and action == "idle" and atlas != null:
-		# Fallback to walk frame 0 if a character has no dedicated idle animation
 		active_atlas = atlas
 		resolved = active_atlas.resolve_8dir("walk", d8)
 		anim_name = str(resolved.get("anim", ""))
@@ -308,6 +406,9 @@ func _render_pose(action: String, d8: int, elapsed: float, is_idle: bool, speed_
 
 
 func _physics_process(delta: float) -> void:
+	if _step_sfx_cooldown > 0.0:
+		_step_sfx_cooldown = maxf(0.0, _step_sfx_cooldown - delta)
+
 	if auto_walk_active:
 		auto_walk_timer += delta
 		var t: float = clampf(auto_walk_timer / auto_walk_duration, 0.0, 1.0)
@@ -352,8 +453,9 @@ func _physics_process(delta: float) -> void:
 		velocity = recoil_velocity
 		move_and_slide()
 		recoil_velocity = recoil_velocity.move_toward(Vector2.ZERO, 920.0 * delta)
-		_render_pose("idle", dir8, idle_timer, true)
-		if recoil_lock_timer > 0.0:
+		if action_anim == "":
+			_render_pose("idle", dir8, idle_timer, true)
+		if recoil_lock_timer > 0.0 and action_anim == "":
 			return
 
 	if dash_timer > 0.0:
@@ -365,59 +467,88 @@ func _physics_process(delta: float) -> void:
 		flashlight.position = Vector2(0, -18) + dash_dir * 34.0
 		return
 
-	# Lock movement during 'attack', 'damage', 'collect', 'scare', and 'open_door' (invulnerable while opening door!)
-	if action_anim == "attack" or action_anim == "damage" or action_anim == "collect" or action_anim == "scare" or action_anim == "open_door":
-		velocity = Vector2.ZERO
-		action_anim_elapsed += delta
+	# Always tick debounced keyboard state so holding keys across action_anim stays smooth
+	var kb_vec: Vector2 = _get_debounced_keyboard_vector(delta)
+
+	# Lock movement during 'attack', 'shoot' (aim+recoil frames 0..11), 'damage', 'collect', 'scare', and 'open_door'!
+	if action_anim == "attack" or action_anim == "shoot" or action_anim == "damage" or action_anim == "collect" or action_anim == "scare" or action_anim == "open_door":
 		var act_atlas: CharacterAtlas = _pick_atlas_for_action(action_anim, dir8)
 		var act_res: Dictionary = act_atlas.resolve_8dir(action_anim, dir8) if act_atlas != null else {"anim": ""}
 		var act_anim_name: String = str(act_res.get("anim", ""))
-		_render_pose(action_anim, dir8, action_anim_elapsed, false, action_anim_speed)
-		if act_atlas == null or act_anim_name == "":
-			var finished_act: String = action_anim
-			action_anim = ""
-			if finished_act == "attack" and not melee_impact_fired and not pending_melee_payload.is_empty():
-				melee_impact_fired = true
-				melee_impact_frame.emit(pending_melee_payload)
-				pending_melee_payload = {}
-			elif finished_act == "open_door" and not pending_door_payload.is_empty():
-				var dp: Dictionary = pending_door_payload
-				pending_door_payload = {}
-				open_door_finished.emit(dp)
-		else:
-			var cur_fidx: int = act_atlas.get_frame_index(act_anim_name, action_anim_elapsed, action_anim_speed)
-			if action_anim == "attack" and not melee_impact_fired and not pending_melee_payload.is_empty():
-				var hit_f: int = 13
-				if act_anim_name.find("lateral") >= 0:
-					hit_f = 14
-				elif act_anim_name.find("cima") >= 0:
-					hit_f = 16
-				if cur_fidx >= hit_f:
-					melee_impact_fired = true
-					melee_impact_frame.emit(pending_melee_payload)
-					pending_melee_payload = {}
-			var done: bool = act_atlas.is_one_shot_finished(act_anim_name, action_anim_elapsed, action_anim_speed)
-			if action_anim == "damage" and cur_fidx >= 18:
-				done = true
-			elif action_anim == "collect" and cur_fidx >= 26:
-				done = true
-			elif action_anim == "open_door" and cur_fidx >= 27:
-				done = true
-			if done:
-				var finished_act2: String = action_anim
-				action_anim = ""
-				if finished_act2 == "attack" and not melee_impact_fired and not pending_melee_payload.is_empty():
-					melee_impact_fired = true
-					melee_impact_frame.emit(pending_melee_payload)
-					pending_melee_payload = {}
-				elif finished_act2 == "open_door" and not pending_door_payload.is_empty():
-					var dp2: Dictionary = pending_door_payload
-					pending_door_payload = {}
-					open_door_finished.emit(dp2)
-		flashlight.position = Vector2(0, -18) + facing_dir * 34.0
-		return
+		action_anim_elapsed += delta
+		var cur_fidx: int = act_atlas.get_frame_index(act_anim_name, action_anim_elapsed, action_anim_speed) if (act_atlas != null and act_anim_name != "") else 999
 
-	var input_vec: Vector2 = Input.get_vector("move_left", "move_right", "move_up", "move_down")
+		# Allow crisp movement cancel after 9mm shot recoil recovery (frame >= 12), while letting smoke finish if standing still!
+		var wants_move_after_shot: bool = (action_anim == "shoot" and ranged_shot_fired and cur_fidx >= 12 and (kb_vec.length() > 0.14 or GameState.virtual_move_vector.length() > 0.14))
+		if not wants_move_after_shot:
+			velocity = Vector2.ZERO
+			_render_pose(action_anim, dir8, action_anim_elapsed, false, action_anim_speed)
+			if act_atlas == null or act_anim_name == "":
+				var finished_act: String = action_anim
+				action_anim = ""
+				if finished_act == "attack" and not melee_impact_fired and not pending_melee_payload.is_empty():
+					melee_impact_fired = true
+					var mp: Dictionary = pending_melee_payload
+					pending_melee_payload = {}
+					melee_impact_frame.emit(mp)
+				elif finished_act == "shoot" and not ranged_shot_fired and not pending_ranged_payload.is_empty():
+					ranged_shot_fired = true
+					var rp: Dictionary = pending_ranged_payload
+					pending_ranged_payload = {}
+					ranged_shot_frame.emit(rp)
+				elif finished_act == "open_door" and not pending_door_payload.is_empty():
+					var dp: Dictionary = pending_door_payload
+					pending_door_payload = {}
+					open_door_finished.emit(dp)
+			else:
+				if action_anim == "attack" and not melee_impact_fired and not pending_melee_payload.is_empty():
+					var hit_f: int = 13
+					if act_anim_name.find("lateral") >= 0:
+						hit_f = 14
+					elif act_anim_name.find("cima") >= 0:
+						hit_f = 16
+					if cur_fidx >= hit_f:
+						melee_impact_fired = true
+						var mp2: Dictionary = pending_melee_payload
+						pending_melee_payload = {}
+						melee_impact_frame.emit(mp2)
+				elif action_anim == "shoot" and not ranged_shot_fired and not pending_ranged_payload.is_empty():
+					# Frame 4 in trimmed 4..21 clip == original f8 exact yellow muzzle-flash frame!
+					if cur_fidx >= 4:
+						ranged_shot_fired = true
+						var rp2: Dictionary = pending_ranged_payload
+						pending_ranged_payload = {}
+						ranged_shot_frame.emit(rp2)
+				var done: bool = act_atlas.is_one_shot_finished(act_anim_name, action_anim_elapsed, action_anim_speed)
+				if action_anim == "damage" and cur_fidx >= 18:
+					done = true
+				elif action_anim == "collect" and cur_fidx >= 26:
+					done = true
+				elif action_anim == "open_door" and cur_fidx >= 27:
+					done = true
+				if done:
+					var finished_act2: String = action_anim
+					action_anim = ""
+					if finished_act2 == "attack" and not melee_impact_fired and not pending_melee_payload.is_empty():
+						melee_impact_fired = true
+						var mp3: Dictionary = pending_melee_payload
+						pending_melee_payload = {}
+						melee_impact_frame.emit(mp3)
+					elif finished_act2 == "shoot" and not ranged_shot_fired and not pending_ranged_payload.is_empty():
+						ranged_shot_fired = true
+						var rp3: Dictionary = pending_ranged_payload
+						pending_ranged_payload = {}
+						ranged_shot_frame.emit(rp3)
+					elif finished_act2 == "open_door" and not pending_door_payload.is_empty():
+						var dp2: Dictionary = pending_door_payload
+						pending_door_payload = {}
+						open_door_finished.emit(dp2)
+			flashlight.position = Vector2(0, -18) + facing_dir * 34.0
+			return
+		else:
+			action_anim = ""
+
+	var input_vec: Vector2 = kb_vec
 	var using_joy: bool = false
 	if input_vec.length() < 0.08 and GameState.virtual_move_vector.length() > 0.08:
 		input_vec = GameState.virtual_move_vector
@@ -435,7 +566,7 @@ func _physics_process(delta: float) -> void:
 			is_running = _joy_running
 		else:
 			_joy_running = false
-			is_running = Input.is_action_pressed("run")
+			is_running = _hold_run > 0.0
 	else:
 		_joy_running = false
 
@@ -481,8 +612,9 @@ func _physics_process(delta: float) -> void:
 
 		var step_rate: float = (3.8 if is_running else 2.6) * anim_speed
 		var step_tick: int = int(anim_elapsed * step_rate)
-		if step_tick != last_step_half:
+		if step_tick != last_step_half and _step_sfx_cooldown <= 0.0:
 			last_step_half = step_tick
+			_step_sfx_cooldown = 0.24 if is_running else 0.34
 			AudioManager.play_sfx("step", -11.0, 0.14)
 	else:
 		idle_timer += delta

@@ -79,6 +79,10 @@ func _ready() -> void:
 	_create_unified_bat_heat_strip()
 	_create_realtime_action_buttons()
 
+	for b in [btn_tactical, btn_fire, btn_energy, btn_heal, btn_haste, btn_cancel, btn_switch_weapon, btn_mute, btn_fullscreen, btn_menu, btn_interact, btn_dash, btn_reload, btn_boss_part, btn_detox, btn_rt_fire, btn_attachment, btn_ammo_cycle]:
+		if b != null:
+			(b as Control).focus_mode = Control.FOCUS_NONE
+
 	# Keep belt quick panel clean (only Bio Crisis native belt/survival actions)
 	btn_fire.visible = false
 	btn_energy.visible = false

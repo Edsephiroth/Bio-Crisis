@@ -59,6 +59,7 @@ func _ready() -> void:
 
 	player.apply_active_character()
 	player.melee_impact_frame.connect(_on_player_melee_impact)
+	player.ranged_shot_frame.connect(_on_player_ranged_shot_frame)
 	player.open_door_finished.connect(_on_player_open_door_finished)
 
 	bg_sprite = Sprite2D.new()
@@ -962,13 +963,14 @@ func _find_hazard_near_point(world_pos: Vector2, pick_radius: float) -> Dictiona
 	return best
 
 
-func shoot_hazard(hz: Dictionary) -> void:
+func shoot_hazard(hz: Dictionary, _from_anim: bool = false) -> void:
 	if hz.is_empty() or bool(hz.get("triggered", false)):
 		return
 	if GameState.is_reloading:
-		EventBus.toast_message.emit("Aguarde a recarga terminar (%.1fs)!" % GameState.reload_timer, Color(1.0, 0.75, 0.3))
+		if not _from_anim:
+			EventBus.toast_message.emit("Aguarde a recarga terminar (%.1fs)!" % GameState.reload_timer, Color(1.0, 0.75, 0.3))
 		return
-	if GameState.weapon_cooldown > 0.02:
+	if not _from_anim and GameState.weapon_cooldown > 0.02:
 		return
 
 	var weapon: WeaponData = GameState.get_equipped_weapon()
@@ -982,12 +984,22 @@ func shoot_hazard(hz: Dictionary) -> void:
 		EventBus.toast_message.emit("Use uma arma de fogo para detonar %s à distância!" % str(hz.get("label", "o perigo")), Color(1.0, 0.78, 0.3))
 		return
 	if weapon.mag_current <= 0:
-		GameState.reload_equipped_weapon(false)
+		if not _from_anim:
+			GameState.reload_equipped_weapon(false)
+		return
+
+	if not _from_anim and weapon.id == "tactical_9mm" and player.pistol_atlas != null:
+		if player.action_anim == "shoot" and not player.ranged_shot_fired:
+			return
+		GameState.start_weapon_cooldown(weapon)
+		var shoot_spd: float = lerpf(1.0, 1.35, GameState.get_weapon_familiarity(weapon))
+		player.start_ranged_shot(shot_dir, {"kind": "hazard", "hazard": hz}, shoot_spd)
 		return
 
 	# Consume 1 bullet to trigger the hazard
 	GameState.consume_mag_ammo(1)
-	GameState.start_weapon_cooldown(weapon)
+	if not _from_anim:
+		GameState.start_weapon_cooldown(weapon)
 	hz["triggered"] = true
 
 	var kind: String = str(hz.get("kind", "gas_cylinder"))
@@ -1311,13 +1323,28 @@ func _on_player_melee_impact(payload: Dictionary) -> void:
 	fx_layer.queue_redraw()
 
 
-func execute_weapon_attack_on(target: EnemyBase) -> void:
+func _on_player_ranged_shot_frame(payload: Dictionary) -> void:
+	var kind: String = str(payload.get("kind", "enemy"))
+	if kind == "hazard":
+		var hz: Dictionary = payload.get("hazard", {}) as Dictionary
+		shoot_hazard(hz, true)
+	else:
+		var t_var: Variant = payload.get("target")
+		var target: EnemyBase = (t_var as EnemyBase) if is_instance_valid(t_var) else null
+		if target == null or target.hp <= 0:
+			target = get_nearest_enemy_in_range()
+		if target != null:
+			execute_weapon_attack_on(target, true)
+
+
+func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false) -> void:
 	if target == null or not is_instance_valid(target) or target.hp <= 0:
 		return
 	if GameState.is_reloading:
-		EventBus.toast_message.emit("Aguarde a recarga terminar (%.1fs)!" % GameState.reload_timer, Color(1.0, 0.75, 0.3))
+		if not _from_anim:
+			EventBus.toast_message.emit("Aguarde a recarga terminar (%.1fs)!" % GameState.reload_timer, Color(1.0, 0.75, 0.3))
 		return
-	if GameState.weapon_cooldown > 0.02:
+	if not _from_anim and GameState.weapon_cooldown > 0.02:
 		return
 
 	var dist: float = GameState.get_perspective_distance(player.global_position, target.global_position, player.y_scale_movimento)
@@ -1351,13 +1378,22 @@ func execute_weapon_attack_on(target: EnemyBase) -> void:
 
 	if true:
 		if weapon.mag_current <= 0:
-			GameState.reload_equipped_weapon(false)
+			if not _from_anim:
+				GameState.reload_equipped_weapon(false)
+			return
+		if not _from_anim and weapon.id == "tactical_9mm" and player.pistol_atlas != null:
+			if player.action_anim == "shoot" and not player.ranged_shot_fired:
+				return
+			GameState.start_weapon_cooldown(weapon)
+			var shoot_spd: float = lerpf(1.0, 1.35, GameState.get_weapon_familiarity(weapon))
+			player.start_ranged_shot(shot_dir, {"kind": "enemy", "target": target}, shoot_spd)
 			return
 		var shots: int = GameState.consume_mag_ammo(weapon.rate_of_fire)
 		if GameState.darkness_timer > 0.0 and randf() < 0.35:
 			EventBus.weapon_fired.emit(player.global_position + Vector2(0, -24), target.global_position + Vector2(24, -40), false)
 			EventBus.floating_text_requested.emit("ERROU (DARKNESS)!", target.global_position + Vector2(0, -56), Color(0.65, 0.55, 0.9))
-			GameState.start_weapon_cooldown(weapon)
+			if not _from_anim:
+				GameState.start_weapon_cooldown(weapon)
 			return
 
 		var ammo_info: Dictionary = BioDatabase.get_ammo_info(weapon.loaded_ammo_type)
