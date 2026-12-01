@@ -386,7 +386,7 @@ func _physics_process(delta: float) -> void:
 
 
 func is_chilled() -> bool:
-	return frost_timer > 0.0 or GameState.slow_timer > 0.0
+	return frost_timer > 0.0
 
 
 func apply_weapon_perks(perks: PackedStringArray) -> void:

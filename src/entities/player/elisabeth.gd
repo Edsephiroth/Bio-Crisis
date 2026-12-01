@@ -261,7 +261,7 @@ func _physics_process(delta: float) -> void:
 	if raw_len > 0.1:
 		facing_dir = input_vec.normalized()
 		dir8 = _vec_to_dir8(facing_dir)
-		var anim_speed: float = (1.25 if GameState.haste_timer > 0.0 else 1.0)
+		var anim_speed: float = 0.85 if GameState.infection >= 70.0 else 1.0
 		anim_elapsed += delta
 		_render_pose("run" if is_running else "walk", dir8, anim_elapsed, false, anim_speed)
 
