@@ -27,9 +27,11 @@ var action_anim_elapsed: float = 0.0
 var action_anim_speed: float = 1.0
 var pending_melee_payload: Dictionary = {}
 var melee_impact_fired: bool = false
+var pending_door_payload: Dictionary = {}
 var _joy_running: bool = false
 var _fever_pulse: float = 0.0
 signal melee_impact_frame(payload: Dictionary)
+signal open_door_finished(payload: Dictionary)
 
 var dash_timer: float = 0.0
 var dash_dir: Vector2 = Vector2.DOWN
@@ -63,6 +65,7 @@ func start_auto_walk(target_pos: Vector2, duration: float = 1.1) -> void:
 	action_anim = ""
 	pending_melee_payload = {}
 	melee_impact_fired = false
+	pending_door_payload = {}
 	var d: Vector2 = target_pos - global_position
 	if d.length_squared() > 1.0:
 		facing_dir = d.normalized()
@@ -73,6 +76,8 @@ func play_action_anim(act: String, speed_mult: float = 1.0) -> void:
 	if act == "":
 		return
 	if action_anim == "death" and GameState.is_game_over:
+		return
+	if action_anim == "open_door" and act != "death":
 		return
 	var target_atlas: CharacterAtlas = _pick_atlas_for_action(act, dir8)
 	if target_atlas == null:
@@ -88,8 +93,29 @@ func play_action_anim(act: String, speed_mult: float = 1.0) -> void:
 		melee_impact_fired = false
 
 
+func start_open_door(door_dir: Vector2, payload: Dictionary, speed_mult: float = 1.55) -> void:
+	if action_anim == "open_door" or (action_anim == "death" and GameState.is_game_over):
+		return
+	if door_dir.length_squared() > 0.01:
+		facing_dir = door_dir.normalized()
+		dir8 = _vec_to_dir8(facing_dir)
+	dash_timer = 0.0
+	recoil_lock_timer = 0.0
+	recoil_velocity = Vector2.ZERO
+	pending_melee_payload = {}
+	melee_impact_fired = false
+	var target_atlas: CharacterAtlas = _pick_atlas_for_action("open_door", dir8)
+	if target_atlas == null or str(target_atlas.resolve_8dir("open_door", dir8).get("anim", "")) == "":
+		open_door_finished.emit(payload)
+		return
+	pending_door_payload = payload
+	action_anim = "open_door"
+	action_anim_elapsed = 0.0
+	action_anim_speed = maxf(0.5, speed_mult)
+
+
 func start_melee_attack(payload: Dictionary, speed_mult: float = 1.10) -> void:
-	if action_anim == "death" and GameState.is_game_over:
+	if action_anim == "open_door" or (action_anim == "death" and GameState.is_game_over):
 		return
 	pending_melee_payload = payload
 	melee_impact_fired = false
@@ -117,7 +143,7 @@ func _ready() -> void:
 
 
 func _on_player_hit_flinch() -> void:
-	if GameState.is_game_over or GameState.hp <= 0:
+	if GameState.is_game_over or GameState.hp <= 0 or is_invulnerable():
 		return
 	# Only physical/impact damage triggers Damage flinch (never Manna bacterial drain or poison)
 	if action_anim != "death":
@@ -142,11 +168,12 @@ func apply_active_character() -> void:
 	fallback_walk_tex = (load(fb_path) as Texture2D) if fb_path != "" else null
 	anim_elapsed = 0.0
 	action_anim = ""
+	pending_door_payload = {}
 	_render_pose("idle", dir8, 0.0, true)
 
 
 func is_invulnerable() -> bool:
-	return dash_timer > 0.0 or auto_walk_active
+	return dash_timer > 0.0 or auto_walk_active or action_anim == "open_door"
 
 
 func apply_recoil(shot_dir: Vector2, push_speed: float, recovery_time: float) -> void:
@@ -180,7 +207,7 @@ func _vec_to_dir8(v: Vector2) -> int:
 
 
 func trigger_dash() -> void:
-	if auto_walk_active or GameState.is_world_paused() or dash_cooldown > 0.0 or dash_timer > 0.0:
+	if auto_walk_active or action_anim == "open_door" or GameState.is_world_paused() or dash_cooldown > 0.0 or dash_timer > 0.0:
 		return
 	var input_vec: Vector2 = Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	if input_vec.length() < 0.05 and GameState.virtual_move_vector.length() > 0.05:
@@ -338,8 +365,8 @@ func _physics_process(delta: float) -> void:
 		flashlight.position = Vector2(0, -18) + dash_dir * 34.0
 		return
 
-	# Lock movement during 'attack', 'damage', 'collect', and 'scare' so they play cleanly without moonwalk or direction cancel!
-	if action_anim == "attack" or action_anim == "damage" or action_anim == "collect" or action_anim == "scare":
+	# Lock movement during 'attack', 'damage', 'collect', 'scare', and 'open_door' (invulnerable while opening door!)
+	if action_anim == "attack" or action_anim == "damage" or action_anim == "collect" or action_anim == "scare" or action_anim == "open_door":
 		velocity = Vector2.ZERO
 		action_anim_elapsed += delta
 		var act_atlas: CharacterAtlas = _pick_atlas_for_action(action_anim, dir8)
@@ -347,11 +374,16 @@ func _physics_process(delta: float) -> void:
 		var act_anim_name: String = str(act_res.get("anim", ""))
 		_render_pose(action_anim, dir8, action_anim_elapsed, false, action_anim_speed)
 		if act_atlas == null or act_anim_name == "":
-			if action_anim == "attack" and not melee_impact_fired and not pending_melee_payload.is_empty():
+			var finished_act: String = action_anim
+			action_anim = ""
+			if finished_act == "attack" and not melee_impact_fired and not pending_melee_payload.is_empty():
 				melee_impact_fired = true
 				melee_impact_frame.emit(pending_melee_payload)
 				pending_melee_payload = {}
-			action_anim = ""
+			elif finished_act == "open_door" and not pending_door_payload.is_empty():
+				var dp: Dictionary = pending_door_payload
+				pending_door_payload = {}
+				open_door_finished.emit(dp)
 		else:
 			var cur_fidx: int = act_atlas.get_frame_index(act_anim_name, action_anim_elapsed, action_anim_speed)
 			if action_anim == "attack" and not melee_impact_fired and not pending_melee_payload.is_empty():
@@ -369,12 +401,19 @@ func _physics_process(delta: float) -> void:
 				done = true
 			elif action_anim == "collect" and cur_fidx >= 26:
 				done = true
+			elif action_anim == "open_door" and cur_fidx >= 27:
+				done = true
 			if done:
-				if action_anim == "attack" and not melee_impact_fired and not pending_melee_payload.is_empty():
+				var finished_act2: String = action_anim
+				action_anim = ""
+				if finished_act2 == "attack" and not melee_impact_fired and not pending_melee_payload.is_empty():
 					melee_impact_fired = true
 					melee_impact_frame.emit(pending_melee_payload)
 					pending_melee_payload = {}
-				action_anim = ""
+				elif finished_act2 == "open_door" and not pending_door_payload.is_empty():
+					var dp2: Dictionary = pending_door_payload
+					pending_door_payload = {}
+					open_door_finished.emit(dp2)
 		flashlight.position = Vector2(0, -18) + facing_dir * 34.0
 		return
 

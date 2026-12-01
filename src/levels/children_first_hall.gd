@@ -59,6 +59,7 @@ func _ready() -> void:
 
 	player.apply_active_character()
 	player.melee_impact_frame.connect(_on_player_melee_impact)
+	player.open_door_finished.connect(_on_player_open_door_finished)
 
 	bg_sprite = Sprite2D.new()
 	bg_sprite.name = "RoomBackground"
@@ -828,13 +829,34 @@ func trigger_interact() -> void:
 		var target_room_v: Variant = data.get("target_room", null)
 		if target_room_v == null or str(target_room_v) == "":
 			return
+		if player.action_anim == "open_door":
+			return
 		AudioManager.play_sfx("tactical_open", -3.0, 0.04)
-		player.play_action_anim("open_door", 1.35)
 		var target_room: String = str(target_room_v)
 		var target_spawn_name: String = str(data.get("target_spawn", "padrao"))
+		var drect: Rect2 = _arr_to_rect2(data.get("rect", []) as Array)
+		var door_dir: Vector2 = Vector2.UP
+		if drect.size.length_squared() > 1.0:
+			var dc: Vector2 = drect.get_center()
+			var rel: Vector2 = dc - player.global_position
+			if absf(rel.x) > absf(rel.y) * 1.6:
+				door_dir = Vector2.RIGHT if rel.x >= 0.0 else Vector2.LEFT
+			else:
+				door_dir = Vector2.UP if dc.y < room_size.y * 0.5 else Vector2.DOWN
 		nearby_interactable = {}
 		EventBus.interaction_prompt_changed.emit(false, "")
-		load_room(target_room, target_spawn_name)
+		player.start_open_door(door_dir, {
+			"target_room": target_room,
+			"target_spawn": target_spawn_name,
+		}, 1.55)
+
+
+func _on_player_open_door_finished(payload: Dictionary) -> void:
+	var target_room: String = str(payload.get("target_room", ""))
+	if target_room == "":
+		return
+	var target_spawn_name: String = str(payload.get("target_spawn", "padrao"))
+	load_room(target_room, target_spawn_name)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -846,7 +868,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			fx_layer.queue_redraw()
 			get_viewport().set_input_as_handled()
 			return
-		if kev.pressed and not kev.echo and not GameState.is_world_paused() and not player.auto_walk_active:
+		if kev.pressed and not kev.echo and not GameState.is_world_paused() and not player.auto_walk_active and player.action_anim != "open_door":
 			if kev.keycode == KEY_F:
 				execute_attachment_action()
 				get_viewport().set_input_as_handled()
@@ -860,7 +882,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 				return
 
-	if GameState.is_game_over or GameState.is_victory or GameState.is_dialogue_open or GameState.is_menu_open or player.auto_walk_active:
+	if GameState.is_game_over or GameState.is_victory or GameState.is_dialogue_open or GameState.is_menu_open or player.auto_walk_active or player.action_anim == "open_door":
 		return
 
 	if event.is_action_pressed("reload"):
@@ -1022,9 +1044,9 @@ func shoot_hazard(hz: Dictionary) -> void:
 				en.apply_stun_knockdown(stun_s, push_dir * 95.0, "ELETROCUTADO!")
 			en.take_damage(en_dmg, true, "body", false, true, " [AMBIENTAL]")
 
-	# Dual-Risk: Elisabeth ALSO takes heavy damage if standing inside the blast radius!
+	# Dual-Risk: Elisabeth ALSO takes heavy damage if standing inside the blast radius (unless invulnerable)!
 	var pl_dist: float = GameState.get_perspective_distance(hpos, player.global_position, player.y_scale_movimento)
-	var hit_player: bool = pl_dist <= rad
+	var hit_player: bool = pl_dist <= rad and not player.is_invulnerable()
 	if hit_player:
 		GameState.apply_damage(pl_dmg, player.global_position)
 		EventBus.floating_text_requested.emit("PERIGO AMBIENTAL! -%d HP" % pl_dmg, player.global_position + Vector2(0, -64), Color(1.0, 0.28, 0.22))
