@@ -332,6 +332,8 @@ func has_armor_perk(perk_id: String) -> bool:
 
 
 func get_weapon_class_key(weapon: WeaponData) -> String:
+	if weapon.is_melee:
+		return "melee"
 	match weapon.fire_pattern:
 		"spread": return "shotgun"
 		"auto": return "smg"
@@ -1083,6 +1085,8 @@ func apply_damage(amount: int, world_pos: Vector2) -> void:
 	if hp <= 0:
 		is_game_over = true
 		EventBus.game_over_triggered.emit()
+	else:
+		EventBus.player_hit_flinch.emit()
 
 
 func heal_player(amount: int, world_pos: Vector2) -> void:

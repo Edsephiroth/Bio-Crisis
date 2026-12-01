@@ -58,6 +58,7 @@ func _ready() -> void:
 		GameState.reset_run()
 
 	player.apply_active_character()
+	player.melee_impact_frame.connect(_on_player_melee_impact)
 
 	bg_sprite = Sprite2D.new()
 	bg_sprite.name = "RoomBackground"
@@ -1201,6 +1202,43 @@ func _compute_pe2_attenuation(dist: float, max_r: float) -> float:
 		return 0.45
 
 
+func _on_player_melee_impact(payload: Dictionary) -> void:
+	var target_v: Variant = payload.get("target")
+	if not is_instance_valid(target_v):
+		return
+	var target: EnemyBase = target_v as EnemyBase
+	if target == null or target.hp <= 0:
+		return
+	var weapon: WeaponData = payload.get("weapon") as WeaponData
+	if weapon == null:
+		weapon = GameState.get_equipped_weapon()
+	var max_r: float = float(payload.get("max_r", GameState.get_current_range_px()))
+	var cur_dist: float = GameState.get_perspective_distance(player.global_position, target.global_position, player.y_scale_movimento)
+	if cur_dist > max_r + 52.0:
+		# Target backed away completely before blade connected
+		AudioManager.play_sfx("step", -6.0, 0.35)
+		return
+	var shot_dir: Vector2 = (target.global_position - player.global_position).normalized()
+	if shot_dir.length_squared() < 0.01:
+		shot_dir = payload.get("shot_dir", player.facing_dir) as Vector2
+	var melee_dmg: float = float(GameState.get_total_attack()) * 0.92
+	var tags: String = ""
+	var is_back: bool = shot_dir.dot(target.get_facing_vector()) > 0.38
+	if is_back:
+		melee_dmg *= 1.35
+		tags += " [COSTAS +35%]"
+	var is_cryo_vuln: bool = target.is_chilled() or target.state == EnemyBase.AIState.SHOCK
+	if is_cryo_vuln:
+		melee_dmg *= 1.40
+		tags += " [CRIO +40%]"
+	AudioManager.play_sfx("hit_enemy", -3.0, 0.16)
+	EventBus.screen_shake_requested.emit(4.0, 0.11)
+	target.take_damage(int(round(melee_dmg)), is_back or is_cryo_vuln, GameState.selected_boss_part, false, false, tags)
+	target.knockback_vel += shot_dir * 78.0
+	GameState.record_weapon_fire(weapon)
+	fx_layer.queue_redraw()
+
+
 func execute_weapon_attack_on(target: EnemyBase) -> void:
 	if target == null or not is_instance_valid(target) or target.hp <= 0:
 		return
@@ -1222,26 +1260,21 @@ func execute_weapon_attack_on(target: EnemyBase) -> void:
 
 	var weapon: WeaponData = GameState.get_equipped_weapon()
 	if weapon.is_melee:
-		if dist > max_r + 14.0:
+		if player.action_anim == "attack":
+			return
+		if dist > max_r + 18.0:
 			EventBus.toast_message.emit("Aproxime-se para golpear com %s!" % weapon.display_name, Color(1.0, 0.75, 0.35))
 			return
-		var melee_dmg: float = float(GameState.get_total_attack()) * 0.92
-		var tags: String = ""
-		var is_back: bool = shot_dir.dot(target.get_facing_vector()) > 0.38
-		if is_back:
-			melee_dmg *= 1.35
-			tags += " [COSTAS +35%]"
-		var is_cryo_vuln: bool = target.is_chilled() or target.state == EnemyBase.AIState.SHOCK
-		if is_cryo_vuln:
-			melee_dmg *= 1.40
-			tags += " [CRIO +40%]"
-		AudioManager.play_sfx("player_hurt", -5.0, 0.25)
-		player.play_action_anim("attack", 1.25)
-		EventBus.screen_shake_requested.emit(3.5, 0.10)
-		target.take_damage(int(round(melee_dmg)), is_back or is_cryo_vuln, GameState.selected_boss_part, false, false, tags)
-		target.knockback_vel += shot_dir * 70.0
-		GameState.start_weapon_cooldown(weapon)
-		fx_layer.queue_redraw()
+		# Natural melee familiarity progression: novice (ordinary woman) starts deliberate, gets faster with real use
+		var fam_melee: float = GameState.get_weapon_familiarity(weapon)
+		var melee_anim_spd: float = lerpf(1.10, 1.75, fam_melee)
+		GameState.weapon_cooldown = lerpf(1.05, 0.62, fam_melee)
+		player.start_melee_attack({
+			"target": target,
+			"weapon": weapon,
+			"shot_dir": shot_dir,
+			"max_r": max_r,
+		}, melee_anim_spd)
 		return
 
 	if true:

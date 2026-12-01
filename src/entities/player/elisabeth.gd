@@ -25,7 +25,9 @@ var idle_timer: float = 0.0
 var action_anim: String = ""
 var action_anim_elapsed: float = 0.0
 var action_anim_speed: float = 1.0
-var _last_known_hp: int = 9999
+var pending_melee_payload: Dictionary = {}
+var melee_impact_fired: bool = false
+signal melee_impact_frame(payload: Dictionary)
 
 var dash_timer: float = 0.0
 var dash_dir: Vector2 = Vector2.DOWN
@@ -57,6 +59,8 @@ func start_auto_walk(target_pos: Vector2, duration: float = 1.1) -> void:
 	recoil_lock_timer = 0.0
 	recoil_velocity = Vector2.ZERO
 	action_anim = ""
+	pending_melee_payload = {}
+	melee_impact_fired = false
 	var d: Vector2 = target_pos - global_position
 	if d.length_squared() > 1.0:
 		facing_dir = d.normalized()
@@ -66,7 +70,6 @@ func start_auto_walk(target_pos: Vector2, duration: float = 1.1) -> void:
 func play_action_anim(act: String, speed_mult: float = 1.0) -> void:
 	if act == "":
 		return
-	# Never interrupt death animation
 	if action_anim == "death" and GameState.is_game_over:
 		return
 	var target_atlas: CharacterAtlas = _pick_atlas_for_action(act, dir8)
@@ -78,25 +81,49 @@ func play_action_anim(act: String, speed_mult: float = 1.0) -> void:
 	action_anim = act
 	action_anim_elapsed = 0.0
 	action_anim_speed = maxf(0.25, speed_mult)
+	if act != "attack":
+		pending_melee_payload = {}
+		melee_impact_fired = false
+
+
+func start_melee_attack(payload: Dictionary, speed_mult: float = 1.10) -> void:
+	if action_anim == "death" and GameState.is_game_over:
+		return
+	pending_melee_payload = payload
+	melee_impact_fired = false
+	var target_atlas: CharacterAtlas = _pick_atlas_for_action("attack", dir8)
+	if target_atlas == null or str(target_atlas.resolve_8dir("attack", dir8).get("anim", "")) == "":
+		# Fallback for characters without attack animation: emit impact immediately
+		melee_impact_fired = true
+		melee_impact_frame.emit(payload)
+		pending_melee_payload = {}
+		return
+	action_anim = "attack"
+	action_anim_elapsed = 0.0
+	action_anim_speed = maxf(0.5, speed_mult)
 
 
 func _ready() -> void:
 	add_to_group("player")
-	_last_known_hp = GameState.hp
 	apply_active_character()
 	EventBus.screen_shake_requested.connect(_on_screen_shake)
 	EventBus.tactical_mode_changed.connect(_on_tactical_changed)
 	EventBus.player_stats_changed.connect(_on_player_stats_changed)
+	EventBus.player_hit_flinch.connect(_on_player_hit_flinch)
+
+
+func _on_player_hit_flinch() -> void:
+	if GameState.is_game_over or GameState.hp <= 0:
+		return
+	# Only physical/impact damage triggers Damage flinch (never Manna bacterial drain or poison)
+	if action_anim != "death":
+		play_action_anim("damage", 1.85)
 
 
 func _on_player_stats_changed() -> void:
 	if GameState.is_game_over or GameState.hp <= 0:
 		if action_anim != "death":
 			play_action_anim("death", 1.0)
-	elif GameState.hp < _last_known_hp:
-		if action_anim == "" or action_anim == "collect":
-			play_action_anim("damage", 1.25)
-	_last_known_hp = GameState.hp
 	queue_redraw()
 
 
@@ -297,6 +324,44 @@ func _physics_process(delta: float) -> void:
 		flashlight.position = Vector2(0, -18) + dash_dir * 34.0
 		return
 
+	# Lock movement during combat one-shots ('attack', 'damage') so Elisabeth never moonwalks!
+	if action_anim == "attack" or action_anim == "damage":
+		velocity = Vector2.ZERO
+		action_anim_elapsed += delta
+		var act_atlas: CharacterAtlas = _pick_atlas_for_action(action_anim, dir8)
+		var act_res: Dictionary = act_atlas.resolve_8dir(action_anim, dir8) if act_atlas != null else {"anim": ""}
+		var act_anim_name: String = str(act_res.get("anim", ""))
+		_render_pose(action_anim, dir8, action_anim_elapsed, false, action_anim_speed)
+		if act_atlas == null or act_anim_name == "":
+			if action_anim == "attack" and not melee_impact_fired and not pending_melee_payload.is_empty():
+				melee_impact_fired = true
+				melee_impact_frame.emit(pending_melee_payload)
+				pending_melee_payload = {}
+			action_anim = ""
+		else:
+			var cur_fidx: int = act_atlas.get_frame_index(act_anim_name, action_anim_elapsed, action_anim_speed)
+			if action_anim == "attack" and not melee_impact_fired and not pending_melee_payload.is_empty():
+				var hit_f: int = 13
+				if act_anim_name.find("lateral") >= 0:
+					hit_f = 14
+				elif act_anim_name.find("cima") >= 0:
+					hit_f = 16
+				if cur_fidx >= hit_f:
+					melee_impact_fired = true
+					melee_impact_frame.emit(pending_melee_payload)
+					pending_melee_payload = {}
+			var done: bool = act_atlas.is_one_shot_finished(act_anim_name, action_anim_elapsed, action_anim_speed)
+			if action_anim == "damage" and cur_fidx >= 18:
+				done = true
+			if done:
+				if action_anim == "attack" and not melee_impact_fired and not pending_melee_payload.is_empty():
+					melee_impact_fired = true
+					melee_impact_frame.emit(pending_melee_payload)
+					pending_melee_payload = {}
+				action_anim = ""
+		flashlight.position = Vector2(0, -18) + facing_dir * 34.0
+		return
+
 	var input_vec: Vector2 = Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	var using_joy: bool = false
 	if input_vec.length() < 0.05 and GameState.virtual_move_vector.length() > 0.05:
@@ -323,17 +388,17 @@ func _physics_process(delta: float) -> void:
 	velocity = Vector2(input_vec.x, input_vec.y * y_scale_movimento) * base_spd * speed_mult
 	move_and_slide()
 
-	# If player starts moving during non-combat one-shot (collect/open_door/scare), cancel gracefully
-	if raw_len > 0.1 and (action_anim == "collect" or action_anim == "open_door" or action_anim == "scare"):
+	# Non-combat one-shots (collect/open_door/scare) cancel smoothly if player starts walking
+	if raw_len > 0.1 and action_anim != "":
 		action_anim = ""
 
 	if action_anim != "":
 		action_anim_elapsed += delta
-		var act_atlas: CharacterAtlas = _pick_atlas_for_action(action_anim, dir8)
-		var act_res: Dictionary = act_atlas.resolve_8dir(action_anim, dir8) if act_atlas != null else {"anim": ""}
-		var act_anim_name: String = str(act_res.get("anim", ""))
+		var nc_atlas: CharacterAtlas = _pick_atlas_for_action(action_anim, dir8)
+		var nc_res: Dictionary = nc_atlas.resolve_8dir(action_anim, dir8) if nc_atlas != null else {"anim": ""}
+		var nc_anim_name: String = str(nc_res.get("anim", ""))
 		_render_pose(action_anim, dir8, action_anim_elapsed, false, action_anim_speed)
-		if act_atlas == null or act_anim_name == "" or act_atlas.is_one_shot_finished(act_anim_name, action_anim_elapsed, action_anim_speed):
+		if nc_atlas == null or nc_anim_name == "" or nc_atlas.is_one_shot_finished(nc_anim_name, action_anim_elapsed, action_anim_speed):
 			action_anim = ""
 		flashlight.position = Vector2(0, -18) + facing_dir * 34.0
 		return

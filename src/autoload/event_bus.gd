@@ -3,6 +3,7 @@ extends Node
 ## Central signal bus for decoupled communication across systems.
 
 signal player_stats_changed
+signal player_hit_flinch
 signal tactical_mode_changed(active: bool, mode_type: String)
 signal target_selected(enemy: Node2D)
 signal enemy_defeated(enemy_name: String, exp_reward: int, bp_reward: int, world_pos: Vector2)
