@@ -31,8 +31,12 @@
 | **D-A2** | P1 | Rajada interrompida sob golpe (`R-02`) | Dano cancela o restante da rajada enfileirada; apenas as balas que efetivamente já saíram são descontadas do pente. | 02/12/2026 | **Aprovada** |
 | **D-A3** | P1 | Linha de visão, lock e `overpen` (`BC-007` / `R-01` / `R-04`) | Paredes bloqueiam todos os ataques (incluindo faca em área e Crio-Shock). Lock travado **cai** quando a visada é perdida. Perfuração múltipla (`overpen`) é natural no rifle 5.56mm e modificação raríssima de bancada nas demais armas de fogo. | 02/12/2026 | **Aprovada** |
 | **D-A4** | P1 | Persistência de sala e save (`R-10` / `R-13` / `R-21`) | Inimigos mortos permanecem mortos e perigos ambientais detonados permanecem ativados ao reentrar na sala ou recarregar save. Save com `hp > max_hp` ou `battery > max_battery` é **rejeitado** (recorrendo ao backup). | 02/12/2026 | **Aprovada** |
+| **D-A5** | P1 | Loadout inicial em fase de testes (`BC-017`) | Manter as 4 armas liberadas no início enquanto o sistema de batalha ainda está em ajuste; a restrição da pauta do Fórum entra no fechamento do prólogo. | 02/12/2026 | **Aprovada** |
+| **D-A6** | P1 | Precisão em rajada (`BC-018`) & tiro desviado contra perigo (`BC-015`) | Rajadas (SMG/burst) sorteiam acerto **bala a bala** (com impacto físico no erro de cada projétil). Tiro desviado contra perigo ambiental resolve precisão reduzida (`×0,25`) igual a inimigo: no erro gasta 1 bala sem detonar e gera impacto físico. | 02/12/2026 | **Aprovada** |
+| **D-A7** | P1 | Nomes definitivos (`A-02` / `M1`) & ícones `Pe1_` (`A-01`) | Confirmados **Créditos de Emergência (`CR`)**, **Kit de Armeiro** e **Kit de Precisão** na UI no lugar de `BP`/`Tool`/`SuperTool`. Criar primeiro o catálogo completo de itens para entregar a lista consolidada de ícones de uma vez para a Cora refazer. | 02/12/2026 | **Aprovada** |
+| **D-A8** | P2 | Tempos do Faro da Executiva (playtest) | Testar os tempos propostos pela Cora em `combat_balance.json` (`0,30 / 0,70 / 0,45 / 0,65 / 1,10 s`), comparando em playtest real. | 02/12/2026 | **Em playtest** |
 
 ---
 
 ## Próxima Etapa — Rodada 2 (P1 Pendentes)
-Aguardando especificações da **Tifa** e aprovação do **Ed**: `L1`, `L5–L10`, `M2`, `M6–M16`, `A3–A8`, `G3–G5`, `I1–I4` + decisões pendentes da Auditoria 003 (`BC-015`, `BC-017`, `BC-018`, `A-01`, `A-02`).
+Aguardando especificações da **Tifa** e aprovação do **Ed**: `L1`, `L5–L10`, `M2`, `M6–M16`, `A3–A8`, `G3–G5`, `I1–I4`.

@@ -829,10 +829,10 @@ func trigger_interact() -> void:
 				parts.append("+%d Cartucho Purga" % int(data["purge_cartridges"]))
 			if data.has("tools"):
 				GameState.tools += int(data["tools"])
-				parts.append("+%d Tool" % int(data["tools"]))
+				parts.append("+%d Kit de Armeiro" % int(data["tools"]))
 			if data.has("super_tools"):
 				GameState.super_tools += int(data["super_tools"])
-				parts.append("+%d SuperTool" % int(data["super_tools"]))
+				parts.append("+%d Kit de Precisão" % int(data["super_tools"]))
 			if data.has("ammo_type"):
 				var atype: String = str(data["ammo_type"])
 				var aamt: int = int(data.get("ammo_amount", 12))
@@ -1004,7 +1004,7 @@ func _find_hazard_near_point(world_pos: Vector2, pick_radius: float) -> Dictiona
 	return best
 
 
-func shoot_hazard(hz: Dictionary, _from_anim: bool = false) -> void:
+func shoot_hazard(hz: Dictionary, _from_anim: bool = false, flinch_shot: bool = false) -> void:
 	if hz.is_empty() or bool(hz.get("triggered", false)):
 		return
 	if GameState.is_reloading:
@@ -1041,6 +1041,23 @@ func shoot_hazard(hz: Dictionary, _from_anim: bool = false) -> void:
 		var shoot_spd: float = lerpf(1.0, 1.35, GameState.get_weapon_familiarity(weapon))
 		var hctx: AttackContext = AttackContext.for_hazard(weapon, hz, shot_dir, _room_generation)
 		player.start_ranged_shot(shot_dir, hctx.to_payload(), shoot_spd)
+		return
+
+	# BC-015: resolve accuracy & flinch deflection identically to enemy shots
+	var hdist: float = GameState.get_perspective_distance(player.global_position, hpos, player.y_scale_movimento)
+	var max_r: float = GameState.get_current_range_px()
+	var h_hit: float = GameState.compute_hit_chance(weapon, hdist)
+	if flinch_shot:
+		h_hit *= GameState.get_balance("flinch_shot", "hit_chance_mult", 0.25)
+	var darkness_miss: bool = GameState.darkness_timer > 0.0 and randf() < 0.35
+	if darkness_miss or randf() > h_hit:
+		GameState.consume_mag_ammo(1)
+		AudioManager.play_weapon_sfx(weapon.id, false)
+		var ammo_info_h: Dictionary = BioDatabase.get_ammo_info(weapon.loaded_ammo_type)
+		var ammo_col_h: Color = ammo_info_h.get("color", Color(1.0, 0.92, 0.55, 1.0)) as Color
+		_spawn_miss_impact(shot_dir, hpos, maxf(max_r * 1.45, hdist + 90.0), ammo_col_h, flinch_shot)
+		GameState.record_weapon_fire(weapon)
+		GameState.start_weapon_cooldown(weapon)
 		return
 
 	# Consume 1 bullet to trigger the hazard
@@ -1326,7 +1343,7 @@ func _on_player_ranged_shot_frame(payload: Dictionary) -> void:
 	if not ctx.is_valid_for(_room_generation, GameState.get_equipped_weapon(), true):
 		return
 	if ctx.action == "hazard":
-		shoot_hazard(ctx.hazard, true)
+		shoot_hazard(ctx.hazard, true, ctx.flinch_shot)
 	else:
 		var target: EnemyBase = ctx.target
 		if target == null or not is_instance_valid(target) or target.hp <= 0:
@@ -1444,14 +1461,6 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false, flinc
 		var hit_chance: float = GameState.compute_hit_chance(weapon, dist)
 		if flinch_shot:
 			hit_chance *= GameState.get_balance("flinch_shot", "hit_chance_mult", 0.25)
-		if randf() > hit_chance:
-			GameState.consume_mag_ammo(1)
-			AudioManager.play_weapon_sfx(weapon.id, false)
-			_spawn_miss_impact(shot_dir, target.global_position, maxf(max_r * 1.45, dist + 90.0), ammo_color, flinch_shot)
-			GameState.record_weapon_fire(weapon)
-			GameState.focus_charge = 25.0 if weapon.perks.has("quickdraw") else 10.0
-			GameState.start_weapon_cooldown(weapon)
-			return
 
 		var hit_part: String = GameState.selected_boss_part if (in_range or bool(ammo_info.get("armor_pierce", false))) else "body"
 		var fam: float = GameState.get_weapon_familiarity(weapon)
@@ -1459,6 +1468,14 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false, flinc
 		var extra_burst_dur: float = 0.0
 
 		if weapon.fire_pattern == "spread" and pellets_override > 1:
+			if randf() > hit_chance:
+				GameState.consume_mag_ammo(1)
+				AudioManager.play_weapon_sfx(weapon.id, false)
+				_spawn_miss_impact(shot_dir, target.global_position, maxf(max_r * 1.45, dist + 90.0), ammo_color, flinch_shot)
+				GameState.record_weapon_fire(weapon)
+				GameState.focus_charge = 25.0 if weapon.perks.has("quickdraw") else 10.0
+				GameState.start_weapon_cooldown(weapon)
+				return
 			GameState.consume_mag_ammo(1)
 			# SHOTGUN (12G Buckshot / 12G Firefly): Wide cone + heavy physical recoil + stopping/pushback inside radius (gated by enemy poise!)
 			var pellet_count: int = pellets_override
@@ -1561,6 +1578,9 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false, flinc
 					"burn": ammo_burn,
 					"pierce_line": can_pierce,
 					"pierce_max_extra": pierce_extra,
+					"hit_chance": hit_chance,
+					"flinch_shot": flinch_shot,
+					"max_r": max_r,
 					"room_gen": _room_generation,
 					"push_back": 150.0 if weapon.loaded_ammo_type == "12g_rslug" else (75.0 if weapon.loaded_ammo_type == "9mm_hydra" else 0.0),
 				}
@@ -1605,6 +1625,17 @@ func _execute_single_queued_bullet(shot: Dictionary) -> void:
 	if rec_push > 0.0:
 		player.apply_recoil(sdir, rec_push, float(shot.get("recoil_rec", 0.04)))
 	AudioManager.play_weapon_sfx(str(shot.get("weapon_id", "m93r")), false)
+	# BC-018: per-bullet accuracy roll (each bullet in a burst rolls independently; misses hit wall/floor physically)
+	var b_hit: float = float(shot.get("hit_chance", 1.0))
+	if randf() > b_hit:
+		var b_max_r: float = float(shot.get("max_r", GameState.get_current_range_px()))
+		var b_dist: float = player.global_position.distance_to(target.global_position)
+		_spawn_miss_impact(
+			sdir, target.global_position, maxf(b_max_r * 1.45, b_dist + 90.0),
+			shot.get("color", Color(1.0, 0.92, 0.55, 1.0)) as Color,
+			bool(shot.get("flinch_shot", false))
+		)
+		return
 	EventBus.screen_shake_requested.emit(2.6, 0.08)
 	tracer_lines.append({
 		"from": player.global_position + Vector2(0, -24),
@@ -1735,7 +1766,7 @@ func _on_enemy_projectile_spawned(origin: Vector2, dir: Vector2, damage: int, st
 
 
 func _on_enemy_defeated(e_name: String, exp_r: int, bp_r: int, pos: Vector2) -> void:
-	EventBus.toast_message.emit("%s eliminado! +%d EXP / +%d BP" % [e_name, exp_r, bp_r], Color(0.55, 1.0, 0.72))
+	EventBus.toast_message.emit("%s eliminado! +%d EXP / +%d Créditos" % [e_name, exp_r, bp_r], Color(0.55, 1.0, 0.72))
 
 	# 68% chance to drop a glowing supply pickup on defeat (Special Ammo, VitaTable Veggie, Purge Cartridge, Tools)
 	if randf() < 0.68:
@@ -1778,13 +1809,13 @@ func _on_enemy_defeated(e_name: String, exp_r: int, bp_r: int, pos: Vector2) -> 
 		elif roll < 0.96:
 			active_pickups.append({
 				"id": drop_id, "pos": drop_pos, "raio": 34.0, "kind": "supply",
-				"label": "Pegar Drop: Weapon Tool",
+				"label": "Pegar Drop: Kit de Armeiro",
 				"tools": 1, "color": Color(0.95, 0.68, 0.25),
 			})
 		else:
 			active_pickups.append({
 				"id": drop_id, "pos": drop_pos, "raio": 34.0, "kind": "supply",
-				"label": "Pegar Drop Raro: SuperTool (PE1)",
+				"label": "Pegar Drop Raro: Kit de Precisão",
 				"super_tools": 1, "color": Color(1.0, 0.45, 0.95),
 			})
 

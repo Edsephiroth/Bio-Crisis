@@ -299,7 +299,7 @@ layout_mode = 2
 size_flags_horizontal = 3
 modulate = Color(0.98, 0.78, 0.2, 1)
 theme_override_font_sizes/font_size = 11
-text = "AVAILABLE BP"
+text = "CRÉDITOS DISPONÍVEIS"
 
 [node name="RightBpVal" type="Label" parent="RootVBox/MainBodyHBox/RightAgentPanel/AgentVBox/AgentStatsCard/StatsVBox/BpBox/BpRow"]
 unique_name_in_owner = true

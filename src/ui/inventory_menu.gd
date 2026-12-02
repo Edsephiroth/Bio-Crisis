@@ -214,7 +214,7 @@ func _build_inventory_tab() -> void:
 	sidebar.add_theme_constant_override("separation", 6)
 	top_hbox.add_child(sidebar)
 
-	for pair in [["item", "ITEM"], ["pe", "TECH\nMODS"], ["gun", "GUN"], ["armor", "ARMOR"], ["bp", "BP"]]:
+	for pair in [["item", "ITEM"], ["pe", "TECH\nMODS"], ["gun", "GUN"], ["armor", "ARMOR"], ["bp", "CRÉD."]]:
 		var cid: String = str(pair[0])
 		var btn := Button.new()
 		btn.custom_minimum_size = Vector2(56, 46)
@@ -246,7 +246,7 @@ func _build_inventory_tab() -> void:
 
 	# Table header
 	var hdr := HBoxContainer.new()
-	for hpair in [["NAME", 3.0], ["TYPE", 1.3], ["QTY", 0.7], ["BP", 0.7]]:
+	for hpair in [["NAME", 3.0], ["TYPE", 1.3], ["QTY", 0.7], ["CR", 0.7]]:
 		var hl := Label.new()
 		hl.text = str(hpair[0])
 		hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -276,7 +276,7 @@ func _build_inventory_tab() -> void:
 		row_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		row_btn.add_theme_font_size_override("font_size", 11)
 		var eq_tag: String = "[E] " if bool(it.get("equipped", false)) else ""
-		row_btn.text = "%s%s   •   %s   •   %03d   •   %d BP" % [
+		row_btn.text = "%s%s   •   %s   •   %03d   •   %d CR" % [
 			eq_tag, str(it["name"]), str(it["type"]), int(it["qty"]), int(it["bp"])
 		]
 		if ResourceLoader.exists(str(it.get("icon", ""))):
@@ -355,8 +355,8 @@ func _build_inventory_tab() -> void:
 	for elem in [
 		["BAT  %d%%" % int(GameState.battery), Color(0.25, 0.92, 1.0), Color(0.04, 0.14, 0.22, 0.85)],
 		["HEAT %d%%" % int(GameState.battery_heat), Color(1.0, 0.48, 0.22), Color(0.22, 0.08, 0.04, 0.85)],
-		["TOOLS  %d" % GameState.tools, Color(0.95, 0.78, 0.25), Color(0.18, 0.14, 0.04, 0.85)],
-		["S-TOOL %d" % GameState.super_tools, Color(0.92, 0.52, 1.0), Color(0.18, 0.06, 0.22, 0.85)],
+		["K.ARM  %d" % GameState.tools, Color(0.95, 0.78, 0.25), Color(0.18, 0.14, 0.04, 0.85)],
+		["K.PREC %d" % GameState.super_tools, Color(0.92, 0.52, 1.0), Color(0.18, 0.06, 0.22, 0.85)],
 	]:
 		var ep := PanelContainer.new()
 		ep.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -444,7 +444,7 @@ func _build_inventory_tab() -> void:
 				)
 			else:
 				var use_st: bool = GameState.super_tools > 0
-				btn_sec.text = "S-TUNE (Keep)" if use_st else "TUNE (1 Tool)"
+				btn_sec.text = "MOD. PREC (Manter)" if use_st else "MOD (1 Kit Arm.)"
 				btn_sec.disabled = (GameState.tools <= 0 and GameState.super_tools <= 0)
 				_style_button(btn_sec, Color(0.35, 0.25, 0.06, 0.9), Color(0.95, 0.75, 0.2, 0.9), Color(1.0, 0.9, 0.5), 1, 4)
 				btn_sec.pressed.connect(func() -> void:
@@ -573,7 +573,7 @@ func _get_inventory_rows() -> Array[Dictionary]:
 			["gun_atk", "+3 ATK (%s)" % w_eq.display_name, 12, "Evolui diretamente o poder de fogo da arma equipada."],
 			["gun_rng", "+15px ALCANCE (%s)" % w_eq.display_name, 10, "Amplia o alcance ótimo sem atenuação da arma equipada."],
 			["gun_cap", "+2 PENTE (%s)" % w_eq.display_name, 12, "Expande a capacidade de munição no pente da arma equipada."],
-			["gun_overpen", "MOD RARA: PERFURAÇÃO — OVERPEN (%s)" % w_eq.display_name, 45, "Modificação raríssima de bancada (45 BP + 1 SuperTool). Permite que tiros atravessem múltiplos inimigos em linha (natural no rifle 5.56mm)."],
+			["gun_overpen", "MOD RARA: PERFURAÇÃO — OVERPEN (%s)" % w_eq.display_name, 45, "Modificação raríssima de bancada (45 CR + 1 Kit de Precisão). Permite que tiros atravessem múltiplos inimigos em linha (natural no rifle 5.56mm)."],
 			["armor_def", "+3 DEF / +2 DISSIP (%s)" % a_eq.display_name, 12, "Reforça placas balísticas e dissipação térmica do colete equipado."],
 			["armor_hp", "+20 HP BÔNUS (%s)" % a_eq.display_name, 10, "Expande o suporte vital do colete equipado e o HP máximo."],
 			["battery_cap", "+12% CAPACIDADE BATERIA", 10, "Aumenta a reserva de longo prazo do cinto criogênico e resfria calor."],
@@ -1002,7 +1002,7 @@ func _build_status_tune_tab() -> void:
 		var btn := Button.new()
 		btn.custom_minimum_size = Vector2(64, 28)
 		btn.add_theme_font_size_override("font_size", 10)
-		btn.text = "%d BP" % cost
+		btn.text = "%d CR" % cost
 		btn.disabled = GameState.bp < cost
 		_style_button(btn, Color(0.16, 0.18, 0.24, 0.95), Color(0.45, 0.48, 0.58, 0.9), Color.WHITE, 1, 4)
 		btn.pressed.connect(func() -> void:

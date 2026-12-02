@@ -68,6 +68,8 @@ func _initialize() -> void:
 	await _test_bc007_wall_los_and_ap_pierce(gs, lvl)
 	await _test_r10_room_progression_and_doors(gs, lvl)
 	await _test_r13_hazards_and_persistence(gs, lvl)
+	await _test_r33_bc015_flinch_hazard(gs, lvl)
+	await _test_r34_bc018_burst_per_bullet_accuracy(gs, lvl)
 	await _test_r30_executiva_faro_atlas_and_states(gs, lvl)
 	await _test_bc009_r23_multitouch_focus_and_canceled(gs, lvl)
 	await _test_bc006_r22_end_run_idempotent(gs, eb, lvl)
@@ -654,9 +656,11 @@ func _test_r13_hazards_and_persistence(gs: Node, lvl: Node) -> void:
 
 	# Clear LOS: detonates, hurts Elisabeth without 1-shotting full HP, idempotent, persists on room reload & save
 	lvl.collision_img = null
+	gs.balance_config["accuracy"]["in_range_shotgun"] = 1.0
 	gs.hp = gs.max_hp
 	lvl.player.dash_timer = 0.0
 	lvl.shoot_hazard(hz, false)
+	gs.load_balance_config()
 	_check(bool(hz["triggered"]), "R-13: firearm detonates hazard with clear LOS")
 	_check(gs.hp < gs.max_hp and gs.hp > 0, "R-13: hazard blast hurts nearby Elisabeth without 1-shotting full HP")
 	var hp_after_blast: int = gs.hp
@@ -669,6 +673,91 @@ func _test_r13_hazards_and_persistence(gs: Node, lvl: Node) -> void:
 	await process_frame
 	gs.is_dialogue_open = false
 	_check(bool(lvl.active_hazards[0]["triggered"]), "R-13: detonated hazard stays triggered upon re-entering room")
+
+
+func _test_r33_bc015_flinch_hazard(gs: Node, lvl: Node) -> void:
+	gs.reset_run()
+	gs.is_dialogue_open = false
+	gs.is_menu_open = false
+	lvl.load_room("gala_hall", "padrao")
+	await process_frame
+	gs.is_dialogue_open = false
+	lvl.collision_img = null
+	gs.equip_weapon(1) # tactical_9mm (uses pre-contact shoot windup)
+	var hz: Dictionary = lvl.active_hazards[0]
+	var hpos: Vector2 = hz["pos"] as Vector2
+	lvl.player.global_position = hpos + Vector2(-80, 0)
+	lvl.player.dash_timer = 0.0
+	lvl.player.auto_walk_active = false
+
+	# Case 1 (Cora's acceptance): deflect=0 -> 0 ammo spent, hazard NOT triggered
+	gs.weapon_cooldown = 0.0
+	lvl.player.action_anim = ""
+	gs.balance_config["flinch_shot"]["deflect_chance"] = 0.0
+	var mag0: int = gs.get_equipped_weapon().mag_current
+	lvl.shoot_hazard(hz, false)
+	gs.apply_damage(10, lvl.player.global_position)
+	_check(not bool(hz["triggered"]) and gs.get_equipped_weapon().mag_current == mag0, "R-33/BC-015: hazard shot with deflect=0 cancels cleanly (0 ammo, not triggered)")
+
+	# Case 2: deflect=1 + hit_chance_mult=0 -> 1 ammo spent, hazard NOT triggered, physical miss VFX spawned
+	gs.weapon_cooldown = 0.0
+	lvl.player.action_anim = ""
+	lvl.impact_effects.clear()
+	gs.balance_config["flinch_shot"]["deflect_chance"] = 1.0
+	gs.balance_config["flinch_shot"]["hit_chance_mult"] = 0.0
+	var mag1: int = gs.get_equipped_weapon().mag_current
+	lvl.shoot_hazard(hz, false)
+	gs.apply_damage(10, lvl.player.global_position)
+	_check(not bool(hz["triggered"]) and gs.get_equipped_weapon().mag_current == mag1 - 1 and not lvl.impact_effects.is_empty(),
+		"R-33/BC-015: flinch hazard shot with 0%% hit spends 1 round, does NOT detonate, spawns miss VFX")
+
+	# Case 3: deflect=1 + hit_chance=100% -> 1 ammo spent, hazard detonated once
+	gs.weapon_cooldown = 0.0
+	lvl.player.action_anim = ""
+	gs.balance_config["flinch_shot"]["deflect_chance"] = 1.0
+	gs.balance_config["flinch_shot"]["hit_chance_mult"] = 10.0
+	gs.balance_config["accuracy"]["in_range_pistol"] = 1.0
+	var mag2: int = gs.get_equipped_weapon().mag_current
+	lvl.shoot_hazard(hz, false)
+	gs.apply_damage(10, lvl.player.global_position)
+	_check(bool(hz["triggered"]) and gs.get_equipped_weapon().mag_current == mag2 - 1,
+		"R-33/BC-015: flinch hazard shot that beats reduced accuracy spends 1 round and detonates once")
+
+	gs.load_balance_config()
+
+
+func _test_r34_bc018_burst_per_bullet_accuracy(gs: Node, lvl: Node) -> void:
+	gs.reset_run()
+	gs.is_dialogue_open = false
+	gs.is_menu_open = false
+	gs.equip_weapon(3) # mp5a5 (4-round burst)
+	gs.weapon_cooldown = 0.0
+	lvl.collision_img = null
+	lvl.impact_effects.clear()
+	lvl.pending_burst_shots.clear()
+	lvl.player.action_anim = ""
+	lvl.player.dash_timer = 0.0
+
+	var enemy_scene: PackedScene = load("res://src/entities/enemies/deformed_common.tscn") as PackedScene
+	var en: Node = enemy_scene.instantiate()
+	lvl.add_child(en)
+	en.global_position = lvl.player.global_position + Vector2(60, 0)
+	var hp0: int = en.hp
+
+	# With 0% hit chance, bullet 0 misses into floor/wall AND remaining 3 burst bullets STILL queue & roll independently
+	gs.balance_config["accuracy"]["in_range_smg"] = 0.0
+	var mag0: int = gs.get_equipped_weapon().mag_current
+	lvl.execute_weapon_attack_on(en, false)
+	_check(lvl.pending_burst_shots.size() == 3 and gs.get_equipped_weapon().mag_current == mag0 - 1,
+		"R-34/BC-018: missed 1st bullet in SMG burst still queues remaining 3 rounds for per-bullet rolls")
+	# Advance time to fire all 3 remaining bullets in forward order
+	lvl._process(0.5)
+	_check(lvl.pending_burst_shots.is_empty() and gs.get_equipped_weapon().mag_current == mag0 - 4 and en.hp == hp0 and lvl.impact_effects.size() == 4,
+		"R-34/BC-018: all 4 burst rounds rolled independently (4 ammo spent, 4 physical miss impacts, 0 dmg)")
+
+	gs.load_balance_config()
+	en.queue_free()
+	await process_frame
 
 
 func _test_r30_executiva_faro_atlas_and_states(gs: Node, lvl: Node) -> void:
@@ -686,7 +775,7 @@ func _test_r30_executiva_faro_atlas_and_states(gs: Node, lvl: Node) -> void:
 				all_20_ok = false
 	_check(all_20_ok, "R-30: all 4 Faro actions x 8 dirs resolve with exact flip_h and positive duration")
 
-	# 2. Verify EnemyBase state machine: PERCEIVE -> TELEGRAPH (continuous anim_elapsed) -> LUNGE -> RECOVERY (hit) & MISS (dodge/timeout)
+	# 2. Verify EnemyBase state machine with Cora's proposed timings (0.30 / 0.70 / 0.45 / 0.65 / 1.10s)
 	gs.reset_run()
 	gs.is_dialogue_open = false
 	gs.is_menu_open = false
@@ -699,9 +788,9 @@ func _test_r30_executiva_faro_atlas_and_states(gs: Node, lvl: Node) -> void:
 	gs.is_reloading = true
 	en._physics_process(0.05)
 	_check(en.state == 5, "R-30: reloading player triggers RELOAD_PERCEIVE (state=5)")
-	en._physics_process(0.30) # crosses 0.22s perception -> RELOAD_TELEGRAPH
-	_check(en.state == 6 and en.anim_elapsed > 0.20, "R-30: RELOAD_PERCEIVE -> RELOAD_TELEGRAPH keeps reload_sense elapsed continuous")
-	en._physics_process(0.50) # crosses 0.43s telegraph -> RELOAD_LUNGE
+	en._physics_process(0.35) # crosses 0.30s perception -> RELOAD_TELEGRAPH
+	_check(en.state == 6 and en.anim_elapsed > 0.30, "R-30: RELOAD_PERCEIVE -> RELOAD_TELEGRAPH keeps reload_sense elapsed continuous")
+	en._physics_process(0.75) # crosses 0.70s telegraph -> RELOAD_LUNGE
 	_check(en.state == 7 and is_zero_approx(en.anim_elapsed), "R-30: RELOAD_TELEGRAPH -> RELOAD_LUNGE resets anim_elapsed for reload_charge")
 
 	# Path A: confirmed hit -> RELOAD_RECOVERY (state=8)
@@ -711,18 +800,18 @@ func _test_r30_executiva_faro_atlas_and_states(gs: Node, lvl: Node) -> void:
 	lvl.player.action_anim = ""
 	en._physics_process(0.02)
 	_check(en.state == 8, "R-30: confirmed lunge hit enters RELOAD_RECOVERY (not generic COOLDOWN)")
-	en._physics_process(0.65)
+	en._physics_process(0.70) # crosses 0.65s recovery -> CHASE
 	_check(en.state == 1, "R-30: RELOAD_RECOVERY finishes back into CHASE")
 
 	# Path B: dodged/invulnerable contact -> RELOAD_MISS (state=9)
 	en.state = 7 # RELOAD_LUNGE
-	en.state_timer = 0.25
+	en.state_timer = 0.40
 	en.lunge_dir = Vector2.LEFT
 	en.global_position = lvl.player.global_position + Vector2(12.0, 0.0)
 	lvl.player.dash_timer = 0.25 # invulnerable dodge
 	en._physics_process(0.02)
 	_check(en.state == 9, "R-30: dodged lunge enters RELOAD_MISS")
-	en._physics_process(1.0)
+	en._physics_process(1.15) # crosses 1.10s miss_recovery -> CHASE
 	_check(en.state == 1, "R-30: RELOAD_MISS finishes back into CHASE")
 
 	# Path C: lunge timeout without contact -> RELOAD_MISS (state=9)

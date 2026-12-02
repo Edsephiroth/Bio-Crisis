@@ -659,9 +659,9 @@ func cycle_weapon_attachment(weapon_idx: int) -> String:
 
 func tune_weapon(target_idx: int, donor_idx: int, use_super_tool: bool = false) -> String:
 	if use_super_tool and super_tools <= 0:
-		return "Você precisa de 1 SuperTool (Kit de Precisão) para Tune sem destruir a doadora."
+		return "Você precisa de 1 Kit de Precisão para Modificação sem destruir a arma doadora."
 	if not use_super_tool and tools <= 0:
-		return "Você precisa de 1 Tool para fazer Tune."
+		return "Você precisa de 1 Kit de Armeiro para fazer Modificação."
 	if target_idx == donor_idx:
 		return "Escolha uma arma doadora diferente da arma alvo."
 	if target_idx < 0 or target_idx >= weapons.size() or donor_idx < 0 or donor_idx >= weapons.size():
@@ -706,9 +706,9 @@ func tune_weapon(target_idx: int, donor_idx: int, use_super_tool: bool = false) 
 
 func tune_armor(target_idx: int, donor_idx: int, use_super_tool: bool = false) -> String:
 	if use_super_tool and super_tools <= 0:
-		return "Você precisa de 1 SuperTool para Tune sem destruir a armadura doadora."
+		return "Você precisa de 1 Kit de Precisão para Modificação sem destruir a armadura doadora."
 	if not use_super_tool and tools <= 0:
-		return "Você precisa de 1 Tool para fazer Tune de Armadura."
+		return "Você precisa de 1 Kit de Armeiro para fazer Modificação de Armadura."
 	if target_idx == donor_idx:
 		return "Escolha uma armadura doadora diferente da armadura alvo."
 	if target_idx < 0 or target_idx >= armors.size() or donor_idx < 0 or donor_idx >= armors.size():
@@ -934,21 +934,21 @@ func spend_bp_upgrade(stat_type: String) -> String:
 		"gun_atk", "atk":
 			cost = 12
 			if bp < cost:
-				return "BP insuficiente (precisa de %d BP)." % cost
+				return "Créditos insuficientes (precisa de %d CR)." % cost
 			bp -= cost
 			w.attack_bonus += 3
-			msg = "Upgrade PE1: %s +3 ATK!" % w.display_name
+			msg = "Modificação: %s +3 ATK!" % w.display_name
 		"gun_rng":
 			cost = 10
 			if bp < cost:
-				return "BP insuficiente (precisa de %d BP)." % cost
+				return "Créditos insuficientes (precisa de %d CR)." % cost
 			bp -= cost
 			w.range_px = minf(400.0, w.range_px + 15.0)
 			msg = "Modificação: %s +15px Alcance!" % w.display_name
 		"gun_cap":
 			cost = 12
 			if bp < cost:
-				return "Créditos insuficientes (precisa de %d)." % cost
+				return "Créditos insuficientes (precisa de %d CR)." % cost
 			bp -= cost
 			w.capacity += 2
 			w.mag_current += 2
@@ -962,7 +962,7 @@ func spend_bp_upgrade(stat_type: String) -> String:
 			if w.perks.size() >= w.max_perks:
 				return "%s não tem slots livres de modificação (%d/%d)." % [w.display_name, w.perks.size(), w.max_perks]
 			if bp < cost or super_tools < 1:
-				return "Modificação raríssima: exige %d Créditos e 1 SuperTool!" % cost
+				return "Modificação raríssima: exige %d Créditos e 1 Kit de Precisão!" % cost
 			bp -= cost
 			super_tools -= 1
 			var new_pks: PackedStringArray = w.perks.duplicate()

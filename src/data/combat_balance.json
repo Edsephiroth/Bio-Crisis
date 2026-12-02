@@ -53,12 +53,12 @@
   },
   "reload_reflex": {
     "hearing_range_px": 300.0,
-    "perception_sec": 0.22,
-    "telegraph_sec": 0.43,
-    "lunge_sec": 0.30,
+    "perception_sec": 0.30,
+    "telegraph_sec": 0.70,
+    "lunge_sec": 0.45,
     "lunge_speed_mult": 2.05,
-    "recovery_sec": 0.55,
-    "miss_recovery_sec": 0.90,
+    "recovery_sec": 0.65,
+    "miss_recovery_sec": 1.10,
     "cooldown_sec": 5.5
   },
   "hazards": {
