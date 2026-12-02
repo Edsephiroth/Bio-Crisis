@@ -32,6 +32,8 @@ var _burn_accum: float = 0.0
 var frost_timer: float = 0.0
 var scanned_marked: bool = false
 var knockback_vel: Vector2 = Vector2.ZERO
+var stagger_immunity_timer: float = 0.0
+var _last_poise_notice_msec: int = 0
 
 var state: AIState = AIState.IDLE
 var state_timer: float = 0.0
@@ -95,12 +97,30 @@ func is_stunned() -> bool:
 	return state == AIState.SHOCK
 
 
-func apply_stun_knockdown(duration: float, push_vec: Vector2 = Vector2.ZERO, reason_label: String = "") -> void:
+func get_poise_immunity_duration() -> float:
+	if is_boss:
+		return GameState.get_balance("enemy_poise", "poise_immunity_boss_sec", 4.5)
+	return GameState.get_balance("enemy_poise", "poise_immunity_common_sec", 3.2)
+
+
+func apply_stun_knockdown(duration: float, push_vec: Vector2 = Vector2.ZERO, reason_label: String = "", bypass_poise: bool = true) -> void:
 	if state == AIState.DYING or hp <= 0:
+		return
+	var just_staggered_this_frame: bool = (state == AIState.SHOCK and anim_elapsed <= 0.001)
+	if not bypass_poise and stagger_immunity_timer > 0.0 and not just_staggered_this_frame:
+		if push_vec.length_squared() > 1.0:
+			var poise_push: float = GameState.get_balance("enemy_poise", "shotgun_poise_push_mult", 0.18)
+			knockback_vel = push_vec * poise_push
+		var now_ms: int = Time.get_ticks_msec()
+		if now_ms - _last_poise_notice_msec >= 950:
+			_last_poise_notice_msec = now_ms
+			EventBus.floating_text_requested.emit("IMPACÁVEL!", global_position + Vector2(0, -68), Color(1.0, 0.62, 0.28))
 		return
 	state = AIState.SHOCK
 	state_timer = maxf(state_timer, duration)
 	anim_elapsed = 0.0
+	if not bypass_poise:
+		stagger_immunity_timer = maxf(stagger_immunity_timer, get_poise_immunity_duration())
 	if push_vec.length_squared() > 1.0:
 		knockback_vel = push_vec
 	if reason_label != "":
@@ -244,6 +264,8 @@ func _physics_process(delta: float) -> void:
 	var to_player: Vector2 = player.global_position - global_position
 	var dist: float = GameState.get_perspective_distance(global_position, player.global_position, player.y_scale_movimento)
 
+	if state != AIState.SHOCK and stagger_immunity_timer > 0.0:
+		stagger_immunity_timer = maxf(0.0, stagger_immunity_timer - delta)
 	if spit_cooldown > 0.0:
 		spit_cooldown -= delta
 	if is_boss and boss_phase == 2 and shockwave_cooldown > 0.0:
@@ -461,7 +483,7 @@ func apply_weapon_perks(perks: PackedStringArray) -> void:
 		apply_burn(4.5)
 
 
-func take_damage(amount: int, is_crit: bool = false, hit_part: String = "body", is_dot: bool = false, force_stagger: bool = false, bonus_tag: String = "") -> void:
+func take_damage(amount: int, is_crit: bool = false, hit_part: String = "body", is_dot: bool = false, force_stagger: bool = false, bonus_tag: String = "", in_effective_range: bool = true) -> void:
 	if state == AIState.DYING:
 		return
 	var final_dmg: int = amount
@@ -504,11 +526,16 @@ func take_damage(amount: int, is_crit: bool = false, hit_part: String = "body", 
 	if is_boss:
 		EventBus.boss_status_changed.emit(hp > 0, enemy_name, hp, max_hp, boss_phase)
 
-	# Trigger Executiva Deformada shock/stagger animation on strong/crit hits or PE2 knockdown/Hydra/R.Slug
-	if hp > 0 and not is_dot and (force_stagger or is_crit or final_dmg >= 42):
-		state = AIState.SHOCK
-		state_timer = maxf(state_timer, 0.65 if force_stagger else 0.42)
-		anim_elapsed = 0.0
+	# Trigger shock/stagger ONLY if not poise-immune, and NEVER auto-stagger from mere damage/crit outside effective radius!
+	if hp > 0 and not is_dot:
+		var can_auto_stagger: bool = in_effective_range and (is_crit or final_dmg >= 48)
+		if force_stagger or can_auto_stagger:
+			if state != AIState.SHOCK and stagger_immunity_timer <= 0.0:
+				var stag_dur: float = (0.62 if force_stagger else 0.42) if in_effective_range else 0.28
+				state = AIState.SHOCK
+				state_timer = maxf(state_timer, stag_dur)
+				anim_elapsed = 0.0
+				stagger_immunity_timer = maxf(stagger_immunity_timer, get_poise_immunity_duration())
 
 	queue_redraw()
 

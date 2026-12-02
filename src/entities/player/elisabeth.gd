@@ -202,6 +202,8 @@ func _on_player_stats_changed() -> void:
 			var draw_spd: float = lerpf(1.0, 1.35, fam)
 			var draw_time: float = 0.54 / draw_spd
 			GameState.weapon_cooldown = maxf(GameState.weapon_cooldown, draw_time)
+			GameState.weapon_cooldown_max = maxf(GameState.weapon_cooldown_max, GameState.weapon_cooldown)
+			GameState.weapon_cooldowns_by_id[cur_w_id] = GameState.weapon_cooldown
 			AudioManager.play_sfx("reload", -5.5, 0.22)
 			if not get_tree().get_nodes_in_group("enemies").is_empty():
 				EventBus.floating_text_requested.emit("SACANDO 9MM", global_position + Vector2(0, -58), Color(0.82, 0.92, 1.0))
@@ -369,7 +371,7 @@ func _process(delta: float) -> void:
 	else:
 		camera.offset = Vector2.ZERO
 
-	if GameState.is_reloading or GameState.battery_overheat_timer > 0.0 or not get_tree().get_nodes_in_group("enemies").is_empty():
+	if GameState.is_reloading or GameState.weapon_cooldown > 0.0 or GameState.battery_overheat_timer > 0.0 or not get_tree().get_nodes_in_group("enemies").is_empty():
 		sphere_pulse += delta * 3.0
 		queue_redraw()
 
@@ -499,8 +501,9 @@ func _physics_process(delta: float) -> void:
 		action_anim_elapsed += delta
 		var cur_fidx: int = act_atlas.get_frame_index(act_anim_name, action_anim_elapsed, action_anim_speed) if (act_atlas != null and act_anim_name != "") else 999
 
-		# Allow crisp movement cancel after 9mm shot recoil recovery (frame >= 12), while letting smoke finish if standing still!
-		var wants_move_after_shot: bool = (action_anim == "shoot" and ranged_shot_fired and cur_fidx >= 12 and (kb_vec.length() > 0.14 or GameState.virtual_move_vector.length() > 0.14))
+		# Allow crisp movement cancel after 9mm shot recoil (frame >= 12) or Knife follow-through (frame >= 19)
+		var has_move_intent: bool = kb_vec.length() > 0.14 or GameState.virtual_move_vector.length() > 0.14
+		var wants_move_after_shot: bool = (action_anim == "shoot" and ranged_shot_fired and cur_fidx >= 12 and has_move_intent) or (action_anim == "attack" and melee_impact_fired and cur_fidx >= 19 and has_move_intent)
 		if not wants_move_after_shot:
 			velocity = Vector2.ZERO
 			_render_pose(action_anim, dir8, action_anim_elapsed, false, action_anim_speed)
@@ -541,7 +544,9 @@ func _physics_process(delta: float) -> void:
 						pending_ranged_payload = {}
 						ranged_shot_frame.emit(rp2)
 				var done: bool = act_atlas.is_one_shot_finished(act_anim_name, action_anim_elapsed, action_anim_speed)
-				if action_anim == "damage" and cur_fidx >= 18:
+				if action_anim == "attack" and melee_impact_fired and cur_fidx >= 21:
+					done = true
+				elif action_anim == "damage" and cur_fidx >= 18:
 					done = true
 				elif action_anim == "collect" and cur_fidx >= 26:
 					done = true
@@ -659,4 +664,13 @@ func _draw() -> void:
 		draw_rect(Rect2(tl, Vector2(bw, bh)), Color(0.05, 0.08, 0.12, 0.92))
 		draw_rect(Rect2(tl, Vector2(bw * prog, bh)), Color(0.25, 0.92, 1.0, 0.98))
 		draw_rect(Rect2(tl, Vector2(bw, bh)), Color(0.85, 0.96, 1.0, 0.8), false, 1.0)
+	elif GameState.weapon_cooldown > 0.06 and GameState.weapon_cooldown_max >= 0.65:
+		# Subtle mechanical pump / recoil recovery bar for firearms
+		var cprog: float = clampf(1.0 - (GameState.weapon_cooldown / GameState.weapon_cooldown_max), 0.0, 1.0)
+		var cbw: float = 38.0
+		var cbh: float = 3.8
+		var ctl := Vector2(-cbw * 0.5, -88.0)
+		draw_rect(Rect2(ctl, Vector2(cbw, cbh)), Color(0.08, 0.06, 0.04, 0.85))
+		draw_rect(Rect2(ctl, Vector2(cbw * cprog, cbh)), Color(0.96, 0.72, 0.26, 0.92))
+		draw_rect(Rect2(ctl, Vector2(cbw, cbh)), Color(0.95, 0.85, 0.65, 0.55), false, 1.0)
 

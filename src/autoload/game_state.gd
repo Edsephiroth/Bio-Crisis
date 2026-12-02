@@ -53,6 +53,7 @@ var ammo_by_type: Dictionary = {
 ## Real-Time Combat Timers & Cryo Belt Thermodynamics
 var weapon_cooldown: float = 0.0
 var weapon_cooldown_max: float = 0.55
+var weapon_cooldowns_by_id: Dictionary = {}
 var attachment_cooldown: float = 0.0
 var focus_charge: float = 100.0
 var laser_crit_ready: bool = false
@@ -231,6 +232,7 @@ func reset_run() -> void:
 
 	weapon_cooldown = 0.0
 	weapon_cooldown_max = 0.55
+	weapon_cooldowns_by_id = {}
 	attachment_cooldown = 0.0
 	focus_charge = 100.0
 	laser_crit_ready = false
@@ -294,12 +296,24 @@ func get_equipped_armor() -> ArmorData:
 func equip_weapon(index: int) -> void:
 	if index < 0 or index >= weapons.size():
 		return
+	var prev_idx: int = equipped_weapon_index
+	if prev_idx >= 0 and prev_idx < weapons.size() and weapon_cooldown > 0.0:
+		var prev_w: WeaponData = weapons[prev_idx]
+		weapon_cooldowns_by_id[prev_w.id] = maxf(float(weapon_cooldowns_by_id.get(prev_w.id, 0.0)), weapon_cooldown)
 	if is_reloading:
 		is_reloading = false
 		reload_timer = 0.0
 		pending_reload_ammo_type = ""
 	equipped_weapon_index = index
 	var w: WeaponData = get_equipped_weapon()
+	if index != prev_idx:
+		var cls_k: String = get_weapon_class_key(w)
+		var swap_ready: float = get_balance("weapon_cooldowns", "swap_heavy_ready_sec", 0.38) if (cls_k == "shotgun" or cls_k == "rifle") else get_balance("weapon_cooldowns", "swap_light_ready_sec", 0.20)
+		if w.is_melee:
+			swap_ready = 0.12
+		var stored_cd: float = float(weapon_cooldowns_by_id.get(w.id, 0.0))
+		weapon_cooldown = maxf(stored_cd, swap_ready)
+		weapon_cooldown_max = maxf(0.20, weapon_cooldown)
 	var ammo_info: Dictionary = BioDatabase.get_ammo_info(w.loaded_ammo_type)
 	var att_info: Dictionary = BioDatabase.get_attachment_info(w.attachment_id)
 	if w.perks.has("quickdraw"):
@@ -338,13 +352,17 @@ func has_armor_perk(perk_id: String) -> bool:
 
 
 func get_weapon_class_key(weapon: WeaponData) -> String:
-	if weapon.is_melee:
+	if weapon == null:
+		return "pistol"
+	if weapon.is_melee or weapon.fire_pattern == "melee":
 		return "melee"
-	match weapon.fire_pattern:
-		"spread": return "shotgun"
-		"auto": return "smg"
-		"precision": return "rifle"
-		_: return "pistol"
+	if weapon.caliber == "12G" or weapon.fire_pattern == "spread":
+		return "shotgun"
+	if weapon.caliber == "5.56mm" or weapon.fire_pattern == "precision":
+		return "rifle"
+	if weapon.fire_pattern == "auto" or weapon.fire_pattern == "burst":
+		return "smg"
+	return "pistol"
 
 
 func get_weapon_familiarity(weapon: WeaponData) -> float:
@@ -523,21 +541,51 @@ func consume_mag_ammo(count: int) -> int:
 	return used
 
 
-func start_weapon_cooldown(w: WeaponData) -> void:
-	var base_cd: float = 0.58
-	match w.fire_pattern:
-		"melee": base_cd = 0.36
-		"spread": base_cd = 0.88
-		"auto": base_cd = 0.48
-		"burst": base_cd = 0.60
-		"precision": base_cd = 0.56
-		_: base_cd = 0.52
+func start_weapon_cooldown(w: WeaponData, extra_burst_sec: float = 0.0) -> void:
+	if w == null:
+		return
+	var cls_key: String = get_weapon_class_key(w)
+	var nov_cd: float = 0.78
+	var exp_cd: float = 0.56
+	match cls_key:
+		"melee":
+			nov_cd = get_balance("weapon_cooldowns", "melee_novice_sec", 0.28)
+			exp_cd = get_balance("weapon_cooldowns", "melee_expert_sec", 0.16)
+		"shotgun":
+			nov_cd = get_balance("weapon_cooldowns", "shotgun_novice_sec", 1.72)
+			exp_cd = get_balance("weapon_cooldowns", "shotgun_expert_sec", 1.28)
+		"rifle":
+			nov_cd = get_balance("weapon_cooldowns", "rifle_novice_sec", 1.42)
+			exp_cd = get_balance("weapon_cooldowns", "rifle_expert_sec", 1.05)
+		"smg":
+			nov_cd = get_balance("weapon_cooldowns", "smg_novice_sec", 0.96)
+			exp_cd = get_balance("weapon_cooldowns", "smg_expert_sec", 0.70)
+		_:
+			nov_cd = get_balance("weapon_cooldowns", "pistol_novice_sec", 0.78)
+			exp_cd = get_balance("weapon_cooldowns", "pistol_expert_sec", 0.56)
+
 	var fam: float = get_weapon_familiarity(w)
-	base_cd *= lerpf(1.0, 0.82, fam)
+	var base_cd: float = lerpf(nov_cd, exp_cd, fam)
+
+	# High-pressure / heavy-slug ammunition recoil modifier
+	if not w.is_melee:
+		match w.loaded_ammo_type:
+			"12g_rslug":
+				base_cd *= 1.10
+			"556_ap", "9mm_spartan":
+				base_cd *= 1.08
+			"9mm_hydra", "12g_firefly":
+				base_cd *= 1.04
+
 	if w.perks.has("2comm"):
-		base_cd *= 0.65
-	weapon_cooldown_max = maxf(0.22, base_cd)
+		base_cd *= 0.78
+	if infection >= 70.0:
+		base_cd *= 1.12
+
+	var min_cd: float = 0.14 if w.is_melee else 0.38
+	weapon_cooldown_max = maxf(min_cd, base_cd + maxf(0.0, extra_burst_sec))
 	weapon_cooldown = weapon_cooldown_max
+	weapon_cooldowns_by_id[w.id] = weapon_cooldown
 	EventBus.player_stats_changed.emit()
 
 
@@ -981,10 +1029,23 @@ func tick_realtime(delta: float, is_player_moving_fast: bool = false) -> void:
 	var changed: bool = false
 	var immediate_sync: bool = false
 
-	# Real-time weapon cycle cooldown
+	# Real-time weapon cycle cooldown (including stored per-weapon pump/recoil timers)
 	if weapon_cooldown > 0.0:
 		weapon_cooldown = maxf(0.0, weapon_cooldown - delta)
+		if weapon_cooldown <= 0.0:
+			immediate_sync = true
 		changed = true
+	if not weapon_cooldowns_by_id.is_empty():
+		var expired_ids: Array[String] = []
+		for wid_v in weapon_cooldowns_by_id.keys():
+			var wid: String = str(wid_v)
+			var rem: float = maxf(0.0, float(weapon_cooldowns_by_id[wid]) - delta)
+			if rem <= 0.0:
+				expired_ids.append(wid)
+			else:
+				weapon_cooldowns_by_id[wid] = rem
+		for ex_id in expired_ids:
+			weapon_cooldowns_by_id.erase(ex_id)
 
 	# Real-time physical attachment secondary fire cooldown
 	if attachment_cooldown > 0.0:

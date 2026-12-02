@@ -998,8 +998,7 @@ func shoot_hazard(hz: Dictionary, _from_anim: bool = false) -> void:
 
 	# Consume 1 bullet to trigger the hazard
 	GameState.consume_mag_ammo(1)
-	if not _from_anim:
-		GameState.start_weapon_cooldown(weapon)
+	GameState.start_weapon_cooldown(weapon)
 	hz["triggered"] = true
 
 	var kind: String = str(hz.get("kind", "gas_cylinder"))
@@ -1308,10 +1307,12 @@ func _on_player_melee_impact(payload: Dictionary) -> void:
 		if is_cryo_vuln:
 			dmg *= 1.40
 			tags += " [CRIO +40%]"
-		en.take_damage(int(round(dmg)), is_back or is_cryo_vuln, GameState.selected_boss_part, false, false, tags)
-		en.knockback_vel += hit_dir * 78.0
+		var had_poise: bool = en.stagger_immunity_timer > 0.0
+		en.take_damage(int(round(dmg)), is_back or is_cryo_vuln, GameState.selected_boss_part, false, false, tags, true)
+		en.knockback_vel += hit_dir * (22.0 if had_poise else 78.0)
 		hit_count += 1
 
+	GameState.start_weapon_cooldown(weapon)
 	if hit_count > 0:
 		AudioManager.play_sfx("hit_enemy", -2.5, 0.16)
 		EventBus.screen_shake_requested.emit(4.2 if hit_count == 1 else 5.8, 0.12)
@@ -1364,10 +1365,10 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false) -> vo
 		if dist > max_r + 18.0:
 			EventBus.toast_message.emit("Aproxime-se para golpear com %s!" % weapon.display_name, Color(1.0, 0.75, 0.35))
 			return
-		# Natural melee familiarity progression: novice (ordinary woman) starts deliberate, gets faster with real use
+		# Natural melee familiarity progression: light blade has very fast post-impact recovery (set on melee_impact_frame)
 		var fam_melee: float = GameState.get_weapon_familiarity(weapon)
-		var melee_anim_spd: float = lerpf(1.10, 1.75, fam_melee)
-		GameState.weapon_cooldown = lerpf(1.05, 0.62, fam_melee)
+		var melee_anim_spd: float = lerpf(1.18, 1.80, fam_melee)
+		GameState.weapon_cooldown = 0.48
 		player.start_melee_attack({
 			"target": target,
 			"weapon": weapon,
@@ -1392,8 +1393,7 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false) -> vo
 		if GameState.darkness_timer > 0.0 and randf() < 0.35:
 			EventBus.weapon_fired.emit(player.global_position + Vector2(0, -24), target.global_position + Vector2(24, -40), false)
 			EventBus.floating_text_requested.emit("ERROU (DARKNESS)!", target.global_position + Vector2(0, -56), Color(0.65, 0.55, 0.9))
-			if not _from_anim:
-				GameState.start_weapon_cooldown(weapon)
+			GameState.start_weapon_cooldown(weapon)
 			return
 
 		var ammo_info: Dictionary = BioDatabase.get_ammo_info(weapon.loaded_ammo_type)
@@ -1403,8 +1403,9 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false) -> vo
 		var ammo_burn: bool = bool(ammo_info.get("burn", false))
 		var ammo_pierce_line: bool = bool(ammo_info.get("pierce_line", false))
 		var ammo_color: Color = ammo_info.get("color", Color(1.0, 0.92, 0.55, 1.0)) as Color
+		var out_stag_mult: float = GameState.get_balance("enemy_poise", "out_of_range_stagger_mult", 0.08)
 
-		# PE2 Back Attack detection: shooting from behind enemy's facing direction deals +35% damage & knocks down!
+		# PE2 Back Attack detection: shooting from behind enemy's facing direction deals +35% damage (& knocks down inside range!)
 		var is_back_attack: bool = shot_dir.dot(target.get_facing_vector()) > 0.38
 		var back_mult: float = 1.35 if is_back_attack else 1.0
 
@@ -1452,9 +1453,10 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false) -> vo
 		var hit_part: String = GameState.selected_boss_part if (in_range or bool(ammo_info.get("armor_pierce", false))) else "body"
 		var fam: float = GameState.get_weapon_familiarity(weapon)
 		var pellets_override: int = int(ammo_info.get("pellets", 5))
+		var extra_burst_dur: float = 0.0
 
 		if weapon.fire_pattern == "spread" and pellets_override > 1:
-			# SHOTGUN (12G Buckshot / 12G Firefly): Wide cone + heavy physical recoil + point-blank knockdown
+			# SHOTGUN (12G Buckshot / 12G Firefly): Wide cone + heavy physical recoil + stopping/pushback inside radius (gated by enemy poise!)
 			var pellet_count: int = pellets_override
 			var dmg_per_pellet: int = maxi(4, int(round(base_total / float(pellet_count))))
 			AudioManager.play_weapon_sfx(weapon.id, false)
@@ -1465,10 +1467,11 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false) -> vo
 			player.apply_recoil(shot_dir, recoil_push, recoil_rec)
 			EventBus.screen_shake_requested.emit(shake_pwr, 0.24)
 			var angles: Array[float] = [-0.28 * spread_scale, -0.14 * spread_scale, 0.0, 0.14 * spread_scale, 0.28 * spread_scale]
+			var tracer_len: float = maxf(max_r + 18.0, minf(dist + 12.0, max_r * 1.85))
 			var enemies_hit: Dictionary = {}
 			for ang in angles:
 				var pdir: Vector2 = shot_dir.rotated(ang)
-				var end_p: Vector2 = player.global_position + pdir * (max_r + 18.0)
+				var end_p: Vector2 = player.global_position + pdir * tracer_len
 				tracer_lines.append({
 					"from": player.global_position + Vector2(0, -24),
 					"to": end_p + Vector2(0, -24),
@@ -1485,25 +1488,35 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false) -> vo
 					if pdist <= max_r + 36.0 and absf(pdir.angle_to(rel.normalized())) <= 0.20:
 						enemies_hit[en] = int(enemies_hit.get(en, 0)) + 1
 			if enemies_hit.is_empty():
-				enemies_hit[target] = 3
+				enemies_hit[target] = 3 if in_range else 2
+			var pb_push: float = GameState.get_balance("enemy_poise", "shotgun_point_blank_push_px", 185.0)
+			var mid_push: float = GameState.get_balance("enemy_poise", "shotgun_mid_range_push_px", 120.0)
 			for en_key in enemies_hit.keys():
 				var en: EnemyBase = en_key as EnemyBase
 				if is_instance_valid(en):
 					var pellets_landed: int = int(enemies_hit[en_key])
-					var is_c: bool = in_range and (randf() < crit_chance)
+					var en_dist: float = GameState.get_perspective_distance(player.global_position, en.global_position, player.y_scale_movimento)
+					var en_in_range: bool = en_dist <= max_r
+					var en_pb: bool = en_dist <= 78.0
+					var is_c: bool = en_in_range and (randf() < crit_chance)
 					var total_en_dmg: int = int(round(float(dmg_per_pellet * pellets_landed) * (1.45 if is_c else 1.0)))
-					var stagger_hit: bool = is_point_blank or is_back_attack or (randf() < ammo_stagger_chance)
-					if is_point_blank:
-						en.apply_stun_knockdown(1.1, shot_dir * 165.0)
-					en.take_damage(total_en_dmg, is_c, hit_part, false, stagger_hit, hit_tags)
+					var stagger_hit: bool = en_in_range or (randf() < (ammo_stagger_chance * out_stag_mult))
+					en.take_damage(total_en_dmg, is_c, hit_part, false, stagger_hit, hit_tags, en_in_range)
 					if is_instance_valid(en) and en.hp > 0:
+						if en_in_range:
+							var en_dir: Vector2 = (en.global_position - player.global_position).normalized()
+							if en_dir.length_squared() < 0.01:
+								en_dir = shot_dir
+							var push_px: float = pb_push if en_pb else mid_push
+							var stag_dur: float = 0.85 if en_pb else 0.58
+							en.apply_stun_knockdown(stag_dur, en_dir * push_px, "RECUOU!" if en_pb else "", false)
 						if ammo_burn:
 							en.apply_burn(5.0)
 						en.apply_weapon_perks(weapon.perks)
 			GameState.record_weapon_fire(weapon)
 			fx_layer.queue_redraw()
 		else:
-			# SEQUENTIAL SHOTS (SMG 5x / M93R 3x / Rifle 2x / Pistol 2x / 12G R.Slug single heavy slug)
+			# SEQUENTIAL SHOTS (SMG 4x / M93R 3x / Rifle / Pistol / 12G R.Slug single heavy slug)
 			var num_bullets: int = 1 if weapon.loaded_ammo_type == "12g_rslug" else maxi(1, shots)
 			var per_bullet_base: float = base_total / float(num_bullets)
 			var tracer_col: Color = ammo_color
@@ -1513,6 +1526,7 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false) -> vo
 				tracer_col = Color(0.6, 1.0, 0.35, 1.0)
 
 			var interval: float = maxf(0.05, weapon.shot_interval * lerpf(1.0, 0.82, fam))
+			extra_burst_dur = float(maxi(0, num_bullets - 1)) * interval
 			var base_jit: float = 15.0 if weapon.fire_pattern == "auto" else (7.0 if weapon.fire_pattern == "burst" else 3.0)
 			var jit: float = base_jit * lerpf(1.25, 0.60, fam)
 			var per_recoil: float = 0.0
@@ -1527,10 +1541,12 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false) -> vo
 				per_recoil = lerpf(55.0, 18.0, fam)
 				per_rec_t = lerpf(0.06, 0.02, fam)
 
+			var burst_norm: float = 1.0 / sqrt(float(maxi(1, num_bullets)))
+			var eff_stag_prob: float = ammo_stagger_chance * burst_norm * (1.0 if in_range else out_stag_mult)
 			for b_i in range(num_bullets):
 				var is_c: bool = (in_range or bool(ammo_info.get("armor_pierce", false))) and (randf() < crit_chance)
 				var b_dmg: int = maxi(3, int(round(per_bullet_base * (1.45 if is_c else 1.0))))
-				var stagger_hit: bool = is_back_attack or (randf() < ammo_stagger_chance)
+				var stagger_hit: bool = (is_back_attack and in_range) or (randf() < eff_stag_prob)
 				var bullet_data: Dictionary = {
 					"delay": float(b_i) * interval,
 					"target": target,
@@ -1546,6 +1562,7 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false) -> vo
 					"recoil_rec": per_rec_t,
 					"apply_perks": b_i == num_bullets - 1,
 					"force_stagger": stagger_hit,
+					"in_range": in_range,
 					"bonus_tag": hit_tags if b_i == 0 else "",
 					"burn": ammo_burn,
 					"pierce_line": ammo_pierce_line,
@@ -1559,7 +1576,7 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false) -> vo
 
 		# Firing resets Critical Focus Ring so steady shots are rewarded over blind button mashing
 		GameState.focus_charge = 25.0 if weapon.perks.has("quickdraw") else 10.0
-		GameState.start_weapon_cooldown(weapon)
+		GameState.start_weapon_cooldown(weapon, extra_burst_dur)
 
 
 func _execute_single_queued_bullet(shot: Dictionary) -> void:
@@ -1587,18 +1604,21 @@ func _execute_single_queued_bullet(shot: Dictionary) -> void:
 		"width": float(shot.get("width", 2.4)),
 		"ttl": 0.12,
 	})
+	var shot_in_range: bool = bool(shot.get("in_range", true))
+	var force_stag: bool = bool(shot.get("force_stagger", false))
 	var push_back: float = float(shot.get("push_back", 0.0))
-	if push_back > 0.0 and bool(shot.get("force_stagger", false)):
-		target.apply_stun_knockdown(0.85, sdir * push_back)
 	target.take_damage(
 		int(shot["damage"]),
 		bool(shot["is_crit"]),
 		str(shot["hit_part"]),
 		false,
-		bool(shot.get("force_stagger", false)),
-		str(shot.get("bonus_tag", ""))
+		force_stag,
+		str(shot.get("bonus_tag", "")),
+		shot_in_range
 	)
 	if is_instance_valid(target) and target.hp > 0:
+		if shot_in_range and push_back > 0.0 and force_stag:
+			target.apply_stun_knockdown(0.75, sdir * push_back, "RECUOU!" if push_back >= 130.0 else "", false)
 		if bool(shot.get("burn", false)):
 			target.apply_burn(5.0)
 		if bool(shot.get("apply_perks", false)):
@@ -1606,14 +1626,16 @@ func _execute_single_queued_bullet(shot: Dictionary) -> void:
 
 	# 5.56mm Tungsten AP: Pierces through the primary target to hit enemies behind in line!
 	if bool(shot.get("pierce_line", false)):
+		var cur_r: float = GameState.get_current_range_px()
 		for node in get_tree().get_nodes_in_group("enemies"):
 			var other: EnemyBase = node as EnemyBase
 			if other == null or other == target or other.hp <= 0:
 				continue
 			var rel: Vector2 = other.global_position - player.global_position
 			var proj: float = rel.dot(sdir)
-			if proj > 20.0 and proj <= GameState.get_current_range_px() + 60.0 and absf(rel.cross(sdir)) <= 32.0:
-				other.take_damage(int(round(float(shot["damage"]) * 0.72)), bool(shot["is_crit"]), "body", false, true, " [AP PERFUROU]")
+			if proj > 20.0 and proj <= cur_r + 60.0 and absf(rel.cross(sdir)) <= 32.0:
+				var other_in_r: bool = proj <= cur_r
+				other.take_damage(int(round(float(shot["damage"]) * 0.72)), bool(shot["is_crit"]), "body", false, other_in_r, " [AP PERFUROU]", other_in_r)
 	fx_layer.queue_redraw()
 
 

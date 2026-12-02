@@ -241,11 +241,23 @@ func _refresh_hud() -> void:
 		pe_bar.modulate = Color(0.25, 0.85, 1.0)
 		pe_label.text = "BAT %d%%" % int(GameState.battery)
 
+	var eq_weapon: WeaponData = GameState.get_equipped_weapon()
+	var eq_cls: String = GameState.get_weapon_class_key(eq_weapon)
 	if GameState.is_reloading and GameState.reload_duration > 0.01:
 		atb_bar.max_value = 100.0
 		atb_bar.value = clampf((1.0 - GameState.reload_timer / GameState.reload_duration) * 100.0, 0.0, 100.0)
 		atb_bar.modulate = Color(0.35, 0.92, 1.0)
 		atb_label.text = "RECARGA %.1fs (CUIDADO!)" % GameState.reload_timer
+	elif not eq_weapon.is_melee and GameState.weapon_cooldown > 0.12 and GameState.weapon_cooldown_max > 0.35:
+		atb_bar.max_value = 100.0
+		atb_bar.value = clampf((1.0 - GameState.weapon_cooldown / GameState.weapon_cooldown_max) * 100.0, 0.0, 100.0)
+		atb_bar.modulate = Color(0.96, 0.68, 0.28)
+		if eq_cls == "shotgun":
+			atb_label.text = "PUMP / RECUO %.1fs" % GameState.weapon_cooldown
+		elif eq_cls == "rifle":
+			atb_label.text = "RECUO PESADO %.1fs" % GameState.weapon_cooldown
+		else:
+			atb_label.text = "CADÊNCIA %.1fs" % GameState.weapon_cooldown
 	else:
 		atb_bar.max_value = 100.0
 		atb_bar.value = GameState.focus_charge
@@ -305,12 +317,18 @@ func _refresh_hud() -> void:
 	btn_reload.text = "SEM RECARGA" if weapon.is_melee else ("RECARG..." if GameState.is_reloading else "RECARREGAR")
 
 	if btn_rt_fire != null:
-		btn_rt_fire.disabled = GameState.is_reloading
+		var w_cd: float = GameState.weapon_cooldown
+		btn_rt_fire.disabled = GameState.is_reloading or (not weapon.is_melee and w_cd > 0.06)
 		if weapon.is_melee:
 			btn_rt_fire.text = "GOLPEAR\n[FACA]"
+		elif GameState.is_reloading:
+			btn_rt_fire.text = "RECARG...\n%.1fs" % GameState.reload_timer
+		elif w_cd > 0.06:
+			var cd_prefix: String = "PUMP..." if eq_cls == "shotgun" else "RECUO..."
+			btn_rt_fire.text = "%s\n%.1fs" % [cd_prefix, w_cd]
 		else:
 			var crit_tag: String = " [CRIT!]" if (GameState.focus_charge >= 85.0 or GameState.laser_crit_ready) else ""
-			btn_rt_fire.text = "RECARG...\n%.1fs" % GameState.reload_timer if GameState.is_reloading else ("ATIRAR%s\n[%s %d/%d]" % [crit_tag, ammo_short, weapon.mag_current, weapon.capacity])
+			btn_rt_fire.text = "ATIRAR%s\n[%s %d/%d]" % [crit_tag, ammo_short, weapon.mag_current, weapon.capacity]
 
 	if btn_attachment != null:
 		var acd: float = GameState.attachment_cooldown
