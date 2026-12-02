@@ -5,7 +5,7 @@
     "hit_inoculation_common": 14.0,
     "hit_inoculation_boss": 22.0,
     "hit_inoculation_projectile": 10.0,
-    "growth_per_sec": 0.34,
+    "growth_per_sec": 0.187,
     "veggie_slow_mult": 0.35,
     "veggie_duration_sec": 90.0,
     "veggie_hp_relief": 35,
@@ -13,6 +13,9 @@
     "crisis_threshold_pct": 70.0,
     "crisis_hp_drain_amount": 5,
     "crisis_hp_drain_interval_sec": 2.0
+  },
+  "safe_room": {
+    "hp_regen_per_sec": 18.0
   },
   "cryo_belt": {
     "battery_regen_per_sec": 0.45,

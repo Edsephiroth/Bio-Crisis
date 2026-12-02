@@ -3,6 +3,10 @@ extends Node
 ## Global state manager for Elisabeth Shelley (Battery Thermodynamics, Manna Contamination, Inventory, Modificação, Status Timers, Save v3).
 
 const SAVE_PATH: String = "user://bio_crisis_save_1.json"
+const SAVE_TMP_PATH: String = "user://bio_crisis_save_1.json.tmp"
+const SAVE_BAK_PATH: String = "user://bio_crisis_save_1.json.bak"
+const SAVE_MIN_VERSION: int = 2
+const SAVE_CURRENT_VERSION: int = 3
 
 var level: int = 1
 var exp: int = 0
@@ -30,6 +34,8 @@ var veggie_slow_timer: float = 0.0
 var _infection_drain_accum: float = 0.0
 var _manna_stage_announced: int = 0
 var _hud_sync_accum: float = 0.0
+var _safe_heal_accum: float = 0.0
+var last_end_reason: String = ""
 var dialogue_close_grace_timer: float = 0.0
 
 var ammo_by_caliber: Dictionary = {
@@ -186,6 +192,18 @@ func get_balance(section: String, key: String, fallback: float) -> float:
 	return fallback
 
 
+func get_balance_bool(section: String, key: String, fallback: bool) -> bool:
+	if balance_config.has(section):
+		var sec: Variant = balance_config[section]
+		if typeof(sec) == TYPE_DICTIONARY and (sec as Dictionary).has(key):
+			var v: Variant = (sec as Dictionary)[key]
+			if typeof(v) == TYPE_BOOL:
+				return bool(v)
+			if typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT:
+				return float(v) != 0.0
+	return fallback
+
+
 func reset_run() -> void:
 	weapons = BioDatabase.create_starter_weapons()
 	armors = BioDatabase.create_starter_armors()
@@ -252,6 +270,8 @@ func reset_run() -> void:
 	is_menu_open = false
 	is_dialogue_open = false
 	is_game_over = false
+	last_end_reason = ""
+	_safe_heal_accum = 0.0
 	is_victory = false
 	current_room_id = "gala_hall"
 	saved_player_pos = Vector2(-1, -1)
@@ -787,6 +807,8 @@ func use_battery_cell() -> bool:
 
 
 func _get_player_world_pos() -> Vector2:
+	if not is_inside_tree():
+		return Vector2.ZERO
 	var nodes: Array[Node] = get_tree().get_nodes_in_group("player")
 	if not nodes.is_empty() and nodes[0] is Node2D:
 		return (nodes[0] as Node2D).global_position
@@ -821,11 +843,25 @@ func add_infection(amount: float, world_pos: Vector2) -> void:
 	infection = clampf(infection + gained, 0.0, 100.0)
 	EventBus.floating_text_requested.emit("+%d%% MANNA!" % int(round(gained)), world_pos + Vector2(0, -68), Color(1.0, 0.35, 0.55))
 	_check_manna_stage_transitions(world_pos)
-	EventBus.player_stats_changed.emit()
 	if infection >= 100.0:
-		is_game_over = true
+		end_run("manna", world_pos)
+		return
+	EventBus.player_stats_changed.emit()
+
+
+## BC-006: single, idempotent end-of-run path (HP 0 or MANNA 100%).
+## Flags first, then stats sync (Elisabeth plays death), then the overlay signal — exactly once.
+func end_run(reason: String, _world_pos: Vector2 = Vector2.ZERO) -> void:
+	if is_game_over or is_victory:
+		return
+	is_game_over = true
+	last_end_reason = reason
+	is_reloading = false
+	reload_timer = 0.0
+	if reason == "manna":
 		EventBus.toast_message.emit("CONTAMINAÇÃO MANNA 100%: Deformação irreversível!", Color(1.0, 0.2, 0.25))
-		EventBus.game_over_triggered.emit()
+	EventBus.player_stats_changed.emit()
+	EventBus.game_over_triggered.emit()
 
 
 func use_veggie_extract(world_pos: Vector2 = Vector2.ZERO) -> bool:
@@ -1082,7 +1118,7 @@ func tick_realtime(delta: float, is_player_moving_fast: bool = false) -> void:
 	if infection_pause_timer > 0.0:
 		infection_pause_timer = maxf(0.0, infection_pause_timer - delta)
 		changed = true
-	elif infection > 0.0 and not in_safe_room:
+	elif infection > 0.0 and not (in_safe_room and get_balance_bool("manna", "pause_in_safe_room", true)):
 		var mult_rate: float = get_balance("manna", "growth_per_sec", 0.34)
 		if veggie_slow_timer > 0.0:
 			mult_rate *= get_balance("manna", "veggie_slow_mult", 0.35)
@@ -1102,9 +1138,7 @@ func tick_realtime(delta: float, is_player_moving_fast: bool = false) -> void:
 				if ppos != Vector2.ZERO:
 					EventBus.floating_text_requested.emit("-%d HP (MANNA)" % drain_amt, ppos + Vector2(0, -52), Color(0.96, 0.26, 0.42))
 		if infection >= 100.0:
-			is_game_over = true
-			EventBus.toast_message.emit("CONTAMINAÇÃO MANNA 100%: Deformação irreversível!", Color(1.0, 0.2, 0.25))
-			EventBus.game_over_triggered.emit()
+			end_run("manna", _get_player_world_pos())
 			return
 	else:
 		_check_manna_stage_transitions()
@@ -1154,9 +1188,18 @@ func tick_realtime(delta: float, is_player_moving_fast: bool = false) -> void:
 			darkness_timer = 0.0
 			stiff_timer = 0.0
 			changed = true
+		# BC-001: FPS-independent regen (fractional accumulator; only whole HP is applied)
 		if hp < max_hp:
-			hp = mini(max_hp, hp + int(ceil(18.0 * delta)))
-			changed = true
+			_safe_heal_accum += get_balance("safe_room", "hp_regen_per_sec", 18.0) * delta
+			var gain: int = int(floor(_safe_heal_accum))
+			if gain > 0:
+				_safe_heal_accum -= float(gain)
+				hp = mini(max_hp, hp + gain)
+				changed = true
+		if hp >= max_hp:
+			_safe_heal_accum = 0.0
+	else:
+		_safe_heal_accum = 0.0
 
 	if changed:
 		_hud_sync_accum += delta
@@ -1195,13 +1238,11 @@ func apply_damage(amount: int, world_pos: Vector2) -> void:
 		use_medkit()
 		EventBus.floating_text_requested.emit("AUTO-MEDKIT!", world_pos + Vector2(0, -64), Color(0.3, 1.0, 0.6))
 
-	EventBus.player_stats_changed.emit()
-
 	if hp <= 0:
-		is_game_over = true
-		EventBus.game_over_triggered.emit()
-	else:
-		EventBus.player_hit_flinch.emit()
+		end_run("hp", world_pos)
+		return
+	EventBus.player_stats_changed.emit()
+	EventBus.player_hit_flinch.emit()
 
 
 func heal_player(amount: int, world_pos: Vector2) -> void:
@@ -1252,12 +1293,49 @@ func set_dialogue_open(open: bool) -> void:
 # --- SAVE / LOAD SYSTEM (persists on desktop & mobile Web IndexedDB) ---
 
 func has_save_file() -> bool:
-	return FileAccess.file_exists(SAVE_PATH)
+	return FileAccess.file_exists(SAVE_PATH) or FileAccess.file_exists(SAVE_BAK_PATH)
 
 
 func get_perspective_distance(a: Vector2, b: Vector2, y_scale: float = 0.8) -> float:
 	var ys: float = maxf(0.1, y_scale)
 	return Vector2(a.x - b.x, (a.y - b.y) / ys).length()
+
+
+func _write_text_verified(path: String, json_text: String) -> bool:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(json_text)
+	f.flush()
+	var write_err: Error = f.get_error()
+	f.close()
+	if write_err != OK:
+		return false
+	var vf := FileAccess.open(path, FileAccess.READ)
+	if vf == null:
+		return false
+	var check_text: String = vf.get_as_text()
+	vf.close()
+	var parsed: Variant = JSON.parse_string(check_text)
+	return parsed is Dictionary and int((parsed as Dictionary).get("version", 0)) == SAVE_CURRENT_VERSION
+
+
+func _replace_file_safe(tmp_path: String, dst_path: String) -> bool:
+	var abs_tmp: String = ProjectSettings.globalize_path(tmp_path)
+	var abs_dst: String = ProjectSettings.globalize_path(dst_path)
+	var err: Error = DirAccess.rename_absolute(abs_tmp, abs_dst)
+	if err == OK:
+		return true
+	# Fallback for filesystems where rename over existing fails (e.g. Web/IndexedDB)
+	var src := FileAccess.open(tmp_path, FileAccess.READ)
+	if src == null:
+		return false
+	var content: String = src.get_as_text()
+	src.close()
+	var ok: bool = _write_text_verified(dst_path, content)
+	if ok:
+		DirAccess.remove_absolute(abs_tmp)
+	return ok
 
 
 func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
@@ -1306,7 +1384,7 @@ func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
 
 	var room_data: Dictionary = RoomDatabase.get_room(current_room_id)
 	var payload: Dictionary = {
-		"version": 3,
+		"version": SAVE_CURRENT_VERSION,
 		"timestamp": Time.get_datetime_string_from_system(false, true),
 		"room_id": current_room_id,
 		"room_title": str(room_data.get("title", current_room_id)),
@@ -1346,31 +1424,123 @@ func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
 		"weapon_familiarity": weapon_familiarity,
 	}
 
-	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
-	if f == null:
+	var json_text: String = JSON.stringify(payload, "\t")
+	if not _write_text_verified(SAVE_TMP_PATH, json_text):
+		EventBus.toast_message.emit("Erro ao gravar progresso! Save anterior preservado.", Color(1.0, 0.3, 0.3))
 		return false
-	f.store_string(JSON.stringify(payload, "\t"))
-	f.close()
+
+	# Preserve previous valid save as backup before replacing primary
+	if FileAccess.file_exists(SAVE_PATH):
+		var old_d: Dictionary = _load_and_validate_save_file(SAVE_PATH)
+		if not old_d.is_empty():
+			var old_f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+			if old_f != null:
+				var old_txt: String = old_f.get_as_text()
+				old_f.close()
+				var bak := FileAccess.open(SAVE_BAK_PATH, FileAccess.WRITE)
+				if bak != null:
+					bak.store_string(old_txt)
+					bak.flush()
+					bak.close()
+
+	if not _replace_file_safe(SAVE_TMP_PATH, SAVE_PATH):
+		EventBus.toast_message.emit("Erro ao finalizar gravação do save!", Color(1.0, 0.3, 0.3))
+		return false
+
 	AudioManager.play_sfx("heal", -3.0, 0.0)
 	EventBus.toast_message.emit("Progresso salvo GRÁTIS no Terminal de Segurança!", Color(0.35, 1.0, 0.7))
 	return true
 
 
-func get_save_summary() -> Dictionary:
-	if not has_save_file():
+func _is_num(v: Variant) -> bool:
+	return typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT
+
+
+func _migrate_save_v2_to_v3(d: Dictionary) -> Dictionary:
+	var out: Dictionary = d.duplicate(true)
+	if not out.has("max_battery") and out.has("max_pe"):
+		out["max_battery"] = out["max_pe"]
+	if not out.has("battery") and out.has("pe"):
+		out["battery"] = out["pe"]
+	if not out.has("battery_cells") and out.has("pe_lights"):
+		out["battery_cells"] = out["pe_lights"]
+	out["version"] = SAVE_CURRENT_VERSION
+	return out
+
+
+func _validate_save_dict(raw: Dictionary) -> Dictionary:
+	if not _is_num(raw.get("version", null)):
 		return {}
-	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+	var ver: int = int(raw["version"])
+	if ver < SAVE_MIN_VERSION or ver > SAVE_CURRENT_VERSION:
+		return {}
+	var d: Dictionary = _migrate_save_v2_to_v3(raw) if ver == 2 else raw
+
+	# Core numeric fields & non-negative invariants
+	var req_non_neg: Array[String] = [
+		"exp", "bp", "play_time_seconds", "medkits", "battery_cells",
+		"veggie_extracts", "purge_cartridges", "tools", "super_tools", "infection",
+	]
+	for k in req_non_neg:
+		if d.has(k):
+			if not _is_num(d[k]) or is_nan(float(d[k])) or is_inf(float(d[k])) or float(d[k]) < 0.0:
+				return {}
+	if float(d.get("infection", 0.0)) > 100.0:
+		return {}
+
+	var req_pos: Array[String] = ["level", "max_hp", "hp", "max_battery", "cryo_pulse_level"]
+	for kp in req_pos:
+		if d.has(kp):
+			if not _is_num(d[kp]) or is_nan(float(d[kp])) or is_inf(float(d[kp])) or float(d[kp]) <= 0.0:
+				return {}
+	if d.has("battery"):
+		if not _is_num(d["battery"]) or is_nan(float(d["battery"])) or float(d["battery"]) < 0.0:
+			return {}
+
+	var rid: String = str(d.get("room_id", ""))
+	if rid == "" or not RoomDatabase.ROOM_META.has(rid):
+		return {}
+	if d.has("player_x") and (not _is_num(d["player_x"]) or is_nan(float(d["player_x"])) or is_inf(float(d["player_x"]))):
+		return {}
+	if d.has("player_y") and (not _is_num(d["player_y"]) or is_nan(float(d["player_y"])) or is_inf(float(d["player_y"]))):
+		return {}
+
+	if d.has("ammo_by_type"):
+		if not (d["ammo_by_type"] is Dictionary):
+			return {}
+		for ak in (d["ammo_by_type"] as Dictionary).keys():
+			var av: Variant = (d["ammo_by_type"] as Dictionary)[ak]
+			if not _is_num(av) or int(av) < 0:
+				return {}
+	if d.has("weapons") and not (d["weapons"] is Array):
+		return {}
+	if d.has("armors") and not (d["armors"] is Array):
+		return {}
+	return d
+
+
+func _load_and_validate_save_file(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return {}
+	var f := FileAccess.open(path, FileAccess.READ)
 	if f == null:
 		return {}
 	var text: String = f.get_as_text()
 	f.close()
-	var parsed: Variant = JSON.parse_string(text)
-	if parsed is Dictionary:
-		var d: Dictionary = parsed as Dictionary
-		if int(d.get("version", 1)) < 2:
-			return {}
-		return d
-	return {}
+	if text.strip_edges() == "":
+		return {}
+	var parser := JSON.new()
+	if parser.parse(text) != OK or not (parser.data is Dictionary):
+		return {}
+	return _validate_save_dict(parser.data as Dictionary)
+
+
+func get_save_summary() -> Dictionary:
+	var primary: Dictionary = _load_and_validate_save_file(SAVE_PATH)
+	if not primary.is_empty():
+		return primary
+	# Automatic fallback to last verified backup if primary was corrupted/truncated
+	return _load_and_validate_save_file(SAVE_BAK_PATH)
 
 
 func load_game() -> bool:
@@ -1378,6 +1548,7 @@ func load_game() -> bool:
 	if data.is_empty():
 		return false
 
+	# Validation succeeded completely BEFORE mutating/resetting current run state
 	reset_run()
 	active_character_index = clampi(int(data.get("active_character_index", 0)), 0, PLAYABLE_CHARACTERS.size() - 1)
 	level = int(data.get("level", 1))

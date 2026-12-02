@@ -34,10 +34,12 @@ jobs:
           unzip -qo /tmp/godot_dl/templates.tpz -d /tmp/godot_dl/tpl
           mv /tmp/godot_dl/tpl/templates/* ~/.local/share/godot/export_templates/4.3.stable/
 
-      - name: Import resources & Export Web build
+      - name: Import resources, run headless tests & Export Web build
         run: |
+          set -e
           mkdir -p build/web
-          godot --headless --import --quit || true
+          godot --headless --audio-driver Dummy --import --quit
+          godot --headless --audio-driver Dummy --path . -s res://tests/run_all.gd
           godot --headless --verbose --export-release "Web" build/web/index.html
           ls -lh build/web
 

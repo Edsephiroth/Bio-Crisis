@@ -380,7 +380,8 @@ func _physics_process(delta: float) -> void:
 			if dist <= attack_range + 8.0:
 				if not player.is_invulnerable():
 					GameState.apply_damage(attack_damage, player.global_position)
-					GameState.add_infection(infection_inoculation, player.global_position)
+					var lunge_inoc: float = GameState.get_balance("manna", "hit_inoculation_boss" if is_boss else "hit_inoculation_common", 22.0 if is_boss else infection_inoculation)
+					GameState.add_infection(lunge_inoc, player.global_position)
 				reload_reflex_cooldown = GameState.get_balance("reload_reflex", "cooldown_sec", 5.5)
 				state = AIState.COOLDOWN
 				state_timer = GameState.get_balance("reload_reflex", "recovery_sec", 0.55)
@@ -403,7 +404,8 @@ func _physics_process(delta: float) -> void:
 				if dist <= attack_range + 24.0 and not player.is_invulnerable():
 					var dmg: int = int(round(float(attack_damage) * (0.65 if arms_broken else 1.0)))
 					GameState.apply_damage(dmg, player.global_position)
-					GameState.add_infection(22.0 if is_boss else infection_inoculation, player.global_position)
+					var hit_inoc: float = GameState.get_balance("manna", "hit_inoculation_boss" if is_boss else "hit_inoculation_common", 22.0 if is_boss else infection_inoculation)
+					GameState.add_infection(hit_inoc, player.global_position)
 					if is_boss and randf() < 0.35:
 						GameState.apply_status("stiff", 5.0, player.global_position)
 				state = AIState.COOLDOWN

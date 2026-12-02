@@ -426,7 +426,10 @@ func _on_game_over() -> void:
 	end_overlay.visible = true
 	end_title.text = "SINAL VITAL PERDIDO"
 	end_title.modulate = Color(1.0, 0.3, 0.35)
-	end_subtitle.text = "Elisabeth caiu no Salão de Gala da ONG Children First."
+	if GameState.last_end_reason == "manna":
+		end_subtitle.text = "A contaminação MANNA tomou o corpo de Elisabeth. Deformação irreversível."
+	else:
+		end_subtitle.text = "Elisabeth caiu no Salão de Gala da ONG Children First."
 
 
 func _on_victory() -> void:
@@ -538,3 +541,8 @@ func _try_touch_action(pos: Vector2) -> bool:
 			(entry["cb"] as Callable).call()
 			return true
 	return false
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
+		_active_touches.clear()

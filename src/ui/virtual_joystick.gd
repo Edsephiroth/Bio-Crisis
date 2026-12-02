@@ -68,6 +68,13 @@ func _reset_knob() -> void:
 	queue_redraw()
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
+		_reset_knob()
+	elif what == NOTIFICATION_VISIBILITY_CHANGED and not is_visible_in_tree():
+		_reset_knob()
+
+
 func _draw() -> void:
 	var center: Vector2 = size * 0.5
 	draw_circle(center, max_radius, Color(0.06, 0.12, 0.18, 0.45))

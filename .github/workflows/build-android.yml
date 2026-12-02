@@ -39,7 +39,8 @@ jobs:
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
-          godot --headless --import --quit || true
+          godot --headless --audio-driver Dummy --import --quit
+          godot --headless --audio-driver Dummy --path . -s res://tests/run_all.gd
           godot --headless --verbose --export-debug "Android" build/android/bio-crisis-debug.apk
           ls -lh build/android
 

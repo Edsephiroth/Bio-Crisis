@@ -45,6 +45,7 @@ var _fever_pulse: float = 0.0
 var _last_equipped_weapon_id: String = ""
 signal melee_impact_frame(payload: Dictionary)
 signal ranged_shot_frame(payload: Dictionary)
+signal action_cancelled(action: String, reason: String)
 signal open_door_finished(payload: Dictionary)
 
 var dash_timer: float = 0.0
@@ -95,12 +96,10 @@ func play_action_anim(act: String, speed_mult: float = 1.0) -> void:
 		return
 	if action_anim == "open_door" and act != "death":
 		return
-	# Flush any pending shot/melee before replacing action
-	if action_anim == "shoot" and not ranged_shot_fired and not pending_ranged_payload.is_empty():
-		ranged_shot_fired = true
-		var rp: Dictionary = pending_ranged_payload
-		pending_ranged_payload = {}
-		ranged_shot_frame.emit(rp)
+	# BC-002 (decisão do Ed): ação interrompida ANTES do frame de impacto é CANCELADA.
+	# Não sai tiro, não gasta munição; o tempo (cooldown) já investido é perdido.
+	if act != action_anim:
+		cancel_pending_actions(act)
 	var target_atlas: CharacterAtlas = _pick_atlas_for_action(act, dir8)
 	if target_atlas == null:
 		return
@@ -116,6 +115,22 @@ func play_action_anim(act: String, speed_mult: float = 1.0) -> void:
 	if act != "shoot":
 		pending_ranged_payload = {}
 		ranged_shot_fired = false
+
+
+## Cancels any queued shot / blade impact that has not reached its contact frame yet.
+func cancel_pending_actions(reason: String = "") -> void:
+	var had_shot: bool = action_anim == "shoot" and not ranged_shot_fired and not pending_ranged_payload.is_empty()
+	var had_melee: bool = action_anim == "attack" and not melee_impact_fired and not pending_melee_payload.is_empty()
+	pending_ranged_payload = {}
+	pending_melee_payload = {}
+	if had_shot:
+		ranged_shot_fired = true
+	if had_melee:
+		melee_impact_fired = true
+	if (had_shot or had_melee) and (reason == "damage" or reason == "death"):
+		action_cancelled.emit("shoot" if had_shot else "attack", reason)
+		if reason == "damage":
+			EventBus.floating_text_requested.emit("TIRO INTERROMPIDO" if had_shot else "GOLPE INTERROMPIDO", global_position + Vector2(0, -66), Color(0.78, 0.78, 0.82))
 
 
 func start_open_door(door_dir: Vector2, payload: Dictionary, speed_mult: float = 1.55) -> void:
@@ -183,6 +198,12 @@ func _ready() -> void:
 	EventBus.tactical_mode_changed.connect(_on_tactical_changed)
 	EventBus.player_stats_changed.connect(_on_player_stats_changed)
 	EventBus.player_hit_flinch.connect(_on_player_hit_flinch)
+	EventBus.game_over_triggered.connect(_on_game_over_triggered)
+
+
+func _on_game_over_triggered() -> void:
+	if action_anim != "death":
+		play_action_anim("death", 1.0)
 
 
 func _on_player_hit_flinch() -> void:
@@ -197,6 +218,10 @@ func _on_player_stats_changed() -> void:
 	var cur_w_id: String = cur_w.id if cur_w != null else ""
 	if _last_equipped_weapon_id != "" and cur_w_id != _last_equipped_weapon_id:
 		_last_equipped_weapon_id = cur_w_id
+		# BC-002: trocar de arma no meio do disparo/golpe cancela a ação da arma anterior
+		if action_anim == "shoot" or action_anim == "attack":
+			cancel_pending_actions("weapon_switch")
+			action_anim = ""
 		if cur_w_id == "tactical_9mm" and pistol_atlas != null and not GameState.is_game_over and action_anim != "open_door":
 			var fam: float = GameState.get_weapon_familiarity(cur_w)
 			var draw_spd: float = lerpf(1.0, 1.35, fam)
