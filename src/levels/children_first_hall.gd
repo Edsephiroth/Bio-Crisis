@@ -547,82 +547,25 @@ func _spawn_room_hazards(room_id: String) -> void:
 
 
 func _is_point_blocked_by_mask(pos: Vector2) -> bool:
-	if collision_img == null:
-		return false
-	var ix: int = int(pos.x)
-	var iy: int = int(pos.y)
-	if ix < 0 or iy < 0 or ix >= collision_img.get_width() or iy >= collision_img.get_height():
-		return true
-	return collision_img.get_pixel(ix, iy).a >= 0.5
+	return CombatResolver.is_point_blocked(collision_img, pos)
 
 
-## BC-007: ray-marches the room's alpha collision mask between two world points.
-## Skips a small 6px margin at each endpoint so characters hugging a wall aren't self-occluded.
 func _has_line_of_sight(from_pos: Vector2, to_pos: Vector2) -> bool:
-	if collision_img == null:
-		return true
-	var delta_v: Vector2 = to_pos - from_pos
-	var total_dist: float = delta_v.length()
-	if total_dist <= 12.0:
-		return true
-	var dir_v: Vector2 = delta_v / total_dist
-	var step_px: float = 6.0
-	var d: float = 6.0
-	var limit: float = total_dist - 6.0
-	while d < limit:
-		if _is_point_blocked_by_mask(from_pos + dir_v * d):
-			return false
-		d += step_px
-	return true
+	return CombatResolver.has_line_of_sight(collision_img, from_pos, to_pos)
 
 
-## Ray-marches a deviated bullet ray against the room collision mask to find visible wall impacts.
 func _raycast_wall_impact(from_pos: Vector2, dir: Vector2, max_dist: float) -> Dictionary:
-	var n_dir: Vector2 = dir.normalized() if dir.length_squared() > 0.001 else Vector2.RIGHT
-	if collision_img != null:
-		var d: float = 10.0
-		while d <= max_dist:
-			var pt: Vector2 = from_pos + n_dir * d
-			if _is_point_blocked_by_mask(pt):
-				return {"hit_wall": true, "pos": pt}
-			d += 4.0
-	return {"hit_wall": false, "pos": from_pos + n_dir * max_dist}
+	return CombatResolver.raycast_wall_impact(collision_img, from_pos, dir, max_dist)
 
 
-## Physical miss feedback (Ed's realism directive): renders the stray round hitting a visible wall
-## (sparks + plaster/stone chips) or skidding into the floor (scuff + dust puff) instead of 'ERROU!' text.
 func _spawn_miss_impact(shot_dir: Vector2, target_pos: Vector2, max_dist: float, tracer_col: Color, is_flinch: bool = false) -> void:
-	var base_dir: Vector2 = shot_dir.normalized() if shot_dir.length_squared() > 0.001 else Vector2.RIGHT
-	var sign_f: float = -1.0 if randf() < 0.5 else 1.0
-	var base_spread: float = GameState.get_balance("flinch_shot", "deflect_spread_rad", 0.38) if is_flinch else 0.22
-	var deflect_ang: float = sign_f * randf_range(base_spread * 0.65, base_spread * 1.25)
-	var stray_dir: Vector2 = base_dir.rotated(deflect_ang)
-	var dist_to_target: float = player.global_position.distance_to(target_pos)
-	var ray_len: float = clampf(dist_to_target + randf_range(18.0, 88.0), 56.0, maxf(120.0, max_dist))
-	var ray: Dictionary = _raycast_wall_impact(player.global_position, stray_dir, ray_len)
-	var hit_wall: bool = bool(ray["hit_wall"])
-	var hit_pos: Vector2 = ray["pos"] as Vector2
-	var visual_end: Vector2 = hit_pos + Vector2(0, -18 if hit_wall else -2)
-	tracer_lines.append({
-		"from": player.global_position + Vector2(0, -24),
-		"to": visual_end,
-		"color": Color(tracer_col.r, tracer_col.g, tracer_col.b, 0.78),
-		"width": 1.9,
-		"ttl": 0.11,
-	})
-	var chips: Array[Vector2] = []
-	var back_dir: Vector2 = -stray_dir
-	for _c in range(5 if hit_wall else 4):
-		var c_ang: float = randf_range(-1.15, 1.15)
-		chips.append(back_dir.rotated(c_ang) * randf_range(10.0, 24.0 if hit_wall else 16.0))
-	impact_effects.append({
-		"surface": "wall" if hit_wall else "floor",
-		"pos": visual_end,
-		"ttl": 0.42 if hit_wall else 0.52,
-		"max_ttl": 0.42 if hit_wall else 0.52,
-		"chips": chips,
-		"flinch": is_flinch,
-	})
+	var spread_rad: float = GameState.get_balance("flinch_shot", "deflect_spread_rad", 0.38)
+	var built: Dictionary = CombatResolver.build_miss_impact(
+		collision_img, player.global_position, shot_dir, target_pos, max_dist, tracer_col, is_flinch, spread_rad
+	)
+	tracer_lines.append(built["tracer"] as Dictionary)
+	impact_effects.append(built["impact"] as Dictionary)
+	var hit_wall: bool = bool(built["hit_wall"])
 	AudioManager.play_sfx("step", -7.5 if hit_wall else -9.0, 0.38 if hit_wall else 0.15)
 	fx_layer.queue_redraw()
 
@@ -1095,13 +1038,8 @@ func shoot_hazard(hz: Dictionary, _from_anim: bool = false) -> void:
 			return
 		GameState.start_weapon_cooldown(weapon)
 		var shoot_spd: float = lerpf(1.0, 1.35, GameState.get_weapon_familiarity(weapon))
-		player.start_ranged_shot(shot_dir, {
-			"kind": "hazard",
-			"hazard": hz,
-			"weapon_id": weapon.id,
-			"ammo_type": weapon.loaded_ammo_type,
-			"room_gen": _room_generation,
-		}, shoot_spd)
+		var hctx: AttackContext = AttackContext.for_hazard(weapon, hz, shot_dir, _room_generation)
+		player.start_ranged_shot(shot_dir, hctx.to_payload(), shoot_spd)
 		return
 
 	# Consume 1 bullet to trigger the hazard
@@ -1184,19 +1122,12 @@ func shoot_hazard(hz: Dictionary, _from_anim: bool = false) -> void:
 
 
 func get_nearest_enemy_in_range(require_los: bool = true) -> EnemyBase:
-	var best: EnemyBase = null
-	var best_dist: float = 99999.0
-	for node in get_tree().get_nodes_in_group("enemies"):
-		var en: EnemyBase = node as EnemyBase
-		if en == null or en.hp <= 0:
-			continue
-		if require_los and player != null and not _has_line_of_sight(player.global_position, en.global_position):
-			continue
-		var d: float = GameState.get_perspective_distance(player.global_position, en.global_position, player.y_scale_movimento)
-		if d < best_dist:
-			best_dist = d
-			best = en
-	return best
+	if player == null:
+		return null
+	return CombatResolver.find_nearest_enemy(
+		collision_img, player.global_position, player.y_scale_movimento,
+		get_tree().get_nodes_in_group("enemies"), require_los
+	)
 
 
 func execute_quick_tactical_fire() -> void:
@@ -1352,91 +1283,28 @@ func execute_attachment_action() -> void:
 
 
 func _compute_pe2_attenuation(dist: float, max_r: float) -> float:
-	# PE2 5-band attenuation + Point-Blank bonus (<= 68 px)
-	if dist <= 68.0:
-		return 1.25 # Point-Blank bonus!
-	elif dist <= max_r * 0.65:
-		return 1.05
-	elif dist <= max_r:
-		return 1.0
-	elif dist <= max_r * 1.25:
-		return 0.82
-	elif dist <= max_r * 1.55:
-		return 0.64
-	else:
-		return 0.45
+	return CombatResolver.compute_pe2_attenuation(dist, max_r)
 
 
 func _on_player_melee_impact(payload: Dictionary) -> void:
 	if GameState.is_game_over or GameState.is_victory:
 		return
-	if int(payload.get("room_gen", _room_generation)) != _room_generation:
-		return
-	var weapon: WeaponData = payload.get("weapon") as WeaponData
+	var ctx: AttackContext = AttackContext.from_payload(payload, _room_generation)
 	var equipped: WeaponData = GameState.get_equipped_weapon()
-	if weapon == null:
-		weapon = equipped
-	var expected_wid: String = str(payload.get("weapon_id", weapon.id if weapon != null else ""))
-	if equipped == null or (expected_wid != "" and equipped.id != expected_wid):
+	if not ctx.is_valid_for(_room_generation, equipped, false):
 		return
-	var max_r: float = float(payload.get("max_r", GameState.get_current_range_px()))
-	var sweep_r: float = max_r + 28.0
+	var weapon: WeaponData = ctx.weapon_ref if ctx.weapon_ref != null else equipped
+	if ctx.max_r <= 0.0:
+		ctx.max_r = GameState.get_current_range_px()
 
-	var target_v: Variant = payload.get("target")
-	var aim_dir: Vector2 = payload.get("shot_dir", player.facing_dir) as Vector2
-	if is_instance_valid(target_v):
-		var primary: EnemyBase = target_v as EnemyBase
-		if primary != null and primary.hp > 0:
-			var tdir: Vector2 = (primary.global_position - player.global_position).normalized()
-			if tdir.length_squared() > 0.01:
-				aim_dir = tdir
-	if aim_dir.length_squared() < 0.01:
-		aim_dir = player.facing_dir if player.facing_dir.length_squared() > 0.01 else Vector2.DOWN
-
-	# Physical steel slash arc visual (subtle, non-magical)
-	var arc_pts: Array[Vector2] = []
-	for a_step in [-0.90, -0.45, 0.0, 0.45, 0.90]:
-		arc_pts.append(player.global_position + Vector2(0, -24) + aim_dir.rotated(a_step) * (max_r * 0.85))
-	for i in range(arc_pts.size() - 1):
-		tracer_lines.append({
-			"from": arc_pts[i],
-			"to": arc_pts[i + 1],
-			"color": Color(0.92, 0.95, 1.0, 0.72),
-			"width": 2.6,
-			"ttl": 0.11,
-		})
-
-	# Area Cleave: hits ALL enemies clustered inside the blade sweep (blocked by walls — BC-007)
-	var base_melee: float = float(GameState.get_total_attack()) * 0.92
-	var hit_count: int = 0
-	for node in get_tree().get_nodes_in_group("enemies"):
-		var en: EnemyBase = node as EnemyBase
-		if en == null or en.hp <= 0:
-			continue
-		var dist: float = GameState.get_perspective_distance(player.global_position, en.global_position, player.y_scale_movimento)
-		if dist > sweep_r:
-			continue
-		if not _has_line_of_sight(player.global_position, en.global_position):
-			continue
-		var rel: Vector2 = en.global_position - player.global_position
-		var in_arc: bool = (dist <= 46.0) or (rel.length_squared() > 0.01 and absf(aim_dir.angle_to(rel.normalized())) <= 1.15)
-		if not in_arc:
-			continue
-		var hit_dir: Vector2 = rel.normalized() if rel.length_squared() > 0.01 else aim_dir
-		var dmg: float = base_melee
-		var tags: String = ""
-		var is_back: bool = hit_dir.dot(en.get_facing_vector()) > 0.38
-		if is_back:
-			dmg *= 1.35
-			tags += " [COSTAS +35%]"
-		var is_cryo_vuln: bool = en.is_chilled() or en.state == EnemyBase.AIState.SHOCK
-		if is_cryo_vuln:
-			dmg *= 1.40
-			tags += " [CRIO +40%]"
-		var had_poise: bool = en.stagger_immunity_timer > 0.0
-		en.take_damage(int(round(dmg)), is_back or is_cryo_vuln, GameState.selected_boss_part, false, false, tags, true)
-		en.knockback_vel += hit_dir * (22.0 if had_poise else 78.0)
-		hit_count += 1
+	var res: Dictionary = CombatResolver.resolve_melee_cleave(
+		ctx, player.global_position, player.facing_dir, player.y_scale_movimento,
+		collision_img, get_tree().get_nodes_in_group("enemies"),
+		GameState.get_total_attack(), GameState.selected_boss_part
+	)
+	for tr in (res["tracers"] as Array):
+		tracer_lines.append(tr as Dictionary)
+	var hit_count: int = int(res["hit_count"])
 
 	GameState.start_weapon_cooldown(weapon)
 	if hit_count > 0:
@@ -1453,29 +1321,17 @@ func _on_player_melee_impact(payload: Dictionary) -> void:
 func _on_player_ranged_shot_frame(payload: Dictionary) -> void:
 	if GameState.is_game_over or GameState.is_victory:
 		return
-	if int(payload.get("room_gen", _room_generation)) != _room_generation:
+	var ctx: AttackContext = AttackContext.from_payload(payload, _room_generation)
+	if not ctx.is_valid_for(_room_generation, GameState.get_equipped_weapon(), true):
 		return
-	var equipped: WeaponData = GameState.get_equipped_weapon()
-	var expected_wid: String = str(payload.get("weapon_id", ""))
-	var expected_ammo: String = str(payload.get("ammo_type", ""))
-	if equipped == null:
-		return
-	if expected_wid != "" and equipped.id != expected_wid:
-		return
-	if expected_ammo != "" and equipped.loaded_ammo_type != expected_ammo:
-		return
-	var kind: String = str(payload.get("kind", "enemy"))
-	var flinch_shot: bool = bool(payload.get("flinch_shot", false))
-	if kind == "hazard":
-		var hz: Dictionary = payload.get("hazard", {}) as Dictionary
-		shoot_hazard(hz, true)
+	if ctx.action == "hazard":
+		shoot_hazard(ctx.hazard, true)
 	else:
-		var t_var: Variant = payload.get("target")
-		var target: EnemyBase = (t_var as EnemyBase) if is_instance_valid(t_var) else null
-		if target == null or target.hp <= 0:
+		var target: EnemyBase = ctx.target
+		if target == null or not is_instance_valid(target) or target.hp <= 0:
 			target = get_nearest_enemy_in_range(true)
 		if target != null:
-			execute_weapon_attack_on(target, true, flinch_shot)
+			execute_weapon_attack_on(target, true, ctx.flinch_shot)
 
 
 func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false, flinch_shot: bool = false) -> void:
@@ -1517,14 +1373,8 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false, flinc
 		var fam_melee: float = GameState.get_weapon_familiarity(weapon)
 		var melee_anim_spd: float = lerpf(1.18, 1.80, fam_melee)
 		GameState.weapon_cooldown = 0.48
-		player.start_melee_attack({
-			"target": target,
-			"weapon": weapon,
-			"weapon_id": weapon.id,
-			"shot_dir": shot_dir,
-			"max_r": max_r,
-			"room_gen": _room_generation,
-		}, melee_anim_spd)
+		var mctx: AttackContext = AttackContext.for_melee(weapon, target, shot_dir, max_r, _room_generation)
+		player.start_melee_attack(mctx.to_payload(), melee_anim_spd)
 		return
 
 	if true:
@@ -1537,13 +1387,8 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false, flinc
 				return
 			GameState.start_weapon_cooldown(weapon)
 			var shoot_spd: float = lerpf(1.0, 1.35, GameState.get_weapon_familiarity(weapon))
-			player.start_ranged_shot(shot_dir, {
-				"kind": "enemy",
-				"target": target,
-				"weapon_id": weapon.id,
-				"ammo_type": weapon.loaded_ammo_type,
-				"room_gen": _room_generation,
-			}, shoot_spd)
+			var rctx: AttackContext = AttackContext.for_ranged(weapon, target, shot_dir, _room_generation)
+			player.start_ranged_shot(shot_dir, rctx.to_payload(), shoot_spd)
 			return
 		var ammo_info: Dictionary = BioDatabase.get_ammo_info(weapon.loaded_ammo_type)
 		var ammo_dmg_mult: float = float(ammo_info.get("dmg_mult", 1.0))
@@ -1621,32 +1466,16 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false, flinc
 			var recoil_push: float = lerpf(265.0, 90.0, fam)
 			var recoil_rec: float = lerpf(0.34, 0.10, fam)
 			var shake_pwr: float = lerpf(8.5, 4.5, fam)
-			var spread_scale: float = lerpf(1.25, 0.75, fam)
 			player.apply_recoil(shot_dir, recoil_push, recoil_rec)
 			EventBus.screen_shake_requested.emit(shake_pwr, 0.24)
-			var angles: Array[float] = [-0.28 * spread_scale, -0.14 * spread_scale, 0.0, 0.14 * spread_scale, 0.28 * spread_scale]
-			var tracer_len: float = maxf(max_r + 18.0, minf(dist + 12.0, max_r * 1.85))
-			var enemies_hit: Dictionary = {}
-			for ang in angles:
-				var pdir: Vector2 = shot_dir.rotated(ang)
-				var end_p: Vector2 = player.global_position + pdir * tracer_len
-				tracer_lines.append({
-					"from": player.global_position + Vector2(0, -24),
-					"to": end_p + Vector2(0, -24),
-					"color": ammo_color,
-					"width": 2.8,
-					"ttl": 0.18,
-				})
-				for node in get_tree().get_nodes_in_group("enemies"):
-					var en: EnemyBase = node as EnemyBase
-					if en == null or en.hp <= 0:
-						continue
-					var rel: Vector2 = en.global_position - player.global_position
-					var pdist: float = GameState.get_perspective_distance(player.global_position, en.global_position, player.y_scale_movimento)
-					if pdist <= max_r + 36.0 and absf(pdir.angle_to(rel.normalized())) <= 0.20 and _has_line_of_sight(player.global_position, en.global_position):
-						enemies_hit[en] = int(enemies_hit.get(en, 0)) + 1
-			if enemies_hit.is_empty() and _has_line_of_sight(player.global_position, target.global_position):
-				enemies_hit[target] = 3 if in_range else 2
+			var sp_res: Dictionary = CombatResolver.resolve_shotgun_spread(
+				collision_img, player.global_position, target, shot_dir,
+				player.y_scale_movimento, max_r, dist, in_range, fam, ammo_color,
+				get_tree().get_nodes_in_group("enemies")
+			)
+			for tr in (sp_res["tracers"] as Array):
+				tracer_lines.append(tr as Dictionary)
+			var enemies_hit: Dictionary = sp_res["enemies_hit"] as Dictionary
 			var pb_push: float = GameState.get_balance("enemy_poise", "shotgun_point_blank_push_px", 185.0)
 			var mid_push: float = GameState.get_balance("enemy_poise", "shotgun_mid_range_push_px", 120.0)
 			for en_key in enemies_hit.keys():
@@ -1787,7 +1616,6 @@ func _execute_single_queued_bullet(shot: Dictionary) -> void:
 	var force_stag: bool = bool(shot.get("force_stagger", false))
 	var push_back: float = float(shot.get("push_back", 0.0))
 	var primary_pos: Vector2 = target.global_position
-	var primary_proj: float = (primary_pos - player.global_position).dot(sdir)
 	target.take_damage(
 		int(shot["damage"]),
 		bool(shot["is_crit"]),
@@ -1805,26 +1633,16 @@ func _execute_single_queued_bullet(shot: Dictionary) -> void:
 		if bool(shot.get("apply_perks", false)):
 			target.apply_weapon_perks(shot["perks"] as PackedStringArray)
 
-	# 5.56mm Tungsten AP (BC-007): Pierces ONLY targets strictly behind the primary in line (and unblocked by walls).
-	# Default: 1 extra target behind primary; upgrade perk "overpen" allows up to 3 extra targets.
+	# 5.56mm Tungsten AP / OVERPEN (BC-007 & R-04): Pierces ONLY targets strictly behind primary in line (LOS checked).
 	if bool(shot.get("pierce_line", false)):
 		var cur_r: float = GameState.get_current_range_px()
 		var max_extra: int = maxi(1, int(shot.get("pierce_max_extra", 1)))
-		var candidates: Array[Dictionary] = []
-		for node in get_tree().get_nodes_in_group("enemies"):
-			var other: EnemyBase = node as EnemyBase
-			if other == null or other == target or other.hp <= 0:
-				continue
-			var rel: Vector2 = other.global_position - player.global_position
-			var proj: float = rel.dot(sdir)
-			if proj > primary_proj + 12.0 and proj <= cur_r + 60.0 and absf(rel.cross(sdir)) <= 32.0:
-				if _has_line_of_sight(primary_pos, other.global_position):
-					candidates.append({"enemy": other, "proj": proj})
-		candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["proj"]) < float(b["proj"]))
+		var candidates: Array[Dictionary] = CombatResolver.select_pierce_targets(
+			collision_img, player.global_position, target, primary_pos, sdir, cur_r, max_extra,
+			get_tree().get_nodes_in_group("enemies")
+		)
 		var pierced: int = 0
 		for c in candidates:
-			if pierced >= max_extra:
-				break
 			var other_en: EnemyBase = c["enemy"] as EnemyBase
 			if not is_instance_valid(other_en) or other_en.hp <= 0:
 				continue

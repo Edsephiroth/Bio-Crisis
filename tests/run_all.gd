@@ -50,6 +50,7 @@ func _initialize() -> void:
 	await _test_r04_overpen_data_and_bench(gs)
 	await _test_r11_reload_cancel(gs)
 	await _test_r12_cooldowns_and_poise(gs)
+	await _test_bc011_combat_resolver_and_context(gs)
 
 	# Load real gameplay scene for interactive/combat/room/UI tests
 	var lvl_scene: PackedScene = load("res://src/levels/children_first_hall.tscn") as PackedScene
@@ -287,6 +288,29 @@ func _test_r12_cooldowns_and_poise(gs: Node) -> void:
 	gs.start_weapon_cooldown(shotgun)
 	var cd_shotgun_expert: float = gs.weapon_cooldown
 	_check(cd_shotgun_expert < cd_shotgun_novice, "R-12: familiarity shortens shotgun cooldown (%.2f -> %.2f)" % [cd_shotgun_novice, cd_shotgun_expert])
+
+
+func _test_bc011_combat_resolver_and_context(gs: Node) -> void:
+	gs.reset_run()
+	var ac_cls: Script = load("res://src/combat/attack_context.gd") as Script
+	var cr_cls: Script = load("res://src/combat/combat_resolver.gd") as Script
+	var pistol: WeaponData = gs.weapons[1]
+	var knife: WeaponData = gs.weapons[0]
+	var ctx: RefCounted = ac_cls.call("for_ranged", pistol, null, Vector2.RIGHT, 5)
+	_check(ctx.call("is_valid_for", 5, pistol, true), "BC-011 #2: AttackContext valid for matching weapon/ammo/room_gen")
+	_check(not ctx.call("is_valid_for", 6, pistol, true), "BC-011 #2: AttackContext rejects stale room_gen")
+	_check(not ctx.call("is_valid_for", 5, knife, true), "BC-011 #2: AttackContext rejects mismatched weapon")
+
+	# Standalone wall vs floor miss impact raycast (no scene required)
+	var wall_img := Image.create(300, 200, false, Image.FORMAT_RGBA8)
+	wall_img.fill(Color(0, 0, 0, 0))
+	for x in range(140, 160):
+		for y in range(0, 200):
+			wall_img.set_pixel(x, y, Color(1, 1, 1, 1))
+	var wall_imp: Dictionary = cr_cls.call("build_miss_impact", wall_img, Vector2(100, 100), Vector2.RIGHT, Vector2(130, 100), 220.0, Color.YELLOW, false, 0.38)
+	_check(bool(wall_imp["hit_wall"]) and str((wall_imp["impact"] as Dictionary)["surface"]) == "wall", "BC-011 #2: CombatResolver detects visible wall miss impact")
+	var floor_imp: Dictionary = cr_cls.call("build_miss_impact", null, Vector2(100, 100), Vector2.RIGHT, Vector2(160, 100), 220.0, Color.YELLOW, true, 0.38)
+	_check(not bool(floor_imp["hit_wall"]) and str((floor_imp["impact"] as Dictionary)["surface"]) == "floor", "BC-011 #2: CombatResolver falls back to floor scuff/dust impact when open")
 
 
 func _test_bc002_t03_flinch_and_miss_vfx(gs: Node, eb: Node, lvl: Node) -> void:
