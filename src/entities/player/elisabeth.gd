@@ -1,8 +1,8 @@
 class_name ElisabethPlayer
 extends CharacterBody2D
 
-@export var walk_speed: float = 155.0
-@export var run_speed: float = 225.0
+@export var walk_speed: float = 98.0
+@export var run_speed: float = 210.0
 @export var dash_speed: float = 440.0
 
 @onready var sprite: Sprite2D = $Sprite2D
@@ -42,6 +42,7 @@ var ranged_shot_fired: bool = false
 var pending_door_payload: Dictionary = {}
 var _joy_running: bool = false
 var _fever_pulse: float = 0.0
+var _last_equipped_weapon_id: String = ""
 signal melee_impact_frame(payload: Dictionary)
 signal ranged_shot_frame(payload: Dictionary)
 signal open_door_finished(payload: Dictionary)
@@ -192,6 +193,24 @@ func _on_player_hit_flinch() -> void:
 
 
 func _on_player_stats_changed() -> void:
+	var cur_w: WeaponData = GameState.get_equipped_weapon()
+	var cur_w_id: String = cur_w.id if cur_w != null else ""
+	if _last_equipped_weapon_id != "" and cur_w_id != _last_equipped_weapon_id:
+		_last_equipped_weapon_id = cur_w_id
+		if cur_w_id == "tactical_9mm" and pistol_atlas != null and not GameState.is_game_over and action_anim != "open_door":
+			var fam: float = GameState.get_weapon_familiarity(cur_w)
+			var draw_spd: float = lerpf(1.0, 1.35, fam)
+			var draw_time: float = 0.54 / draw_spd
+			GameState.weapon_cooldown = maxf(GameState.weapon_cooldown, draw_time)
+			AudioManager.play_sfx("reload", -5.5, 0.22)
+			if not get_tree().get_nodes_in_group("enemies").is_empty():
+				EventBus.floating_text_requested.emit("SACANDO 9MM", global_position + Vector2(0, -58), Color(0.82, 0.92, 1.0))
+			play_action_anim("draw", draw_spd)
+			queue_redraw()
+			return
+	elif _last_equipped_weapon_id == "":
+		_last_equipped_weapon_id = cur_w_id
+
 	if GameState.is_game_over or GameState.hp <= 0:
 		if action_anim != "death":
 			play_action_anim("death", 1.0)
@@ -215,6 +234,8 @@ func apply_active_character() -> void:
 	pending_door_payload = {}
 	pending_ranged_payload = {}
 	ranged_shot_fired = false
+	var w0: WeaponData = GameState.get_equipped_weapon()
+	_last_equipped_weapon_id = w0.id if w0 != null else ""
 	_render_pose("idle", dir8, 0.0, true)
 
 
@@ -360,7 +381,7 @@ func _pick_atlas_for_action(action: String, d8: int) -> CharacterAtlas:
 		var kanim: String = str(kres.get("anim", ""))
 		if kanim != "" and not (action == "run" and not kanim.begins_with("run_")):
 			return knife_atlas
-	if pistol_atlas != null and (action == "shoot" or (w != null and w.id == "tactical_9mm")):
+	if pistol_atlas != null and (action == "shoot" or action == "draw" or (w != null and w.id == "tactical_9mm")):
 		var pres: Dictionary = pistol_atlas.resolve_8dir(action, d8)
 		var panim: String = str(pres.get("anim", ""))
 		if panim != "" and not (action == "run" and not panim.begins_with("run_")):
@@ -470,8 +491,8 @@ func _physics_process(delta: float) -> void:
 	# Always tick debounced keyboard state so holding keys across action_anim stays smooth
 	var kb_vec: Vector2 = _get_debounced_keyboard_vector(delta)
 
-	# Lock movement during 'attack', 'shoot' (aim+recoil frames 0..11), 'damage', 'collect', 'scare', and 'open_door'!
-	if action_anim == "attack" or action_anim == "shoot" or action_anim == "damage" or action_anim == "collect" or action_anim == "scare" or action_anim == "open_door":
+	# Lock movement during 'attack', 'shoot' (aim+recoil frames 0..11), 'draw' (real tactical holster draw cost!), 'damage', 'collect', 'scare', and 'open_door'!
+	if action_anim == "attack" or action_anim == "shoot" or action_anim == "draw" or action_anim == "damage" or action_anim == "collect" or action_anim == "scare" or action_anim == "open_door":
 		var act_atlas: CharacterAtlas = _pick_atlas_for_action(action_anim, dir8)
 		var act_res: Dictionary = act_atlas.resolve_8dir(action_anim, dir8) if act_atlas != null else {"anim": ""}
 		var act_anim_name: String = str(act_res.get("anim", ""))
@@ -606,15 +627,15 @@ func _physics_process(delta: float) -> void:
 	if is_moving:
 		facing_dir = input_vec.normalized()
 		dir8 = _vec_to_dir8(facing_dir)
-		var anim_speed: float = 0.85 if GameState.infection >= 70.0 else 1.0
+		var anim_speed: float = (1.05 if is_running else 1.18) * (0.85 if GameState.infection >= 70.0 else 1.0)
 		anim_elapsed += delta
 		_render_pose("run" if is_running else "walk", dir8, anim_elapsed, false, anim_speed)
 
-		var step_rate: float = (3.8 if is_running else 2.6) * anim_speed
+		var step_rate: float = (3.4 if is_running else 1.95) * (0.85 if GameState.infection >= 70.0 else 1.0)
 		var step_tick: int = int(anim_elapsed * step_rate)
 		if step_tick != last_step_half and _step_sfx_cooldown <= 0.0:
 			last_step_half = step_tick
-			_step_sfx_cooldown = 0.24 if is_running else 0.34
+			_step_sfx_cooldown = 0.25 if is_running else 0.42
 			AudioManager.play_sfx("step", -11.0, 0.14)
 	else:
 		idle_timer += delta

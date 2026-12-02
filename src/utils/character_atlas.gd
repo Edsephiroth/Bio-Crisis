@@ -273,6 +273,28 @@ func resolve_8dir(action: String, dir8: int) -> Dictionary:
 				7:
 					anim = _pick_first_existing(["shoot_diagonal_cima", "shoot_lateral", "shoot_cima"])
 					flip_h = right_flip if anim != "shoot_cima" else false
+		"draw":
+			match dir8:
+				0: anim = _pick_first_existing(["draw_baixo"])
+				1: anim = _pick_first_existing(["draw_cima"])
+				2:
+					anim = _pick_first_existing(["draw_lateral"])
+					flip_h = left_flip
+				3:
+					anim = _pick_first_existing(["draw_lateral"])
+					flip_h = right_flip
+				4:
+					anim = _pick_first_existing(["draw_diagonal_baixo", "draw_lateral", "draw_baixo"])
+					flip_h = left_flip if anim != "draw_baixo" else false
+				5:
+					anim = _pick_first_existing(["draw_diagonal_baixo", "draw_lateral", "draw_baixo"])
+					flip_h = right_flip if anim != "draw_baixo" else false
+				6:
+					anim = _pick_first_existing(["draw_diagonal_cima", "draw_lateral", "draw_cima"])
+					flip_h = left_flip if anim != "draw_cima" else false
+				7:
+					anim = _pick_first_existing(["draw_diagonal_cima", "draw_lateral", "draw_cima"])
+					flip_h = right_flip if anim != "draw_cima" else false
 		"idle":
 			match dir8:
 				0: anim = _pick_first_existing(["idle_baixo", "idle_idle_baixo"])
