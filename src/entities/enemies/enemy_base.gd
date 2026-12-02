@@ -14,6 +14,8 @@ enum AIState { IDLE, CHASE, WINDUP, SPIT_WINDUP, SHOCKWAVE_WINDUP, RELOAD_PERCEI
 @export var attack_damage: int = 38
 @export var attack_range: float = 54.0
 @export var detection_range: float = 360.0
+@export var reload_sensory_profile: String = "standard" # "standard" (135px), "keen" (270px), "none" (0px)
+@export var reload_hearing_range_px: float = -1.0 # >= 0 overrides profile range from combat_balance.json
 @export var exp_reward: int = 4
 @export var bp_reward: int = 18
 
@@ -183,6 +185,18 @@ func _has_reload_faro_anims() -> bool:
 	return atlas != null and atlas.has_anim("reload_sense_baixo")
 
 
+func get_reload_hearing_range_px() -> float:
+	if reload_hearing_range_px >= 0.0:
+		return reload_hearing_range_px
+	match reload_sensory_profile:
+		"none":
+			return 0.0
+		"keen":
+			return GameState.get_balance("reload_reflex", "hearing_range_keen_px", 270.0)
+		_:
+			return GameState.get_balance("reload_reflex", "hearing_range_px", 135.0)
+
+
 func _faro_speed_mult(action: String, d8: int, target_dur: float) -> float:
 	if atlas == null or target_dur <= 0.05:
 		return 1.0
@@ -318,7 +332,7 @@ func _physics_process(delta: float) -> void:
 				dir8 = _vec_to_dir8(to_player.normalized())
 				velocity = Vector2.ZERO
 				queue_redraw()
-			elif not is_boss and GameState.is_reloading and reload_reflex_cooldown <= 0.0 and dist <= GameState.get_balance("reload_reflex", "hearing_range_px", 300.0):
+			elif not is_boss and GameState.is_reloading and reload_reflex_cooldown <= 0.0 and get_reload_hearing_range_px() > 0.0 and dist <= get_reload_hearing_range_px():
 				# Reflexo Predatório (M10 / Cora Faro): percepção + aviso contínuos -> investida -> recuperação (acerto) ou erro
 				state = AIState.RELOAD_PERCEIVE
 				state_timer = GameState.get_balance("reload_reflex", "perception_sec", 0.22)

@@ -52,7 +52,8 @@
     "falloff_max_mult": 2.0
   },
   "reload_reflex": {
-    "hearing_range_px": 300.0,
+    "hearing_range_px": 135.0,
+    "hearing_range_keen_px": 270.0,
     "perception_sec": 0.30,
     "telegraph_sec": 0.70,
     "lunge_sec": 0.45,

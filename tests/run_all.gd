@@ -750,8 +750,9 @@ func _test_r34_bc018_burst_per_bullet_accuracy(gs: Node, lvl: Node) -> void:
 	lvl.execute_weapon_attack_on(en, false)
 	_check(lvl.pending_burst_shots.size() == 3 and gs.get_equipped_weapon().mag_current == mag0 - 1,
 		"R-34/BC-018: missed 1st bullet in SMG burst still queues remaining 3 rounds for per-bullet rolls")
-	# Advance time to fire all 3 remaining bullets in forward order
-	lvl._process(0.5)
+	# Advance time in small steps (0.24s total < 0.42s VFX ttl) so all 3 remaining rounds fire before impact 0 fades
+	for _step in range(3):
+		lvl._process(0.08)
 	_check(lvl.pending_burst_shots.is_empty() and gs.get_equipped_weapon().mag_current == mag0 - 4 and en.hp == hp0 and lvl.impact_effects.size() == 4,
 		"R-34/BC-018: all 4 burst rounds rolled independently (4 ammo spent, 4 physical miss impacts, 0 dmg)")
 
@@ -782,12 +783,34 @@ func _test_r30_executiva_faro_atlas_and_states(gs: Node, lvl: Node) -> void:
 	var enemy_scene: PackedScene = load("res://src/entities/enemies/deformed_common.tscn") as PackedScene
 	var en: Node = enemy_scene.instantiate()
 	lvl.add_child(en)
-	en.global_position = lvl.player.global_position + Vector2(120.0, 0.0)
-	en.state = 1 # CHASE
 	en.reload_reflex_cooldown = 0.0
 	gs.is_reloading = true
+
+	# Standard Executiva (135px) at 200px (visible on screen) must NOT sense reload
+	en.global_position = lvl.player.global_position + Vector2(200.0, 0.0)
+	en.state = 1 # CHASE
+	en.reload_sensory_profile = "standard"
 	en._physics_process(0.05)
-	_check(en.state == 5, "R-30: reloading player triggers RELOAD_PERCEIVE (state=5)")
+	_check(en.state == 1, "R-30: standard Executiva at 200px (visible, outside 135px) does NOT trigger reload reflex")
+
+	# Keen-sense Deformado (270px) at 200px DOES sense reload
+	en.reload_sensory_profile = "keen"
+	en._physics_process(0.05)
+	_check(en.state == 5, "R-30: keen-sense Deformado at 200px triggers RELOAD_PERCEIVE")
+
+	# None-sense Deformado (0px) even at 90px does NOT sense reload
+	en.state = 1
+	en.reload_sensory_profile = "none"
+	en.global_position = lvl.player.global_position + Vector2(90.0, 0.0)
+	en._physics_process(0.05)
+	_check(en.state == 1, "R-30: none-sense Deformado at 90px does NOT trigger reload reflex")
+
+	# Back to standard Executiva inside 135px (110px) -> full Faro cycle
+	en.reload_sensory_profile = "standard"
+	en.global_position = lvl.player.global_position + Vector2(110.0, 0.0)
+	en.state = 1 # CHASE
+	en._physics_process(0.05)
+	_check(en.state == 5, "R-30: standard Executiva at 110px (inside 135px) triggers RELOAD_PERCEIVE")
 	en._physics_process(0.35) # crosses 0.30s perception -> RELOAD_TELEGRAPH
 	_check(en.state == 6 and en.anim_elapsed > 0.30, "R-30: RELOAD_PERCEIVE -> RELOAD_TELEGRAPH keeps reload_sense elapsed continuous")
 	en._physics_process(0.75) # crosses 0.70s telegraph -> RELOAD_LUNGE
