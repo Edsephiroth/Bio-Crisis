@@ -16,19 +16,19 @@ static func is_point_blocked(collision_img: Image, pos: Vector2) -> bool:
 	return collision_img.get_pixel(ix, iy).a >= 0.5
 
 
-## BC-007: ray-marches the room's alpha collision mask between two world points.
-## Skips a 6px margin at each endpoint so characters hugging a wall aren't self-occluded.
+## BC-007 / BC-019: ray-marches the room's alpha collision mask at 2px step so thin walls cannot slip between samples.
+## Skips a small 4px margin at each endpoint so characters hugging a wall aren't self-occluded.
 static func has_line_of_sight(collision_img: Image, from_pos: Vector2, to_pos: Vector2) -> bool:
 	if collision_img == null:
 		return true
 	var delta_v: Vector2 = to_pos - from_pos
 	var total_dist: float = delta_v.length()
-	if total_dist <= 12.0:
+	if total_dist <= 8.0:
 		return true
 	var dir_v: Vector2 = delta_v / total_dist
-	var step_px: float = 6.0
-	var d: float = 6.0
-	var limit: float = total_dist - 6.0
+	var step_px: float = 2.0
+	var d: float = 4.0
+	var limit: float = total_dist - 4.0
 	while d < limit:
 		if is_point_blocked(collision_img, from_pos + dir_v * d):
 			return false
@@ -39,12 +39,12 @@ static func has_line_of_sight(collision_img: Image, from_pos: Vector2, to_pos: V
 static func raycast_wall_impact(collision_img: Image, from_pos: Vector2, dir: Vector2, max_dist: float) -> Dictionary:
 	var n_dir: Vector2 = dir.normalized() if dir.length_squared() > 0.001 else Vector2.RIGHT
 	if collision_img != null:
-		var d: float = 10.0
+		var d: float = 6.0
 		while d <= max_dist:
 			var pt: Vector2 = from_pos + n_dir * d
 			if is_point_blocked(collision_img, pt):
 				return {"hit_wall": true, "pos": pt}
-			d += 4.0
+			d += 2.0
 	return {"hit_wall": false, "pos": from_pos + n_dir * max_dist}
 
 

@@ -23,5 +23,16 @@
 
 ---
 
+## Decisões de Auditoria — Rodadas 001 e 002 (02/12/2026)
+
+| ID | Prioridade | Tema | Decisão Oficial do Ed | Data | Status |
+| :--- | :---: | :--- | :--- | :---: | :---: |
+| **D-A1** | P0 | Tiro sob golpe & impacto físico de erro (`BC-002` / `A-03`) | Ao sofrer dano durante o disparo antes do frame de contato: variação realista em `combat_balance.json` (`flinch_shot`: **50% cancela** sem gastar munição, perdendo o cooldown; **50% dispara no susto** com precisão `×0,25`, dano `×0,70` e desvio `0,38 rad`). Troca de arma, morte e mudança de sala sempre cancelam. Erros de tiro **não** exibem texto `"ERROU!"`: mostram impacto físico na parede (faísca/reboco) ou no chão (marca/poeira). | 02/12/2026 | **Aprovada** |
+| **D-A2** | P1 | Rajada interrompida sob golpe (`R-02`) | Dano cancela o restante da rajada enfileirada; apenas as balas que efetivamente já saíram são descontadas do pente. | 02/12/2026 | **Aprovada** |
+| **D-A3** | P1 | Linha de visão, lock e `overpen` (`BC-007` / `R-01` / `R-04`) | Paredes bloqueiam todos os ataques (incluindo faca em área e Crio-Shock). Lock travado **cai** quando a visada é perdida. Perfuração múltipla (`overpen`) é natural no rifle 5.56mm e modificação raríssima de bancada nas demais armas de fogo. | 02/12/2026 | **Aprovada** |
+| **D-A4** | P1 | Persistência de sala e save (`R-10` / `R-13` / `R-21`) | Inimigos mortos permanecem mortos e perigos ambientais detonados permanecem ativados ao reentrar na sala ou recarregar save. Save com `hp > max_hp` ou `battery > max_battery` é **rejeitado** (recorrendo ao backup). | 02/12/2026 | **Aprovada** |
+
+---
+
 ## Próxima Etapa — Rodada 2 (P1 Pendentes)
-Aguardando especificações da **Tifa** e aprovação do **Ed**: `L1`, `L5–L10`, `M2`, `M6–M16`, `A3–A8`, `G3–G5`, `I1–I4`.
+Aguardando especificações da **Tifa** e aprovação do **Ed**: `L1`, `L5–L10`, `M2`, `M6–M16`, `A3–A8`, `G3–G5`, `I1–I4` + decisões pendentes da Auditoria 003 (`BC-015`, `BC-017`, `BC-018`, `A-01`, `A-02`).

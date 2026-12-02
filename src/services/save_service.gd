@@ -101,10 +101,14 @@ static func validate(raw: Dictionary, valid_rooms: Dictionary, known_weapons: Di
 	if float(d.get("infection", 0.0)) > 100.0:
 		return {}
 
-	var req_pos: Array[String] = ["level", "max_hp", "hp", "max_battery", "cryo_pulse_level"]
+	var req_pos: Array[String] = ["level", "exp_to_next", "max_hp", "hp", "max_battery", "base_attack", "cryo_pulse_level"]
 	for kp in req_pos:
 		if d.has(kp):
 			if not _is_finite_num(d[kp]) or float(d[kp]) <= 0.0:
+				return {}
+	for kidx in ["active_character_index", "equipped_weapon_index", "equipped_armor_index"]:
+		if d.has(kidx):
+			if not _is_finite_num(d[kidx]) or int(d[kidx]) < 0:
 				return {}
 	if d.has("battery"):
 		if not _is_finite_num(d["battery"]) or float(d["battery"]) < 0.0:
@@ -132,7 +136,7 @@ static func validate(raw: Dictionary, valid_rooms: Dictionary, known_weapons: Di
 			if not _is_finite_num(av) or int(av) < 0:
 				return {}
 
-	# R-20: validate weapons array entries before mutating run state
+	# R-20 & BC-016: validate all weapon entry fields before mutating run state
 	if d.has("weapons"):
 		if not (d["weapons"] is Array):
 			return {}
@@ -142,6 +146,16 @@ static func validate(raw: Dictionary, valid_rooms: Dictionary, known_weapons: Di
 			var wd: Dictionary = wi as Dictionary
 			var wid: String = str(wd.get("id", ""))
 			if wid == "" or (not known_weapons.is_empty() and not known_weapons.has(wid)):
+				return {}
+			if wd.has("attack_bonus") and (not _is_finite_num(wd["attack_bonus"]) or int(wd["attack_bonus"]) < 0):
+				return {}
+			if wd.has("range_px") and (not _is_finite_num(wd["range_px"]) or float(wd["range_px"]) <= 0.0):
+				return {}
+			if wd.has("rate_of_fire") and (not _is_finite_num(wd["rate_of_fire"]) or int(wd["rate_of_fire"]) <= 0):
+				return {}
+			if wd.has("shot_interval") and (not _is_finite_num(wd["shot_interval"]) or float(wd["shot_interval"]) < 0.0):
+				return {}
+			if wd.has("max_perks") and (not _is_finite_num(wd["max_perks"]) or int(wd["max_perks"]) < 0):
 				return {}
 			if wd.has("capacity"):
 				if not _is_finite_num(wd["capacity"]) or int(wd["capacity"]) < 0:
@@ -158,7 +172,7 @@ static func validate(raw: Dictionary, valid_rooms: Dictionary, known_weapons: Di
 					if typeof(pv) != TYPE_STRING:
 						return {}
 
-	# R-20: validate armors array entries
+	# R-20 & BC-016: validate all armor entry fields
 	if d.has("armors"):
 		if not (d["armors"] is Array):
 			return {}
@@ -169,6 +183,9 @@ static func validate(raw: Dictionary, valid_rooms: Dictionary, known_weapons: Di
 			var aid: String = str(ad.get("id", ""))
 			if aid == "" or (not known_armors.is_empty() and not known_armors.has(aid)):
 				return {}
+			for ka in ["defense_bonus", "thermal_defense", "hp_bonus", "max_perks"]:
+				if ad.has(ka) and (not _is_finite_num(ad[ka]) or int(ad[ka]) < 0):
+					return {}
 			if ad.has("perks"):
 				if not (ad["perks"] is Array):
 					return {}

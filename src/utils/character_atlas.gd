@@ -340,5 +340,29 @@ func resolve_8dir(action: String, dir8: int) -> Dictionary:
 		"death_light":
 			var up_dir: bool = (dir8 == 1 or dir8 == 6 or dir8 == 7)
 			anim = _pick_first_existing(["death_light_cima", "death_heavy_cima"] if up_dir else ["death_light_baixo", "death_heavy_baixo"])
+		"reload_sense", "reload_charge", "reload_recovery", "reload_miss":
+			match dir8:
+				0: anim = _pick_first_existing(["%s_baixo" % action])
+				1: anim = _pick_first_existing(["%s_cima" % action])
+				2, 3:
+					anim = _pick_first_existing(["%s_lateral" % action])
+					flip_h = dir8 == 3
+				4, 5:
+					anim = _pick_first_existing(["%s_diagonal_baixo" % action])
+					flip_h = dir8 == 5
+				6, 7:
+					anim = _pick_first_existing(["%s_diagonal_cima" % action])
+					flip_h = dir8 == 7
 
 	return {"anim": anim, "flip_h": flip_h}
+
+
+func get_clip_duration(anim_name: String) -> float:
+	if not animations.has(anim_name):
+		return 0.0
+	var ad: Dictionary = animations[anim_name] as Dictionary
+	var n: int = (ad["frames"] as Array).size()
+	var fps: float = float(ad.get("fps", 12.0))
+	if n <= 0 or fps <= 0.0:
+		return 0.0
+	return float(n) / fps

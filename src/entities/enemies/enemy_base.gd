@@ -1,7 +1,7 @@
 class_name EnemyBase
 extends CharacterBody2D
 
-enum AIState { IDLE, CHASE, WINDUP, SPIT_WINDUP, SHOCKWAVE_WINDUP, RELOAD_PERCEIVE, RELOAD_TELEGRAPH, RELOAD_LUNGE, SHOCK, COOLDOWN, DYING }
+enum AIState { IDLE, CHASE, WINDUP, SPIT_WINDUP, SHOCKWAVE_WINDUP, RELOAD_PERCEIVE, RELOAD_TELEGRAPH, RELOAD_LUNGE, RELOAD_RECOVERY, RELOAD_MISS, SHOCK, COOLDOWN, DYING }
 
 @export var enemy_key: String = ""
 @export var bestiary_id: String = "deformed_common"
@@ -179,6 +179,23 @@ func _play_atlas_exact(anim_name: String, elapsed: float, flip_h: bool = false, 
 	sprite.position = Vector2(0.0, 4.0)
 
 
+func _has_reload_faro_anims() -> bool:
+	return atlas != null and atlas.has_anim("reload_sense_baixo")
+
+
+func _faro_speed_mult(action: String, d8: int, target_dur: float) -> float:
+	if atlas == null or target_dur <= 0.05:
+		return 1.0
+	var res: Dictionary = atlas.resolve_8dir(action, d8)
+	var aname: String = str(res.get("anim", ""))
+	if aname == "":
+		return 1.0
+	var nominal: float = atlas.get_clip_duration(aname)
+	if nominal <= 0.01:
+		return 1.0
+	return clampf(nominal / target_dur, 0.4, 3.0)
+
+
 func _process(delta: float) -> void:
 	if state == AIState.DYING:
 		if not GameState.is_world_paused():
@@ -302,10 +319,12 @@ func _physics_process(delta: float) -> void:
 				velocity = Vector2.ZERO
 				queue_redraw()
 			elif not is_boss and GameState.is_reloading and reload_reflex_cooldown <= 0.0 and dist <= GameState.get_balance("reload_reflex", "hearing_range_px", 300.0):
-				# Reflexo Predatório (M10 / Cora Seção 4): 0.22s percepção -> 0.43s aviso -> 0.30s investida -> 0.55s recuperação
+				# Reflexo Predatório (M10 / Cora Faro): percepção + aviso contínuos -> investida -> recuperação (acerto) ou erro
 				state = AIState.RELOAD_PERCEIVE
 				state_timer = GameState.get_balance("reload_reflex", "perception_sec", 0.22)
-				dir8 = _vec_to_dir8(to_player.normalized())
+				anim_elapsed = 0.0
+				lunge_dir = to_player.normalized()
+				dir8 = _vec_to_dir8(lunge_dir)
 				velocity = Vector2.ZERO
 				queue_redraw()
 			elif dist > detection_range * 1.45 and not is_boss:
@@ -347,11 +366,17 @@ func _physics_process(delta: float) -> void:
 		AIState.RELOAD_PERCEIVE:
 			velocity = Vector2.ZERO
 			state_timer -= delta
+			if _has_reload_faro_anims():
+				var sense_total: float = GameState.get_balance("reload_reflex", "perception_sec", 0.22) + GameState.get_balance("reload_reflex", "telegraph_sec", 0.43)
+				anim_elapsed += delta
+				_play_atlas_action("reload_sense", dir8, anim_elapsed, _faro_speed_mult("reload_sense", dir8, sense_total))
 			if state_timer <= 0.0:
 				state = AIState.RELOAD_TELEGRAPH
 				state_timer = GameState.get_balance("reload_reflex", "telegraph_sec", 0.43)
-				lunge_dir = to_player.normalized()
-				dir8 = _vec_to_dir8(lunge_dir)
+				# Keep anim_elapsed accumulating smoothly across PERCEIVE -> TELEGRAPH (Cora step 3)
+				if not _has_reload_faro_anims():
+					lunge_dir = to_player.normalized()
+					dir8 = _vec_to_dir8(lunge_dir)
 				AudioManager.play_sfx("player_hurt", -6.0, -0.35)
 				EventBus.floating_text_requested.emit("! REFLEXO !", global_position + Vector2(0, -68), Color(1.0, 0.72, 0.22))
 				queue_redraw()
@@ -359,11 +384,17 @@ func _physics_process(delta: float) -> void:
 		AIState.RELOAD_TELEGRAPH:
 			velocity = Vector2.ZERO
 			state_timer -= delta
-			sprite.modulate = Color(1.45, 0.95, 0.35, 1.0)
+			if _has_reload_faro_anims():
+				var sense_total2: float = GameState.get_balance("reload_reflex", "perception_sec", 0.22) + GameState.get_balance("reload_reflex", "telegraph_sec", 0.43)
+				anim_elapsed += delta
+				_play_atlas_action("reload_sense", dir8, anim_elapsed, _faro_speed_mult("reload_sense", dir8, sense_total2))
+			else:
+				sprite.modulate = Color(1.45, 0.95, 0.35, 1.0)
 			queue_redraw()
 			if state_timer <= 0.0:
 				state = AIState.RELOAD_LUNGE
 				state_timer = GameState.get_balance("reload_reflex", "lunge_sec", 0.30)
+				anim_elapsed = 0.0
 				lunge_dir = (player.global_position - global_position).normalized()
 				dir8 = _vec_to_dir8(lunge_dir)
 				queue_redraw()
@@ -376,22 +407,62 @@ func _physics_process(delta: float) -> void:
 			move_and_slide()
 			if atlas != null:
 				anim_elapsed += delta
-				_play_atlas_action("walk", dir8, anim_elapsed, 2.2 * slow_m)
+				if _has_reload_faro_anims():
+					var lunge_dur: float = GameState.get_balance("reload_reflex", "lunge_sec", 0.30)
+					_play_atlas_action("reload_charge", dir8, anim_elapsed, _faro_speed_mult("reload_charge", dir8, lunge_dur) * slow_m)
+				else:
+					_play_atlas_action("walk", dir8, anim_elapsed, 2.2 * slow_m)
 			if dist <= attack_range + 8.0:
+				reload_reflex_cooldown = GameState.get_balance("reload_reflex", "cooldown_sec", 5.5)
+				velocity = Vector2.ZERO
+				anim_elapsed = 0.0
 				if not player.is_invulnerable():
 					GameState.apply_damage(attack_damage, player.global_position)
 					var lunge_inoc: float = GameState.get_balance("manna", "hit_inoculation_boss" if is_boss else "hit_inoculation_common", 22.0 if is_boss else infection_inoculation)
 					GameState.add_infection(lunge_inoc, player.global_position)
-				reload_reflex_cooldown = GameState.get_balance("reload_reflex", "cooldown_sec", 5.5)
-				state = AIState.COOLDOWN
-				state_timer = GameState.get_balance("reload_reflex", "recovery_sec", 0.55)
-				velocity = Vector2.ZERO
+					state = AIState.RELOAD_RECOVERY
+					state_timer = GameState.get_balance("reload_reflex", "recovery_sec", 0.55)
+				else:
+					# Dodged / invulnerable contact -> explicit RELOAD_MISS recovery (Cora step 4)
+					state = AIState.RELOAD_MISS
+					state_timer = GameState.get_balance("reload_reflex", "miss_recovery_sec", 0.90)
 				queue_redraw()
 			elif state_timer <= 0.0:
 				reload_reflex_cooldown = GameState.get_balance("reload_reflex", "cooldown_sec", 5.5)
-				state = AIState.COOLDOWN
-				state_timer = GameState.get_balance("reload_reflex", "recovery_sec", 0.55)
 				velocity = Vector2.ZERO
+				anim_elapsed = 0.0
+				state = AIState.RELOAD_MISS
+				state_timer = GameState.get_balance("reload_reflex", "miss_recovery_sec", 0.90)
+				queue_redraw()
+
+		AIState.RELOAD_RECOVERY:
+			velocity = Vector2.ZERO
+			state_timer -= delta
+			if atlas != null:
+				anim_elapsed += delta
+				if _has_reload_faro_anims():
+					var rec_dur: float = GameState.get_balance("reload_reflex", "recovery_sec", 0.55)
+					_play_atlas_action("reload_recovery", dir8, anim_elapsed, _faro_speed_mult("reload_recovery", dir8, rec_dur))
+				else:
+					_play_atlas_action("idle", dir8, anim_elapsed, 1.0)
+			if state_timer <= 0.0:
+				state = AIState.CHASE
+				anim_elapsed = 0.0
+				queue_redraw()
+
+		AIState.RELOAD_MISS:
+			velocity = Vector2.ZERO
+			state_timer -= delta
+			if atlas != null:
+				anim_elapsed += delta
+				if _has_reload_faro_anims():
+					var miss_dur: float = GameState.get_balance("reload_reflex", "miss_recovery_sec", 0.90)
+					_play_atlas_action("reload_miss", dir8, anim_elapsed, _faro_speed_mult("reload_miss", dir8, miss_dur))
+				else:
+					_play_atlas_action("idle", dir8, anim_elapsed, 1.0)
+			if state_timer <= 0.0:
+				state = AIState.CHASE
+				anim_elapsed = 0.0
 				queue_redraw()
 
 		AIState.WINDUP:

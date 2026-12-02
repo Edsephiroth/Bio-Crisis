@@ -68,6 +68,7 @@ func _initialize() -> void:
 	await _test_bc007_wall_los_and_ap_pierce(gs, lvl)
 	await _test_r10_room_progression_and_doors(gs, lvl)
 	await _test_r13_hazards_and_persistence(gs, lvl)
+	await _test_r30_executiva_faro_atlas_and_states(gs, lvl)
 	await _test_bc009_r23_multitouch_focus_and_canceled(gs, lvl)
 	await _test_bc006_r22_end_run_idempotent(gs, eb, lvl)
 
@@ -187,6 +188,20 @@ func _test_bc003_r20_r21_save_service(gs: Node) -> void:
 	f_bat.store_string(JSON.stringify({"version": 3, "room_id": "gala_hall", "hp": 200, "max_hp": 445, "level": 1, "battery": 150.0, "max_battery": 100.0}))
 	f_bat.close()
 	_check(not gs.load_game() and gs.bp == 4321, "R-21: battery > max_battery rejected")
+
+	# 7b. R-31 / BC-016: invalid types/ranges on exp_to_next, range_px, rate_of_fire, shot_interval rejected before reset_run
+	var bc016_cases: Array[Dictionary] = [
+		{"label": "exp_to_next array", "data": {"version": 3, "room_id": "gala_hall", "hp": 200, "max_hp": 445, "level": 1, "exp_to_next": []}},
+		{"label": "negative rate_of_fire", "data": {"version": 3, "room_id": "gala_hall", "hp": 200, "max_hp": 445, "level": 1, "weapons": [{"id": "tactical_9mm", "rate_of_fire": -1, "capacity": 15, "mag_current": 10, "perks": []}]}},
+		{"label": "zero range_px", "data": {"version": 3, "room_id": "gala_hall", "hp": 200, "max_hp": 445, "level": 1, "weapons": [{"id": "tactical_9mm", "range_px": 0.0, "capacity": 15, "mag_current": 10, "perks": []}]}},
+		{"label": "negative shot_interval", "data": {"version": 3, "room_id": "gala_hall", "hp": 200, "max_hp": 445, "level": 1, "weapons": [{"id": "tactical_9mm", "shot_interval": -0.2, "capacity": 15, "mag_current": 10, "perks": []}]}},
+	]
+	for c16 in bc016_cases:
+		var f16 := FileAccess.open(save_p, FileAccess.WRITE)
+		f16.store_string(JSON.stringify(c16["data"]))
+		f16.close()
+		gs.bp = 5432
+		_check(not gs.load_game() and gs.bp == 5432, "R-31/BC-016: %s rejected before reset_run" % str(c16["label"]))
 
 	# 8. Explicit v2 -> v3 migration
 	var f_v2 := FileAccess.open(save_p, FileAccess.WRITE)
@@ -311,6 +326,16 @@ func _test_bc011_combat_resolver_and_context(gs: Node) -> void:
 	_check(bool(wall_imp["hit_wall"]) and str((wall_imp["impact"] as Dictionary)["surface"]) == "wall", "BC-011 #2: CombatResolver detects visible wall miss impact")
 	var floor_imp: Dictionary = cr_cls.call("build_miss_impact", null, Vector2(100, 100), Vector2.RIGHT, Vector2(160, 100), 220.0, Color.YELLOW, true, 0.38)
 	_check(not bool(floor_imp["hit_wall"]) and str((floor_imp["impact"] as Dictionary)["surface"]) == "floor", "BC-011 #2: CombatResolver falls back to floor scuff/dust impact when open")
+
+	# R-32 / BC-019: thin 3px wall cannot slip through 2px LOS / raycast step
+	var thin_img := Image.create(300, 200, false, Image.FORMAT_RGBA8)
+	thin_img.fill(Color(0, 0, 0, 0))
+	for x in range(150, 153):
+		for y in range(0, 200):
+			thin_img.set_pixel(x, y, Color(1, 1, 1, 1))
+	_check(not cr_cls.call("has_line_of_sight", thin_img, Vector2(100, 100), Vector2(200, 100)), "R-32/BC-019: thin 3px wall blocks LOS")
+	var thin_ray: Dictionary = cr_cls.call("raycast_wall_impact", thin_img, Vector2(100, 100), Vector2.RIGHT, 200.0)
+	_check(bool(thin_ray["hit_wall"]), "R-32/BC-019: thin 3px wall detected by raycast_wall_impact")
 
 
 func _test_bc002_t03_flinch_and_miss_vfx(gs: Node, eb: Node, lvl: Node) -> void:
@@ -644,6 +669,73 @@ func _test_r13_hazards_and_persistence(gs: Node, lvl: Node) -> void:
 	await process_frame
 	gs.is_dialogue_open = false
 	_check(bool(lvl.active_hazards[0]["triggered"]), "R-13: detonated hazard stays triggered upon re-entering room")
+
+
+func _test_r30_executiva_faro_atlas_and_states(gs: Node, lvl: Node) -> void:
+	# 1. Verify merged executiva atlas has all 20 Faro animations + exact 8-dir flip_h mapping
+	var atlas_cls: Script = load("res://src/utils/character_atlas.gd") as Script
+	var exec_atlas: RefCounted = atlas_cls.call("get_atlas", "executiva")
+	_check(exec_atlas != null, "R-30: executiva atlas loaded")
+	var all_20_ok: bool = true
+	for act in ["reload_sense", "reload_charge", "reload_recovery", "reload_miss"]:
+		for d8 in range(8):
+			var r: Dictionary = exec_atlas.call("resolve_8dir", act, d8)
+			var an: String = str(r.get("anim", ""))
+			var expected_flip: bool = (d8 == 3 or d8 == 5 or d8 == 7)
+			if an == "" or bool(r.get("flip_h", false)) != expected_flip or float(exec_atlas.call("get_clip_duration", an)) <= 0.0:
+				all_20_ok = false
+	_check(all_20_ok, "R-30: all 4 Faro actions x 8 dirs resolve with exact flip_h and positive duration")
+
+	# 2. Verify EnemyBase state machine: PERCEIVE -> TELEGRAPH (continuous anim_elapsed) -> LUNGE -> RECOVERY (hit) & MISS (dodge/timeout)
+	gs.reset_run()
+	gs.is_dialogue_open = false
+	gs.is_menu_open = false
+	var enemy_scene: PackedScene = load("res://src/entities/enemies/deformed_common.tscn") as PackedScene
+	var en: Node = enemy_scene.instantiate()
+	lvl.add_child(en)
+	en.global_position = lvl.player.global_position + Vector2(120.0, 0.0)
+	en.state = 1 # CHASE
+	en.reload_reflex_cooldown = 0.0
+	gs.is_reloading = true
+	en._physics_process(0.05)
+	_check(en.state == 5, "R-30: reloading player triggers RELOAD_PERCEIVE (state=5)")
+	en._physics_process(0.30) # crosses 0.22s perception -> RELOAD_TELEGRAPH
+	_check(en.state == 6 and en.anim_elapsed > 0.20, "R-30: RELOAD_PERCEIVE -> RELOAD_TELEGRAPH keeps reload_sense elapsed continuous")
+	en._physics_process(0.50) # crosses 0.43s telegraph -> RELOAD_LUNGE
+	_check(en.state == 7 and is_zero_approx(en.anim_elapsed), "R-30: RELOAD_TELEGRAPH -> RELOAD_LUNGE resets anim_elapsed for reload_charge")
+
+	# Path A: confirmed hit -> RELOAD_RECOVERY (state=8)
+	en.global_position = lvl.player.global_position + Vector2(12.0, 0.0)
+	lvl.player.dash_timer = 0.0
+	lvl.player.auto_walk_active = false
+	lvl.player.action_anim = ""
+	en._physics_process(0.02)
+	_check(en.state == 8, "R-30: confirmed lunge hit enters RELOAD_RECOVERY (not generic COOLDOWN)")
+	en._physics_process(0.65)
+	_check(en.state == 1, "R-30: RELOAD_RECOVERY finishes back into CHASE")
+
+	# Path B: dodged/invulnerable contact -> RELOAD_MISS (state=9)
+	en.state = 7 # RELOAD_LUNGE
+	en.state_timer = 0.25
+	en.lunge_dir = Vector2.LEFT
+	en.global_position = lvl.player.global_position + Vector2(12.0, 0.0)
+	lvl.player.dash_timer = 0.25 # invulnerable dodge
+	en._physics_process(0.02)
+	_check(en.state == 9, "R-30: dodged lunge enters RELOAD_MISS")
+	en._physics_process(1.0)
+	_check(en.state == 1, "R-30: RELOAD_MISS finishes back into CHASE")
+
+	# Path C: lunge timeout without contact -> RELOAD_MISS (state=9)
+	en.state = 7
+	en.state_timer = 0.01
+	en.global_position = lvl.player.global_position + Vector2(200.0, 0.0)
+	lvl.player.dash_timer = 0.0
+	en._physics_process(0.05)
+	_check(en.state == 9, "R-30: whiffed lunge timeout enters RELOAD_MISS")
+
+	gs.is_reloading = false
+	en.queue_free()
+	await process_frame
 
 
 func _test_bc009_r23_multitouch_focus_and_canceled(gs: Node, lvl: Node) -> void:

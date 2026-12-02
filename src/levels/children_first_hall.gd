@@ -666,14 +666,15 @@ func _process(delta: float) -> void:
 				enemy_projectiles.remove_at(i)
 
 	if not GameState.is_world_paused():
-		for i in range(pending_burst_shots.size() - 1, -1, -1):
-			if i >= pending_burst_shots.size():
-				continue
-			var shot: Dictionary = pending_burst_shots[i]
+		var idx_b: int = 0
+		while idx_b < pending_burst_shots.size():
+			var shot: Dictionary = pending_burst_shots[idx_b]
 			shot["delay"] = float(shot["delay"]) - delta
 			if float(shot["delay"]) <= 0.0:
-				pending_burst_shots.remove_at(i)
+				pending_burst_shots.remove_at(idx_b)
 				_execute_single_queued_bullet(shot)
+			else:
+				idx_b += 1
 
 	if redraw_fx or not impact_effects.is_empty():
 		fx_layer.queue_redraw()
