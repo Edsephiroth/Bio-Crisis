@@ -48,6 +48,9 @@ var btn_ammo_cycle: Button = null
 var heat_track: ColorRect = null
 var heat_fill: ColorRect = null
 var _last_icon_path: String = ""
+var _touch_actions: Array[Dictionary] = []
+var _active_touches: Dictionary = {}
+var _last_touch_event_ms: int = -100000
 
 
 func _ready() -> void:
@@ -59,25 +62,32 @@ func _ready() -> void:
 	EventBus.game_over_triggered.connect(_on_game_over)
 	EventBus.victory_triggered.connect(_on_victory)
 
-	btn_tactical.pressed.connect(_on_btn_tactical_pressed)
 	btn_fire.pressed.connect(_on_btn_fire_pressed)
 	btn_energy.pressed.connect(_on_btn_veggie_pressed)
-	btn_heal.pressed.connect(_on_btn_cryo_shock_pressed)
-	btn_haste.pressed.connect(_on_btn_veggie_pressed)
-	btn_detox.pressed.connect(_on_btn_cryo_self_pressed)
-	btn_boss_part.pressed.connect(_on_btn_boss_part_pressed)
-	btn_cancel.pressed.connect(_on_btn_cancel_pressed)
-	btn_switch_weapon.pressed.connect(func() -> void: GameState.cycle_weapon())
 	btn_mute.pressed.connect(_on_btn_mute_pressed)
 	btn_fullscreen.pressed.connect(_on_btn_fullscreen_pressed)
 	btn_menu.pressed.connect(func() -> void: inventory_menu.open_menu())
-	btn_interact.pressed.connect(_on_btn_interact_pressed)
-	btn_dash.pressed.connect(_on_btn_dash_pressed)
-	btn_reload.pressed.connect(func() -> void: GameState.reload_equipped_weapon(false))
 	btn_restart.pressed.connect(_on_restart_pressed)
 
 	_create_unified_bat_heat_strip()
 	_create_realtime_action_buttons()
+
+	# Multi-touch safe action buttons: work with a SECOND finger while the left thumb holds the joystick.
+	# (Godot only emulates mouse clicks from the first finger, so plain Button.pressed fails while moving.)
+	# Belt panel buttons are registered first so they win if they overlap other buttons.
+	_bind_action_button(btn_heal, _on_btn_cryo_shock_pressed)
+	_bind_action_button(btn_detox, _on_btn_cryo_self_pressed)
+	_bind_action_button(btn_haste, _on_btn_veggie_pressed)
+	_bind_action_button(btn_cancel, _on_btn_cancel_pressed)
+	_bind_action_button(btn_boss_part, _on_btn_boss_part_pressed)
+	_bind_action_button(btn_tactical, _on_btn_tactical_pressed)
+	_bind_action_button(btn_rt_fire, _on_btn_fire_pressed)
+	_bind_action_button(btn_attachment, _on_btn_attachment_pressed)
+	_bind_action_button(btn_dash, _on_btn_dash_pressed)
+	_bind_action_button(btn_reload, func() -> void: GameState.reload_equipped_weapon(false))
+	_bind_action_button(btn_interact, _on_btn_interact_pressed)
+	_bind_action_button(btn_switch_weapon, func() -> void: GameState.cycle_weapon())
+	_bind_action_button(btn_ammo_cycle, func() -> void: GameState.cycle_equipped_ammo_type())
 
 	for b in [btn_tactical, btn_fire, btn_energy, btn_heal, btn_haste, btn_cancel, btn_switch_weapon, btn_mute, btn_fullscreen, btn_menu, btn_interact, btn_dash, btn_reload, btn_boss_part, btn_detox, btn_rt_fire, btn_attachment, btn_ammo_cycle]:
 		if b != null:
@@ -128,7 +138,6 @@ func _create_realtime_action_buttons() -> void:
 		btn_ammo_cycle.add_theme_font_size_override("font_size", 11)
 		btn_ammo_cycle.text = "Mun: P.B."
 		btn_ammo_cycle.tooltip_text = "Trocar Munição Especial (Tecla V)"
-		btn_ammo_cycle.pressed.connect(func() -> void: GameState.cycle_equipped_ammo_type())
 		bottom_row.add_child(btn_ammo_cycle)
 		bottom_row.move_child(btn_ammo_cycle, btn_switch_weapon.get_index() + 1)
 
@@ -146,7 +155,6 @@ func _create_realtime_action_buttons() -> void:
 	btn_rt_fire.offset_bottom = -24.0
 	btn_rt_fire.add_theme_font_size_override("font_size", 14)
 	btn_rt_fire.text = "ATIRAR"
-	btn_rt_fire.pressed.connect(_on_btn_fire_pressed)
 	add_child(btn_rt_fire)
 	move_child(btn_rt_fire, btn_tactical.get_index())
 
@@ -172,7 +180,6 @@ func _create_realtime_action_buttons() -> void:
 	btn_attachment.add_theme_font_size_override("font_size", 11)
 	btn_attachment.text = "SLOT: FLASH"
 	btn_attachment.tooltip_text = "Disparo Secundário do Acessório Físico (Tecla F)"
-	btn_attachment.pressed.connect(_on_btn_attachment_pressed)
 	add_child(btn_attachment)
 	move_child(btn_attachment, btn_tactical.get_index() + 1)
 
@@ -481,3 +488,53 @@ func _on_btn_fullscreen_pressed() -> void:
 func _on_restart_pressed() -> void:
 	get_tree().reload_current_scene()
 
+
+
+# --- Multi-touch HUD router ---------------------------------------------------
+# Godot só emula clique de mouse a partir do PRIMEIRO dedo. Com o polegar no
+# joystick virtual, um segundo dedo nunca acionava os Buttons (CINTO, ATIRAR...).
+# Aqui os toques são roteados diretamente pelo índice de cada dedo.
+func _bind_action_button(btn: Button, cb: Callable) -> void:
+	if btn == null:
+		return
+	_touch_actions.append({"btn": btn, "cb": cb})
+	btn.pressed.connect(func() -> void:
+		if _mouse_press_allowed():
+			cb.call())
+
+
+## Clique de mouse/teclado só vale quando não há toque recente (evita disparo
+## duplo do clique emulado depois que o toque já acionou o botão).
+func _mouse_press_allowed() -> bool:
+	var now: int = Time.get_ticks_msec()
+	if not _active_touches.is_empty() and now - _last_touch_event_ms > 8000:
+		_active_touches.clear()
+	return _active_touches.is_empty() and (now - _last_touch_event_ms) > 700
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		var st: InputEventScreenTouch = event as InputEventScreenTouch
+		_last_touch_event_ms = Time.get_ticks_msec()
+		if st.pressed:
+			_active_touches[st.index] = true
+			if _try_touch_action(st.position):
+				get_viewport().set_input_as_handled()
+		else:
+			_active_touches.erase(st.index)
+	elif event is InputEventScreenDrag:
+		_last_touch_event_ms = Time.get_ticks_msec()
+
+
+func _try_touch_action(pos: Vector2) -> bool:
+	if GameState.is_menu_open or GameState.is_dialogue_open or GameState.is_game_over or GameState.is_victory:
+		return false
+	for entry: Dictionary in _touch_actions:
+		var btn: Button = entry["btn"] as Button
+		if btn == null or not is_instance_valid(btn) or not btn.is_visible_in_tree() or btn.disabled:
+			continue
+		var local: Vector2 = btn.get_global_transform_with_canvas().affine_inverse() * pos
+		if Rect2(Vector2.ZERO, btn.size).grow(4.0).has_point(local):
+			(entry["cb"] as Callable).call()
+			return true
+	return false

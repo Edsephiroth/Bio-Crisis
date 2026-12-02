@@ -288,7 +288,7 @@ theme_override_constants/separation = 5
 layout_mode = 2
 modulate = Color(0.45, 0.95, 1, 1)
 theme_override_font_sizes/font_size = 11
-text = "PAUSA TÁTICA — Toque em um inimigo (esfera = 100% dano) ou escolha:"
+text = "CINTO CRIOGÊNICO — tempo real: escolha um módulo"
 horizontal_alignment = 1
 
 [node name="Row1" type="HBoxContainer" parent="TacticalPanel/VBox"]
