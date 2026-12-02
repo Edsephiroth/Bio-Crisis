@@ -192,6 +192,24 @@ static func create_starter_weapons() -> Array[WeaponData]:
 	return list
 
 
+static func create_rifle_556() -> WeaponData:
+	return _make_weapon(
+		"m4a1", "Carabina Tática 5.56mm (M4A1)", "5.56mm", 44, 340.0, 1, 20, "precision", 0.0,
+		"556_nato", "laser_sight", true, false, 4, PackedStringArray(["overpen"]),
+		"res://assets/icons/Pe1_icon_inv_rifle.png",
+		"Carabina de precisão 5.56mm. Possui perfuração natural (OVERPEN: atravessa múltiplos alvos em linha) e trilho tático para Mira Laser."
+	)
+
+
+static func get_weapon_catalog_by_id() -> Dictionary:
+	var by_id: Dictionary = {}
+	for sw in create_starter_weapons():
+		by_id[sw.id] = sw
+	var rifle: WeaponData = create_rifle_556()
+	by_id[rifle.id] = rifle
+	return by_id
+
+
 static func create_starter_armors() -> Array[ArmorData]:
 	var list: Array[ArmorData] = []
 	list.append(_make_armor(
@@ -210,6 +228,13 @@ static func create_starter_armors() -> Array[ArmorData]:
 		"Traje experimental com dissipador térmico. Perks: Imune a Poison, Stiff e Darkness. (5 Slots)"
 	))
 	return list
+
+
+static func get_armor_catalog_by_id() -> Dictionary:
+	var by_id: Dictionary = {}
+	for sa in create_starter_armors():
+		by_id[sa.id] = sa
+	return by_id
 
 
 static func get_documents() -> Array[Dictionary]:

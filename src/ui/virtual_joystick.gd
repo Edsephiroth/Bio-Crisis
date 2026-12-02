@@ -16,7 +16,10 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		var touch: InputEventScreenTouch = event as InputEventScreenTouch
 		var local_pos: Vector2 = inv * touch.position
-		if touch.pressed and active_touch_index == -1:
+		if touch.canceled:
+			if touch.index == active_touch_index:
+				_reset_knob()
+		elif touch.pressed and active_touch_index == -1:
 			if Rect2(Vector2(-16, -16), size + Vector2(32, 32)).has_point(local_pos):
 				active_touch_index = touch.index
 				_last_touch_ms = Time.get_ticks_msec()

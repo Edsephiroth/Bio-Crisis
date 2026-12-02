@@ -1,0 +1,236 @@
+class_name SaveService
+extends RefCounted
+
+## BC-011 Module #1: Pure save/load/validation service (no autoload, no EventBus/UI coupling).
+## Callers assemble the state dictionary, pass a path_set, and react to the returned status.
+
+const MIN_VERSION: int = 2
+const CURRENT_VERSION: int = 3
+
+
+static func make_path_set(base_path: String) -> Dictionary:
+	return {
+		"primary": base_path,
+		"tmp": base_path + ".tmp",
+		"bak": base_path + ".bak",
+	}
+
+
+static func has_any_save(paths: Dictionary) -> bool:
+	var primary: String = str(paths.get("primary", ""))
+	var bak: String = str(paths.get("bak", ""))
+	return (primary != "" and FileAccess.file_exists(primary)) or (bak != "" and FileAccess.file_exists(bak))
+
+
+static func _is_num(v: Variant) -> bool:
+	return typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT
+
+
+static func _is_finite_num(v: Variant) -> bool:
+	return _is_num(v) and not is_nan(float(v)) and not is_inf(float(v))
+
+
+static func _write_text_verified(path: String, json_text: String) -> bool:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(json_text)
+	f.flush()
+	var write_err: Error = f.get_error()
+	f.close()
+	if write_err != OK:
+		return false
+	var vf := FileAccess.open(path, FileAccess.READ)
+	if vf == null:
+		return false
+	var check_text: String = vf.get_as_text()
+	vf.close()
+	var parser := JSON.new()
+	if parser.parse(check_text) != OK or not (parser.data is Dictionary):
+		return false
+	return int((parser.data as Dictionary).get("version", 0)) == CURRENT_VERSION
+
+
+static func _replace_file_safe(tmp_path: String, dst_path: String) -> bool:
+	var abs_tmp: String = ProjectSettings.globalize_path(tmp_path)
+	var abs_dst: String = ProjectSettings.globalize_path(dst_path)
+	var err: Error = DirAccess.rename_absolute(abs_tmp, abs_dst)
+	if err == OK:
+		return true
+	# Fallback for filesystems where rename over existing fails (e.g. Web/IndexedDB)
+	var src := FileAccess.open(tmp_path, FileAccess.READ)
+	if src == null:
+		return false
+	var content: String = src.get_as_text()
+	src.close()
+	var ok: bool = _write_text_verified(dst_path, content)
+	if ok:
+		DirAccess.remove_absolute(abs_tmp)
+	return ok
+
+
+static func migrate_v2_to_v3(d: Dictionary) -> Dictionary:
+	var out: Dictionary = d.duplicate(true)
+	if not out.has("max_battery") and out.has("max_pe"):
+		out["max_battery"] = out["max_pe"]
+	if not out.has("battery") and out.has("pe"):
+		out["battery"] = out["pe"]
+	if not out.has("battery_cells") and out.has("pe_lights"):
+		out["battery_cells"] = out["pe_lights"]
+	out["version"] = CURRENT_VERSION
+	return out
+
+
+static func validate(raw: Dictionary, valid_rooms: Dictionary, known_weapons: Dictionary, known_armors: Dictionary) -> Dictionary:
+	if not _is_finite_num(raw.get("version", null)):
+		return {}
+	var ver: int = int(raw["version"])
+	if ver < MIN_VERSION or ver > CURRENT_VERSION:
+		return {}
+	var d: Dictionary = migrate_v2_to_v3(raw) if ver == 2 else raw
+
+	# Core non-negative numeric fields
+	var req_non_neg: Array[String] = [
+		"exp", "bp", "play_time_seconds", "medkits", "battery_cells",
+		"veggie_extracts", "purge_cartridges", "tools", "super_tools", "infection",
+	]
+	for k in req_non_neg:
+		if d.has(k):
+			if not _is_finite_num(d[k]) or float(d[k]) < 0.0:
+				return {}
+	if float(d.get("infection", 0.0)) > 100.0:
+		return {}
+
+	var req_pos: Array[String] = ["level", "max_hp", "hp", "max_battery", "cryo_pulse_level"]
+	for kp in req_pos:
+		if d.has(kp):
+			if not _is_finite_num(d[kp]) or float(d[kp]) <= 0.0:
+				return {}
+	if d.has("battery"):
+		if not _is_finite_num(d["battery"]) or float(d["battery"]) < 0.0:
+			return {}
+
+	# R-21 (Ed's decision #5): reject hp > max_hp or battery > max_battery
+	if d.has("hp") and d.has("max_hp") and float(d["hp"]) > float(d["max_hp"]):
+		return {}
+	if d.has("battery") and d.has("max_battery") and float(d["battery"]) > float(d["max_battery"]) + 0.001:
+		return {}
+
+	var rid: String = str(d.get("room_id", ""))
+	if rid == "" or not valid_rooms.has(rid):
+		return {}
+	if d.has("player_x") and not _is_finite_num(d["player_x"]):
+		return {}
+	if d.has("player_y") and not _is_finite_num(d["player_y"]):
+		return {}
+
+	if d.has("ammo_by_type"):
+		if not (d["ammo_by_type"] is Dictionary):
+			return {}
+		for ak in (d["ammo_by_type"] as Dictionary).keys():
+			var av: Variant = (d["ammo_by_type"] as Dictionary)[ak]
+			if not _is_finite_num(av) or int(av) < 0:
+				return {}
+
+	# R-20: validate weapons array entries before mutating run state
+	if d.has("weapons"):
+		if not (d["weapons"] is Array):
+			return {}
+		for wi in (d["weapons"] as Array):
+			if not (wi is Dictionary):
+				return {}
+			var wd: Dictionary = wi as Dictionary
+			var wid: String = str(wd.get("id", ""))
+			if wid == "" or (not known_weapons.is_empty() and not known_weapons.has(wid)):
+				return {}
+			if wd.has("capacity"):
+				if not _is_finite_num(wd["capacity"]) or int(wd["capacity"]) < 0:
+					return {}
+			if wd.has("mag_current"):
+				if not _is_finite_num(wd["mag_current"]) or int(wd["mag_current"]) < 0:
+					return {}
+				if wd.has("capacity") and int(wd["mag_current"]) > int(wd["capacity"]):
+					return {}
+			if wd.has("perks"):
+				if not (wd["perks"] is Array):
+					return {}
+				for pv in (wd["perks"] as Array):
+					if typeof(pv) != TYPE_STRING:
+						return {}
+
+	# R-20: validate armors array entries
+	if d.has("armors"):
+		if not (d["armors"] is Array):
+			return {}
+		for ai in (d["armors"] as Array):
+			if not (ai is Dictionary):
+				return {}
+			var ad: Dictionary = ai as Dictionary
+			var aid: String = str(ad.get("id", ""))
+			if aid == "" or (not known_armors.is_empty() and not known_armors.has(aid)):
+				return {}
+			if ad.has("perks"):
+				if not (ad["perks"] is Array):
+					return {}
+				for apv in (ad["perks"] as Array):
+					if typeof(apv) != TYPE_STRING:
+						return {}
+
+	if d.has("triggered_hazards") and not (d["triggered_hazards"] is Dictionary):
+		return {}
+
+	return d
+
+
+static func load_validated_file(path: String, valid_rooms: Dictionary, known_weapons: Dictionary, known_armors: Dictionary) -> Dictionary:
+	if path == "" or not FileAccess.file_exists(path):
+		return {}
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return {}
+	var text: String = f.get_as_text()
+	f.close()
+	if text.strip_edges() == "":
+		return {}
+	var parser := JSON.new()
+	if parser.parse(text) != OK or not (parser.data is Dictionary):
+		return {}
+	return validate(parser.data as Dictionary, valid_rooms, known_weapons, known_armors)
+
+
+static func load_best(paths: Dictionary, valid_rooms: Dictionary, known_weapons: Dictionary, known_armors: Dictionary) -> Dictionary:
+	var primary: Dictionary = load_validated_file(str(paths.get("primary", "")), valid_rooms, known_weapons, known_armors)
+	if not primary.is_empty():
+		return primary
+	return load_validated_file(str(paths.get("bak", "")), valid_rooms, known_weapons, known_armors)
+
+
+static func write_atomic(payload: Dictionary, paths: Dictionary, valid_rooms: Dictionary, known_weapons: Dictionary, known_armors: Dictionary) -> Dictionary:
+	var primary_path: String = str(paths.get("primary", ""))
+	var tmp_path: String = str(paths.get("tmp", ""))
+	var bak_path: String = str(paths.get("bak", ""))
+	if primary_path == "" or tmp_path == "":
+		return {"ok": false, "error": "invalid_paths"}
+
+	var json_text: String = JSON.stringify(payload, "\t")
+	if not _write_text_verified(tmp_path, json_text):
+		return {"ok": false, "error": "write_tmp_failed"}
+
+	# Preserve previous valid save as backup before replacing primary
+	if bak_path != "" and FileAccess.file_exists(primary_path):
+		var old_d: Dictionary = load_validated_file(primary_path, valid_rooms, known_weapons, known_armors)
+		if not old_d.is_empty():
+			var old_f := FileAccess.open(primary_path, FileAccess.READ)
+			if old_f != null:
+				var old_txt: String = old_f.get_as_text()
+				old_f.close()
+				var bak := FileAccess.open(bak_path, FileAccess.WRITE)
+				if bak != null:
+					bak.store_string(old_txt)
+					bak.flush()
+					bak.close()
+
+	if not _replace_file_safe(tmp_path, primary_path):
+		return {"ok": false, "error": "replace_failed"}
+
+	return {"ok": true, "error": ""}

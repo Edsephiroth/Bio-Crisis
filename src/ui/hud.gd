@@ -519,7 +519,7 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		var st: InputEventScreenTouch = event as InputEventScreenTouch
 		_last_touch_event_ms = Time.get_ticks_msec()
-		if st.pressed:
+		if st.pressed and not st.canceled:
 			_active_touches[st.index] = true
 			if _try_touch_action(st.position):
 				get_viewport().set_input_as_handled()

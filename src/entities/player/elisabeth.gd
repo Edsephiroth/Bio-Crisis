@@ -117,20 +117,33 @@ func play_action_anim(act: String, speed_mult: float = 1.0) -> void:
 		ranged_shot_fired = false
 
 
-## Cancels any queued shot / blade impact that has not reached its contact frame yet.
+## Cancels queued melee/shot actions before contact; on damage during a firearm shot windup,
+## supports Ed's realistic flinch variance (either clean cancel or involuntary deflected shot with low accuracy).
 func cancel_pending_actions(reason: String = "") -> void:
 	var had_shot: bool = action_anim == "shoot" and not ranged_shot_fired and not pending_ranged_payload.is_empty()
 	var had_melee: bool = action_anim == "attack" and not melee_impact_fired and not pending_melee_payload.is_empty()
+	var saved_shot: Dictionary = pending_ranged_payload.duplicate() if had_shot else {}
 	pending_ranged_payload = {}
 	pending_melee_payload = {}
 	if had_shot:
 		ranged_shot_fired = true
 	if had_melee:
 		melee_impact_fired = true
-	if (had_shot or had_melee) and (reason == "damage" or reason == "death"):
+
+	if had_shot and reason == "damage" and not GameState.is_game_over and GameState.hp > 0:
+		var deflect_p: float = GameState.get_balance("flinch_shot", "deflect_chance", 0.50)
+		if deflect_p > 0.0 and randf() < deflect_p:
+			saved_shot["flinch_shot"] = true
+			action_cancelled.emit("burst", reason)
+			ranged_shot_frame.emit(saved_shot)
+			return
+
+	if had_shot or had_melee:
 		action_cancelled.emit("shoot" if had_shot else "attack", reason)
 		if reason == "damage":
 			EventBus.floating_text_requested.emit("TIRO INTERROMPIDO" if had_shot else "GOLPE INTERROMPIDO", global_position + Vector2(0, -66), Color(0.78, 0.78, 0.82))
+	elif reason == "damage" or reason == "death" or reason == "weapon_switch" or reason == "room_change":
+		action_cancelled.emit("burst", reason)
 
 
 func start_open_door(door_dir: Vector2, payload: Dictionary, speed_mult: float = 1.55) -> void:
@@ -218,9 +231,9 @@ func _on_player_stats_changed() -> void:
 	var cur_w_id: String = cur_w.id if cur_w != null else ""
 	if _last_equipped_weapon_id != "" and cur_w_id != _last_equipped_weapon_id:
 		_last_equipped_weapon_id = cur_w_id
-		# BC-002: trocar de arma no meio do disparo/golpe cancela a ação da arma anterior
+		# BC-002 / R-02: trocar de arma cancela disparo, golpe ou rajada da arma anterior
+		cancel_pending_actions("weapon_switch")
 		if action_anim == "shoot" or action_anim == "attack":
-			cancel_pending_actions("weapon_switch")
 			action_anim = ""
 		if cur_w_id == "tactical_9mm" and pistol_atlas != null and not GameState.is_game_over and action_anim != "open_door":
 			var fam: float = GameState.get_weapon_familiarity(cur_w)

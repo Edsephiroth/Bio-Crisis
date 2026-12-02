@@ -5,8 +5,11 @@ extends Node
 const SAVE_PATH: String = "user://bio_crisis_save_1.json"
 const SAVE_TMP_PATH: String = "user://bio_crisis_save_1.json.tmp"
 const SAVE_BAK_PATH: String = "user://bio_crisis_save_1.json.bak"
-const SAVE_MIN_VERSION: int = 2
-const SAVE_CURRENT_VERSION: int = 3
+const SAVE_MIN_VERSION: int = SaveService.MIN_VERSION
+const SAVE_CURRENT_VERSION: int = SaveService.CURRENT_VERSION
+
+## T-00: tests set this to an isolated user:// path so the player's real save is never touched.
+var save_path_override: String = ""
 
 var level: int = 1
 var exp: int = 0
@@ -95,6 +98,7 @@ var has_keycard: bool = false
 var gala_south_door_unlocked: bool = false
 var collected_pickups: Dictionary = {}
 var defeated_enemy_keys: Dictionary = {}
+var triggered_hazards: Dictionary = {}
 var seen_dialogues: Dictionary = {}
 
 var virtual_move_vector: Vector2 = Vector2.ZERO
@@ -279,6 +283,7 @@ func reset_run() -> void:
 	gala_south_door_unlocked = false
 	collected_pickups = {}
 	defeated_enemy_keys = {}
+	triggered_hazards = {}
 	seen_dialogues = {}
 	virtual_move_vector = Vector2.ZERO
 	EventBus.player_stats_changed.emit()
@@ -948,6 +953,22 @@ func spend_bp_upgrade(stat_type: String) -> String:
 			w.capacity += 2
 			w.mag_current += 2
 			msg = "Modificação: %s +2 Capacidade de Pente!" % w.display_name
+		"gun_overpen":
+			cost = 45
+			if w.is_melee:
+				return "Perfuração (OVERPEN) só pode ser instalada em armas de fogo."
+			if w.perks.has("overpen"):
+				return "%s já possui Perfuração (OVERPEN)." % w.display_name
+			if w.perks.size() >= w.max_perks:
+				return "%s não tem slots livres de modificação (%d/%d)." % [w.display_name, w.perks.size(), w.max_perks]
+			if bp < cost or super_tools < 1:
+				return "Modificação raríssima: exige %d Créditos e 1 SuperTool!" % cost
+			bp -= cost
+			super_tools -= 1
+			var new_pks: PackedStringArray = w.perks.duplicate()
+			new_pks.append("overpen")
+			w.perks = new_pks
+			msg = "MOD RARA INSTALADA: %s agora possui OVERPEN (perfura múltiplos alvos)!" % w.display_name
 		"armor_def":
 			cost = 12
 			if bp < cost:
@@ -1290,52 +1311,20 @@ func set_dialogue_open(open: bool) -> void:
 	EventBus.player_stats_changed.emit()
 
 
-# --- SAVE / LOAD SYSTEM (persists on desktop & mobile Web IndexedDB) ---
+# --- SAVE / LOAD SYSTEM (delegates to SaveService; persists on desktop & Web IndexedDB) ---
+
+func get_save_paths() -> Dictionary:
+	var base: String = save_path_override if save_path_override != "" else SAVE_PATH
+	return SaveService.make_path_set(base)
+
 
 func has_save_file() -> bool:
-	return FileAccess.file_exists(SAVE_PATH) or FileAccess.file_exists(SAVE_BAK_PATH)
+	return SaveService.has_any_save(get_save_paths())
 
 
 func get_perspective_distance(a: Vector2, b: Vector2, y_scale: float = 0.8) -> float:
 	var ys: float = maxf(0.1, y_scale)
 	return Vector2(a.x - b.x, (a.y - b.y) / ys).length()
-
-
-func _write_text_verified(path: String, json_text: String) -> bool:
-	var f := FileAccess.open(path, FileAccess.WRITE)
-	if f == null:
-		return false
-	f.store_string(json_text)
-	f.flush()
-	var write_err: Error = f.get_error()
-	f.close()
-	if write_err != OK:
-		return false
-	var vf := FileAccess.open(path, FileAccess.READ)
-	if vf == null:
-		return false
-	var check_text: String = vf.get_as_text()
-	vf.close()
-	var parsed: Variant = JSON.parse_string(check_text)
-	return parsed is Dictionary and int((parsed as Dictionary).get("version", 0)) == SAVE_CURRENT_VERSION
-
-
-func _replace_file_safe(tmp_path: String, dst_path: String) -> bool:
-	var abs_tmp: String = ProjectSettings.globalize_path(tmp_path)
-	var abs_dst: String = ProjectSettings.globalize_path(dst_path)
-	var err: Error = DirAccess.rename_absolute(abs_tmp, abs_dst)
-	if err == OK:
-		return true
-	# Fallback for filesystems where rename over existing fails (e.g. Web/IndexedDB)
-	var src := FileAccess.open(tmp_path, FileAccess.READ)
-	if src == null:
-		return false
-	var content: String = src.get_as_text()
-	src.close()
-	var ok: bool = _write_text_verified(dst_path, content)
-	if ok:
-		DirAccess.remove_absolute(abs_tmp)
-	return ok
 
 
 func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
@@ -1419,32 +1408,21 @@ func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
 		"gala_south_door_unlocked": gala_south_door_unlocked,
 		"collected_pickups": collected_pickups,
 		"defeated_enemy_keys": defeated_enemy_keys,
+		"triggered_hazards": triggered_hazards,
 		"seen_dialogues": seen_dialogues,
 		"bestiary_kills": bestiary_kills,
 		"weapon_familiarity": weapon_familiarity,
 	}
 
-	var json_text: String = JSON.stringify(payload, "\t")
-	if not _write_text_verified(SAVE_TMP_PATH, json_text):
+	var res: Dictionary = SaveService.write_atomic(
+		payload,
+		get_save_paths(),
+		RoomDatabase.ROOM_META,
+		BioDatabase.get_weapon_catalog_by_id(),
+		BioDatabase.get_armor_catalog_by_id()
+	)
+	if not bool(res.get("ok", false)):
 		EventBus.toast_message.emit("Erro ao gravar progresso! Save anterior preservado.", Color(1.0, 0.3, 0.3))
-		return false
-
-	# Preserve previous valid save as backup before replacing primary
-	if FileAccess.file_exists(SAVE_PATH):
-		var old_d: Dictionary = _load_and_validate_save_file(SAVE_PATH)
-		if not old_d.is_empty():
-			var old_f := FileAccess.open(SAVE_PATH, FileAccess.READ)
-			if old_f != null:
-				var old_txt: String = old_f.get_as_text()
-				old_f.close()
-				var bak := FileAccess.open(SAVE_BAK_PATH, FileAccess.WRITE)
-				if bak != null:
-					bak.store_string(old_txt)
-					bak.flush()
-					bak.close()
-
-	if not _replace_file_safe(SAVE_TMP_PATH, SAVE_PATH):
-		EventBus.toast_message.emit("Erro ao finalizar gravação do save!", Color(1.0, 0.3, 0.3))
 		return false
 
 	AudioManager.play_sfx("heal", -3.0, 0.0)
@@ -1452,95 +1430,13 @@ func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
 	return true
 
 
-func _is_num(v: Variant) -> bool:
-	return typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT
-
-
-func _migrate_save_v2_to_v3(d: Dictionary) -> Dictionary:
-	var out: Dictionary = d.duplicate(true)
-	if not out.has("max_battery") and out.has("max_pe"):
-		out["max_battery"] = out["max_pe"]
-	if not out.has("battery") and out.has("pe"):
-		out["battery"] = out["pe"]
-	if not out.has("battery_cells") and out.has("pe_lights"):
-		out["battery_cells"] = out["pe_lights"]
-	out["version"] = SAVE_CURRENT_VERSION
-	return out
-
-
-func _validate_save_dict(raw: Dictionary) -> Dictionary:
-	if not _is_num(raw.get("version", null)):
-		return {}
-	var ver: int = int(raw["version"])
-	if ver < SAVE_MIN_VERSION or ver > SAVE_CURRENT_VERSION:
-		return {}
-	var d: Dictionary = _migrate_save_v2_to_v3(raw) if ver == 2 else raw
-
-	# Core numeric fields & non-negative invariants
-	var req_non_neg: Array[String] = [
-		"exp", "bp", "play_time_seconds", "medkits", "battery_cells",
-		"veggie_extracts", "purge_cartridges", "tools", "super_tools", "infection",
-	]
-	for k in req_non_neg:
-		if d.has(k):
-			if not _is_num(d[k]) or is_nan(float(d[k])) or is_inf(float(d[k])) or float(d[k]) < 0.0:
-				return {}
-	if float(d.get("infection", 0.0)) > 100.0:
-		return {}
-
-	var req_pos: Array[String] = ["level", "max_hp", "hp", "max_battery", "cryo_pulse_level"]
-	for kp in req_pos:
-		if d.has(kp):
-			if not _is_num(d[kp]) or is_nan(float(d[kp])) or is_inf(float(d[kp])) or float(d[kp]) <= 0.0:
-				return {}
-	if d.has("battery"):
-		if not _is_num(d["battery"]) or is_nan(float(d["battery"])) or float(d["battery"]) < 0.0:
-			return {}
-
-	var rid: String = str(d.get("room_id", ""))
-	if rid == "" or not RoomDatabase.ROOM_META.has(rid):
-		return {}
-	if d.has("player_x") and (not _is_num(d["player_x"]) or is_nan(float(d["player_x"])) or is_inf(float(d["player_x"]))):
-		return {}
-	if d.has("player_y") and (not _is_num(d["player_y"]) or is_nan(float(d["player_y"])) or is_inf(float(d["player_y"]))):
-		return {}
-
-	if d.has("ammo_by_type"):
-		if not (d["ammo_by_type"] is Dictionary):
-			return {}
-		for ak in (d["ammo_by_type"] as Dictionary).keys():
-			var av: Variant = (d["ammo_by_type"] as Dictionary)[ak]
-			if not _is_num(av) or int(av) < 0:
-				return {}
-	if d.has("weapons") and not (d["weapons"] is Array):
-		return {}
-	if d.has("armors") and not (d["armors"] is Array):
-		return {}
-	return d
-
-
-func _load_and_validate_save_file(path: String) -> Dictionary:
-	if not FileAccess.file_exists(path):
-		return {}
-	var f := FileAccess.open(path, FileAccess.READ)
-	if f == null:
-		return {}
-	var text: String = f.get_as_text()
-	f.close()
-	if text.strip_edges() == "":
-		return {}
-	var parser := JSON.new()
-	if parser.parse(text) != OK or not (parser.data is Dictionary):
-		return {}
-	return _validate_save_dict(parser.data as Dictionary)
-
-
 func get_save_summary() -> Dictionary:
-	var primary: Dictionary = _load_and_validate_save_file(SAVE_PATH)
-	if not primary.is_empty():
-		return primary
-	# Automatic fallback to last verified backup if primary was corrupted/truncated
-	return _load_and_validate_save_file(SAVE_BAK_PATH)
+	return SaveService.load_best(
+		get_save_paths(),
+		RoomDatabase.ROOM_META,
+		BioDatabase.get_weapon_catalog_by_id(),
+		BioDatabase.get_armor_catalog_by_id()
+	)
 
 
 func load_game() -> bool:
@@ -1583,28 +1479,24 @@ func load_game() -> bool:
 		_sync_caliber_totals_from_types()
 
 	if data.get("weapons") is Array:
-		var starter_catalog: Array[WeaponData] = BioDatabase.create_starter_weapons()
-		var catalog_by_id: Dictionary = {}
-		for sw in starter_catalog:
-			catalog_by_id[sw.id] = sw
-
+		var catalog_by_id: Dictionary = BioDatabase.get_weapon_catalog_by_id()
 		var loaded_weapons: Array[WeaponData] = []
 		for wd in (data["weapons"] as Array):
 			if wd is Dictionary:
 				var d: Dictionary = wd as Dictionary
-				var wid: String = str(d.get("id", "m93r"))
+				var wid: String = str(d.get("id", "tactical_9mm"))
 				var tmpl: WeaponData = catalog_by_id.get(wid, null) as WeaponData
 				var w := WeaponData.new()
 				w.id = wid
-				w.display_name = str(d.get("display_name", tmpl.display_name if tmpl != null else "M93R"))
+				w.display_name = str(d.get("display_name", tmpl.display_name if tmpl != null else "9mm Tática"))
 				w.caliber = str(d.get("caliber", tmpl.caliber if tmpl != null else "9mm"))
 				w.attack_bonus = int(d.get("attack_bonus", tmpl.attack_bonus if tmpl != null else 15))
 				w.range_px = float(d.get("range_px", tmpl.range_px if tmpl != null else 230.0))
-				w.rate_of_fire = int(d.get("rate_of_fire", tmpl.rate_of_fire if tmpl != null else 2))
+				w.rate_of_fire = int(d.get("rate_of_fire", tmpl.rate_of_fire if tmpl != null else 1))
 				w.capacity = int(d.get("capacity", tmpl.capacity if tmpl != null else 15))
 				w.mag_current = clampi(int(d.get("mag_current", w.capacity)), 0, w.capacity)
-				w.fire_pattern = str(d.get("fire_pattern", tmpl.fire_pattern if tmpl != null else "burst"))
-				w.shot_interval = float(d.get("shot_interval", tmpl.shot_interval if tmpl != null else 0.12))
+				w.fire_pattern = str(d.get("fire_pattern", tmpl.fire_pattern if tmpl != null else "semi"))
+				w.shot_interval = float(d.get("shot_interval", tmpl.shot_interval if tmpl != null else 0.14))
 				w.loaded_ammo_type = str(d.get("loaded_ammo_type", tmpl.loaded_ammo_type if tmpl != null else "9mm_pb"))
 				w.attachment_id = str(d.get("attachment_id", tmpl.attachment_id if tmpl != null else "strobe_light"))
 				w.supports_attachment = bool(d.get("supports_attachment", tmpl.supports_attachment if tmpl != null else true))
@@ -1624,10 +1516,7 @@ func load_game() -> bool:
 			weapons = loaded_weapons
 
 	if data.get("armors") is Array:
-		var starter_armors: Array[ArmorData] = BioDatabase.create_starter_armors()
-		var armor_by_id: Dictionary = {}
-		for sa in starter_armors:
-			armor_by_id[sa.id] = sa
+		var armor_by_id: Dictionary = BioDatabase.get_armor_catalog_by_id()
 		var loaded_armors: Array[ArmorData] = []
 		for ad in (data["armors"] as Array):
 			if ad is Dictionary:
@@ -1665,6 +1554,8 @@ func load_game() -> bool:
 		collected_pickups = (data["collected_pickups"] as Dictionary).duplicate()
 	if data.get("defeated_enemy_keys") is Dictionary:
 		defeated_enemy_keys = (data["defeated_enemy_keys"] as Dictionary).duplicate()
+	if data.get("triggered_hazards") is Dictionary:
+		triggered_hazards = (data["triggered_hazards"] as Dictionary).duplicate()
 	if data.get("seen_dialogues") is Dictionary:
 		seen_dialogues = (data["seen_dialogues"] as Dictionary).duplicate()
 	if data.get("bestiary_kills") is Dictionary:

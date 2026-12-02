@@ -1,10 +1,13 @@
 extends SceneTree
 
 ## Bio Crisis: Dark Metropolis — Permanent Headless Regression Suite
-## Run with: godot --headless --audio-driver Dummy --path . -s res://tests/run_all.gd
+## Covers Audit 001 (BC-001..013) + Tifa Spec (T-00..T-03, R-01..R-23) + Flinch-Shot & Miss Impact VFX
+## Run: godot --headless --audio-driver Dummy --path . -s res://tests/run_all.gd
+## CI Canary (T-01): BC_CANARY=fail godot --headless --audio-driver Dummy --path . -s res://tests/run_all.gd
 
 var _passed: int = 0
 var _failed: int = 0
+const TEST_SAVE_PATH: String = "user://_test_bio_crisis_save.json"
 
 
 func _check(cond: bool, label: String) -> void:
@@ -17,15 +20,38 @@ func _check(cond: bool, label: String) -> void:
 		print("[FAIL] ", label)
 
 
+func _cleanup_test_saves(gs: Node) -> void:
+	var paths: Dictionary = gs.get_save_paths()
+	for k in ["primary", "tmp", "bak"]:
+		var p: String = str(paths.get(k, ""))
+		if p != "" and FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+
+
 func _initialize() -> void:
 	var gs: Node = root.get_node("GameState")
 	var eb: Node = root.get_node("EventBus")
 
-	await _test_bc001_fps_independent_heal(gs)
-	await _test_bc003_save_integrity(gs)
-	await _test_bc005_bc013_manna_and_balance(gs)
+	# T-01: CI canary check
+	if OS.get_environment("BC_CANARY") == "fail":
+		_check(false, "T-01: CI canary forced failure (BC_CANARY=fail)")
+		print("=== SUITE RESULT: %d passed, %d failed ===" % [_passed, _failed])
+		quit(1)
+		return
 
-	# Load real gameplay scene for BC-002, BC-006, BC-007, BC-009
+	# T-00: Isolate save path so player's real save is NEVER touched
+	gs.save_path_override = TEST_SAVE_PATH
+	_cleanup_test_saves(gs)
+
+	await _test_t00_real_save_untouched(gs)
+	await _test_bc001_fps_independent_heal(gs)
+	await _test_bc003_r20_r21_save_service(gs)
+	await _test_bc005_bc013_t02_manna_and_balance(gs)
+	await _test_r04_overpen_data_and_bench(gs)
+	await _test_r11_reload_cancel(gs)
+	await _test_r12_cooldowns_and_poise(gs)
+
+	# Load real gameplay scene for interactive/combat/room/UI tests
 	var lvl_scene: PackedScene = load("res://src/levels/children_first_hall.tscn") as PackedScene
 	var lvl: Node = lvl_scene.instantiate()
 	root.add_child(lvl)
@@ -35,13 +61,25 @@ func _initialize() -> void:
 	gs.is_menu_open = false
 	await process_frame
 
-	await _test_bc002_shot_cancel_and_context(gs, lvl)
+	await _test_bc002_t03_flinch_and_miss_vfx(gs, eb, lvl)
+	await _test_r01_autoaim_and_lock_los(gs, lvl)
+	await _test_r02_damage_cancels_burst(gs, lvl)
 	await _test_bc007_wall_los_and_ap_pierce(gs, lvl)
-	await _test_bc009_multitouch_and_focus_reset(gs, lvl)
-	await _test_bc006_manna_death_sync(gs, eb, lvl)
+	await _test_r10_room_progression_and_doors(gs, lvl)
+	await _test_r13_hazards_and_persistence(gs, lvl)
+	await _test_bc009_r23_multitouch_focus_and_canceled(gs, lvl)
+	await _test_bc006_r22_end_run_idempotent(gs, eb, lvl)
+
+	_cleanup_test_saves(gs)
+	gs.save_path_override = ""
 
 	print("=== SUITE RESULT: %d passed, %d failed ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
+
+
+func _test_t00_real_save_untouched(gs: Node) -> void:
+	var paths: Dictionary = gs.get_save_paths()
+	_check(str(paths["primary"]) == TEST_SAVE_PATH and str(paths["primary"]) != gs.SAVE_PATH, "T-00: test suite uses isolated save_path_override")
 
 
 func _test_bc001_fps_independent_heal(gs: Node) -> void:
@@ -56,70 +94,67 @@ func _test_bc001_fps_independent_heal(gs: Node) -> void:
 		var gained: int = gs.hp - 100
 		_check(abs(gained - 180) <= 1, "BC-001: 10s safe room heal at %d FPS = %d HP (expected 180 +-1)" % [fps, gained])
 
-	# Leaving safe room resets fractional accumulator
+	# Leaving safe room or hitting max_hp clears remainder (verified via observable behavior, no private field)
 	gs.reset_run()
 	gs.in_safe_room = true
 	gs.max_hp = 500
 	gs.hp = 499
 	gs.tick_realtime(0.5, false)
-	_check(gs.hp == 500 and is_zero_approx(gs._safe_heal_accum), "BC-001: remainder cleared at max_hp")
+	_check(gs.hp == 500, "BC-001: safe room heal caps cleanly at max_hp")
 	gs.hp = 400
-	gs.tick_realtime(0.03, false) # 0.54 HP accumulated
+	gs.tick_realtime(0.05, false) # 0.90 HP accumulated (< 1)
 	gs.in_safe_room = false
-	gs.tick_realtime(0.03, false)
-	_check(is_zero_approx(gs._safe_heal_accum), "BC-001: remainder cleared upon leaving safe room")
+	gs.tick_realtime(0.05, false) # clears remainder
+	gs.in_safe_room = true
+	gs.tick_realtime(0.01, false) # only 0.18 HP -> must NOT spill old 0.90 into +1 HP
+	_check(gs.hp == 400, "BC-001: fractional remainder cleared upon leaving safe room")
 
 
-func _test_bc003_save_integrity(gs: Node) -> void:
-	var save_p: String = gs.SAVE_PATH
-	var bak_p: String = gs.SAVE_BAK_PATH
-	var tmp_p: String = gs.SAVE_TMP_PATH
-	for p in [save_p, bak_p, tmp_p]:
-		if FileAccess.file_exists(p):
-			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+func _test_bc003_r20_r21_save_service(gs: Node) -> void:
+	_cleanup_test_saves(gs)
+	var paths: Dictionary = gs.get_save_paths()
+	var save_p: String = str(paths["primary"])
+	var bak_p: String = str(paths["bak"])
 
-	# 1. Clean round-trip
+	# 1. Clean round-trip + backup creation
 	gs.reset_run()
 	gs.level = 3
 	gs.hp = 312
 	gs.max_hp = 520
 	gs.bp = 777
 	gs.current_room_id = "corridor"
-	var saved: bool = gs.save_game(Vector2(210.0, 340.0))
-	_check(saved, "BC-003: save_game succeeds")
+	gs.triggered_hazards["gala_gas_1"] = true
+	_check(gs.save_game(Vector2(210.0, 340.0)), "BC-003: SaveService first save succeeds")
 
-	# Save a second time so backup exists
 	gs.bp = 888
 	_check(gs.save_game(Vector2(220.0, 350.0)), "BC-003: second save creates backup")
-	_check(FileAccess.file_exists(bak_p), "BC-003: backup file created")
+	_check(FileAccess.file_exists(bak_p), "BC-003: backup .bak file created")
 
 	gs.reset_run()
 	_check(gs.load_game(), "BC-003: load_game round-trip succeeds")
-	_check(gs.level == 3 and gs.hp == 312 and gs.bp == 888 and gs.current_room_id == "corridor", "BC-003: loaded fields match saved state")
+	_check(gs.level == 3 and gs.hp == 312 and gs.bp == 888 and gs.current_room_id == "corridor" and gs.triggered_hazards.has("gala_gas_1"), "BC-003: loaded fields & triggered_hazards match")
 
-	# 2. Truncated primary recovers from backup (bp == 777)
+	# 2. Truncated primary recovers from verified backup (bp == 777)
 	var f_trunc := FileAccess.open(save_p, FileAccess.WRITE)
 	f_trunc.store_string("{ \"version\": 3, \"hp\": 100")
 	f_trunc.close()
 	gs.reset_run()
-	_check(gs.load_game() and gs.bp == 777, "BC-003: truncated primary recovers from verified backup")
+	_check(gs.load_game() and gs.bp == 777, "BC-003: truncated primary recovers from backup")
 
-	# Remove backup so subsequent corruption tests have no fallback
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(bak_p))
 
-	# 3. Future version rejected without wiping current run
+	# 3. Future version rejected without mutating active run
 	var f_fut := FileAccess.open(save_p, FileAccess.WRITE)
 	f_fut.store_string(JSON.stringify({"version": 99, "room_id": "gala_hall", "hp": 100, "max_hp": 445, "level": 1}))
 	f_fut.close()
 	gs.bp = 1234
-	_check(not gs.load_game(), "BC-003: future save version (v99) rejected")
-	_check(gs.bp == 1234, "BC-003: failed load does NOT reset active run")
+	_check(not gs.load_game() and gs.bp == 1234, "BC-003: future version (v99) rejected without resetting run")
 
-	# 4. Negative values rejected
+	# 4. Negative counter rejected
 	var f_neg := FileAccess.open(save_p, FileAccess.WRITE)
 	f_neg.store_string(JSON.stringify({"version": 3, "room_id": "gala_hall", "hp": 100, "max_hp": 445, "level": 1, "medkits": -5}))
 	f_neg.close()
-	_check(not gs.load_game(), "BC-003: negative medkits rejected")
+	_check(not gs.load_game() and gs.bp == 1234, "BC-003: negative medkits rejected")
 
 	# 5. Unknown room_id rejected
 	var f_room := FileAccess.open(save_p, FileAccess.WRITE)
@@ -127,57 +162,145 @@ func _test_bc003_save_integrity(gs: Node) -> void:
 	f_room.close()
 	_check(not gs.load_game(), "BC-003: unknown room_id rejected")
 
-	# 6. Explicit v2 migration works
+	# 6. R-20: defective weapons rejected before reset_run()
+	var bad_weapon_cases: Array[Dictionary] = [
+		{"label": "unknown weapon id", "weapons": [{"id": "alien_laser", "capacity": 10, "mag_current": 5, "perks": []}]},
+		{"label": "perks not array", "weapons": [{"id": "tactical_9mm", "capacity": 15, "mag_current": 10, "perks": "quickdraw"}]},
+		{"label": "mag_current > capacity", "weapons": [{"id": "tactical_9mm", "capacity": 15, "mag_current": 99, "perks": []}]},
+		{"label": "negative capacity", "weapons": [{"id": "tactical_9mm", "capacity": -3, "mag_current": 0, "perks": []}]},
+	]
+	for bc in bad_weapon_cases:
+		var fw := FileAccess.open(save_p, FileAccess.WRITE)
+		fw.store_string(JSON.stringify({"version": 3, "room_id": "gala_hall", "hp": 100, "max_hp": 445, "level": 1, "weapons": bc["weapons"]}))
+		fw.close()
+		gs.bp = 4321
+		_check(not gs.load_game() and gs.bp == 4321, "R-20: defective save (%s) rejected without wiping run" % str(bc["label"]))
+
+	# 7. R-21 (Ed's decision #5): hp > max_hp and battery > max_battery rejected
+	var f_hp := FileAccess.open(save_p, FileAccess.WRITE)
+	f_hp.store_string(JSON.stringify({"version": 3, "room_id": "gala_hall", "hp": 999, "max_hp": 445, "level": 1}))
+	f_hp.close()
+	_check(not gs.load_game() and gs.bp == 4321, "R-21: hp > max_hp rejected")
+
+	var f_bat := FileAccess.open(save_p, FileAccess.WRITE)
+	f_bat.store_string(JSON.stringify({"version": 3, "room_id": "gala_hall", "hp": 200, "max_hp": 445, "level": 1, "battery": 150.0, "max_battery": 100.0}))
+	f_bat.close()
+	_check(not gs.load_game() and gs.bp == 4321, "R-21: battery > max_battery rejected")
+
+	# 8. Explicit v2 -> v3 migration
 	var f_v2 := FileAccess.open(save_p, FileAccess.WRITE)
 	f_v2.store_string(JSON.stringify({"version": 2, "room_id": "gala_hall", "hp": 250, "max_hp": 445, "level": 2, "pe": 65.0, "max_pe": 100.0, "pe_lights": 4}))
 	f_v2.close()
 	_check(gs.load_game() and gs.hp == 250 and is_equal_approx(gs.battery, 65.0) and gs.battery_cells == 4, "BC-003: v2 save migrates cleanly to v3")
 
-	# Clean up test save files
-	for p in [save_p, bak_p, tmp_p]:
-		if FileAccess.file_exists(p):
-			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	_cleanup_test_saves(gs)
 
 
-func _test_bc005_bc013_manna_and_balance(gs: Node) -> void:
+func _test_bc005_bc013_t02_manna_and_balance(gs: Node) -> void:
 	gs.reset_run()
 	gs.load_balance_config()
+	# T-02: test by M4 target window (4-6 min), NOT hardcoded constant
 	var rate: float = gs.get_balance("manna", "growth_per_sec", -1.0)
-	_check(is_equal_approx(rate, 0.187), "BC-005: growth_per_sec is 0.187 pp/s")
+	_check(rate > 0.0, "T-02/BC-005: growth_per_sec positive (%.4f)" % rate)
 	var sec_to_crisis: float = (70.0 - 14.0) / rate
-	_check(sec_to_crisis >= 240.0 and sec_to_crisis <= 360.0, "BC-005: 14%%->70%% crisis in %.1fs (within 4-6 min M4 window)" % sec_to_crisis)
+	_check(sec_to_crisis >= 240.0 and sec_to_crisis <= 360.0, "T-02/BC-005: 14%%->70%% crisis in %.1fs (within 240-360s M4 window)" % sec_to_crisis)
 
-	# BC-013: pause_in_safe_room flag in balance_config actually controls proliferation
+	# BC-013: pause_in_safe_room flag controls proliferation
 	gs.in_safe_room = true
 	gs.infection = 20.0
 	gs.balance_config["manna"]["pause_in_safe_room"] = true
 	gs.tick_realtime(2.0, false)
-	_check(is_equal_approx(gs.infection, 20.0), "BC-013: pause_in_safe_room=true pauses MANNA in safe room")
+	_check(is_equal_approx(gs.infection, 20.0), "BC-013: pause_in_safe_room=true pauses MANNA")
 	gs.balance_config["manna"]["pause_in_safe_room"] = false
 	gs.tick_realtime(2.0, false)
-	_check(gs.infection > 20.1, "BC-013: pause_in_safe_room=false allows MANNA growth in safe room")
+	_check(gs.infection > 20.1, "BC-013: pause_in_safe_room=false allows MANNA growth")
 	gs.load_balance_config()
 
 
-func _test_bc002_shot_cancel_and_context(gs: Node, lvl: Node) -> void:
+func _test_r04_overpen_data_and_bench(gs: Node) -> void:
+	# Natural on 5.56mm rifle
+	var rifle: WeaponData = BioDatabase.create_rifle_556()
+	_check(rifle.perks.has("overpen"), "R-04: 5.56mm rifle naturally includes 'overpen' perk")
+
+	# Rare bench mod on firearm (45 BP + 1 SuperTool)
+	gs.reset_run()
+	gs.equip_weapon(0) # knife (melee)
+	gs.bp = 100
+	gs.super_tools = 2
+	gs.spend_bp_upgrade("gun_overpen")
+	_check(not gs.get_equipped_weapon().perks.has("overpen"), "R-04: bench rejects 'overpen' on melee weapon")
+
+	gs.equip_weapon(1) # tactical_9mm
+	gs.bp = 20 # insufficient
+	gs.spend_bp_upgrade("gun_overpen")
+	_check(not gs.get_equipped_weapon().perks.has("overpen"), "R-04: bench rejects 'overpen' when BP < 45")
+
+	gs.bp = 60
+	gs.super_tools = 0 # insufficient SuperTool
+	gs.spend_bp_upgrade("gun_overpen")
+	_check(not gs.get_equipped_weapon().perks.has("overpen"), "R-04: bench rejects 'overpen' when SuperTools == 0")
+
+	gs.super_tools = 1
+	gs.spend_bp_upgrade("gun_overpen")
+	_check(gs.get_equipped_weapon().perks.has("overpen") and gs.bp == 15 and gs.super_tools == 0, "R-04: rare bench mod installs 'overpen' via real path (45 BP + 1 SuperTool)")
+
+
+func _test_r11_reload_cancel(gs: Node) -> void:
+	gs.reset_run()
+	gs.equip_weapon(1) # tactical_9mm
+	var w: WeaponData = gs.get_equipped_weapon()
+	w.mag_current = 5
+	gs.ammo_by_type["9mm_pb"] = 30
+	_check(gs.reload_equipped_weapon(false) and gs.is_reloading, "R-11: reload starts")
+	gs.apply_damage(10, Vector2(100, 100))
+	_check(not gs.is_reloading and is_zero_approx(gs.reload_timer), "R-11: apply_damage cancels reload")
+	_check(w.mag_current == 5 and gs.get_ammo_for_type("9mm_pb") == 30, "R-11: cancelled reload leaves mag & reserve untouched")
+
+	# Weapon switch during reload also cancels cleanly
+	_check(gs.reload_equipped_weapon(false) and gs.is_reloading, "R-11: second reload starts")
+	gs.equip_weapon(0)
+	_check(not gs.is_reloading and is_zero_approx(gs.reload_timer), "R-11: weapon switch cancels reload cleanly")
+
+
+func _test_r12_cooldowns_and_poise(gs: Node) -> void:
+	gs.reset_run()
+	var knife: WeaponData = gs.weapons[0]
+	var pistol: WeaponData = gs.weapons[1]
+	var shotgun: WeaponData = gs.weapons[2]
+	var rifle: WeaponData = BioDatabase.create_rifle_556()
+
+	gs.weapon_familiarity.clear()
+	gs.start_weapon_cooldown(knife)
+	var cd_knife: float = gs.weapon_cooldown
+	gs.start_weapon_cooldown(pistol)
+	var cd_pistol_novice: float = gs.weapon_cooldown
+	gs.start_weapon_cooldown(shotgun)
+	var cd_shotgun_novice: float = gs.weapon_cooldown
+	gs.start_weapon_cooldown(rifle)
+	var cd_rifle_novice: float = gs.weapon_cooldown
+	_check(cd_knife < cd_pistol_novice and cd_pistol_novice < cd_rifle_novice and cd_rifle_novice < cd_shotgun_novice,
+		"R-12: novice cooldown ordering melee (%.2f) < pistol (%.2f) < rifle (%.2f) < shotgun (%.2f)" % [cd_knife, cd_pistol_novice, cd_rifle_novice, cd_shotgun_novice])
+
+	# Familiarity reduces cooldown between novice and expert (via real record_weapon_fire path)
+	for _k in range(15):
+		gs.record_weapon_fire(shotgun)
+	gs.start_weapon_cooldown(shotgun)
+	var cd_shotgun_expert: float = gs.weapon_cooldown
+	_check(cd_shotgun_expert < cd_shotgun_novice, "R-12: familiarity shortens shotgun cooldown (%.2f -> %.2f)" % [cd_shotgun_novice, cd_shotgun_expert])
+
+
+func _test_bc002_t03_flinch_and_miss_vfx(gs: Node, eb: Node, lvl: Node) -> void:
 	gs.reset_run()
 	gs.is_dialogue_open = false
 	gs.is_menu_open = false
 	var player: Node = lvl.player
-	# Equip tactical_9mm (index 1 in starter weapons)
-	var pistol_idx: int = -1
-	var knife_idx: int = -1
-	for i in range(gs.weapons.size()):
-		if gs.weapons[i].id == "tactical_9mm":
-			pistol_idx = i
-		elif gs.weapons[i].is_melee:
-			knife_idx = i
-	_check(pistol_idx >= 0 and knife_idx >= 0, "BC-002: found tactical_9mm and melee weapon")
+	var pistol_idx: int = 1
+	var knife_idx: int = 0
 	gs.equip_weapon(pistol_idx)
 	gs.weapon_cooldown = 0.0
 	player.action_anim = ""
+	player.dash_timer = 0.0
 
-	# Spawn a dummy enemy in clear LOS near player
 	var enemy_scene: PackedScene = load("res://src/entities/enemies/deformed_common.tscn") as PackedScene
 	var en: Node = enemy_scene.instantiate()
 	lvl.add_child(en)
@@ -185,22 +308,54 @@ func _test_bc002_shot_cancel_and_context(gs: Node, lvl: Node) -> void:
 	var hp_before: int = en.hp
 	var mag_before: int = gs.get_equipped_weapon().mag_current
 
-	# Start 9mm shot, then immediately interrupt with damage BEFORE frame 4
-	lvl.collision_img = null # clear mask for pure cancel test
-	lvl.execute_weapon_attack_on(en, false)
-	_check(player.action_anim == "shoot" and not player.ranged_shot_fired, "BC-002: 9mm enters pre-contact shoot anim")
-	player.play_action_anim("damage", 1.85)
-	_check(en.hp == hp_before and gs.get_equipped_weapon().mag_current == mag_before, "BC-002: damage before shot frame CANCELS shot (0 dmg, 0 ammo spent)")
+	# Capture floating texts to ensure NO "ERROU!" text ever appears on misses
+	var miss_texts: Array[String] = []
+	var ft_cb: Callable = func(txt: String, _pos: Vector2, _col: Color) -> void:
+		if txt.find("ERROU") >= 0:
+			miss_texts.append(txt)
+	eb.floating_text_requested.connect(ft_cb)
 
-	# Start 9mm shot, then switch to knife BEFORE frame 4 -> cancelled, no wrong weapon fire
+	# T-03: Damage via REAL GameState.apply_damage path with deflect_chance=0 -> clean cancel (0 dmg, 0 ammo)
+	lvl.collision_img = null
+	gs.balance_config["flinch_shot"]["deflect_chance"] = 0.0
+	lvl.execute_weapon_attack_on(en, false)
+	var cd_started: float = gs.weapon_cooldown
+	_check(player.action_anim == "shoot" and not player.ranged_shot_fired, "BC-002: 9mm enters pre-contact shoot anim")
+	gs.apply_damage(10, player.global_position)
+	_check(en.hp == hp_before and gs.get_equipped_weapon().mag_current == mag_before, "T-03/BC-002: real apply_damage cancels shot cleanly when deflect=0 (0 dmg, 0 ammo)")
+	_check(gs.weapon_cooldown >= cd_started - 0.01, "R-12: cancelled shot preserves cooldown penalty")
+
+	# Ed's realism directive: deflect_chance=1.0 + hit_chance_mult=0.0 -> flinch shot misses into floor/wall with physical VFX, NO "ERROU!" text
 	gs.weapon_cooldown = 0.0
 	player.action_anim = ""
+	player.dash_timer = 0.0
+	lvl.impact_effects.clear()
+	# Put a synthetic wall behind the enemy so stray shots can hit wall or floor
+	var img := Image.create(400, 300, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	for x in range(250, 265):
+		for y in range(0, 300):
+			img.set_pixel(x, y, Color(1, 1, 1, 1))
+	player.global_position = Vector2(100, 150)
+	en.global_position = Vector2(160, 150)
+	lvl.collision_img = img
+	gs.balance_config["flinch_shot"]["deflect_chance"] = 1.0
+	gs.balance_config["flinch_shot"]["hit_chance_mult"] = 0.0
 	lvl.execute_weapon_attack_on(en, false)
-	_check(player.action_anim == "shoot", "BC-002: 9mm starts 2nd shot")
-	gs.equip_weapon(knife_idx)
-	_check(en.hp == hp_before and gs.weapons[pistol_idx].mag_current == mag_before, "BC-002: weapon switch before shot frame CANCELS shot cleanly")
+	gs.apply_damage(10, player.global_position)
+	_check(en.hp == hp_before and gs.get_equipped_weapon().mag_current == mag_before - 1, "BC-002/Flinch: deflected flinch shot spends 1 round and misses")
+	_check(not lvl.impact_effects.is_empty(), "Flinch/Miss VFX: physical wall/floor impact spawned (surface=%s)" % str(lvl.impact_effects[0]["surface"] if not lvl.impact_effects.is_empty() else "none"))
+	_check(miss_texts.is_empty(), "Miss VFX: zero 'ERROU!' floating text emitted")
 
-	# Stale payload with old room_gen is ignored
+	# Weapon switch before shot frame ALWAYS cancels cleanly (even when deflect_chance=1.0)
+	gs.weapon_cooldown = 0.0
+	player.action_anim = ""
+	var mag_before_sw: int = gs.get_equipped_weapon().mag_current
+	lvl.execute_weapon_attack_on(en, false)
+	gs.equip_weapon(knife_idx)
+	_check(en.hp == hp_before and gs.weapons[pistol_idx].mag_current == mag_before_sw, "BC-002: weapon switch before shot frame ALWAYS cancels cleanly")
+
+	# Stale room_gen ignored
 	lvl._on_player_ranged_shot_frame({
 		"kind": "enemy",
 		"target": en,
@@ -210,6 +365,88 @@ func _test_bc002_shot_cancel_and_context(gs: Node, lvl: Node) -> void:
 	})
 	_check(en.hp == hp_before, "BC-002: stale room_gen payload ignored")
 
+	eb.floating_text_requested.disconnect(ft_cb)
+	gs.load_balance_config()
+	en.queue_free()
+	await process_frame
+
+
+func _test_r01_autoaim_and_lock_los(gs: Node, lvl: Node) -> void:
+	gs.reset_run()
+	gs.is_dialogue_open = false
+	gs.is_menu_open = false
+	gs.equip_weapon(2) # shotgun (instant fire, no 9mm windup)
+	gs.weapon_cooldown = 0.0
+	var player: Node = lvl.player
+	player.global_position = Vector2(100, 100)
+
+	# Wall at x=130..138 separating player(100,100) from e_wall(155,100)
+	var img := Image.create(400, 300, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	for x in range(130, 139):
+		for y in range(0, 300):
+			img.set_pixel(x, y, Color(1, 1, 1, 1))
+	lvl.collision_img = img
+
+	var enemy_scene: PackedScene = load("res://src/entities/enemies/deformed_common.tscn") as PackedScene
+	var e_wall: Node = enemy_scene.instantiate()
+	var e_vis: Node = enemy_scene.instantiate()
+	lvl.add_child(e_wall)
+	lvl.add_child(e_vis)
+	e_wall.global_position = Vector2(155, 100) # closer (55px) but behind wall
+	e_vis.global_position = Vector2(100, 180)  # farther (80px) but clear LOS
+
+	lvl.locked_target = null
+	var mag0: int = gs.get_equipped_weapon().mag_current
+	lvl.execute_quick_tactical_fire()
+	_check(lvl.locked_target == e_vis, "R-01: auto-aim selects visible enemy over closer occluded enemy")
+	_check(gs.get_equipped_weapon().mag_current == mag0 - 1, "R-01: shot fired once at visible enemy")
+
+	# Remove visible enemy -> only occluded enemy left -> no ammo spent, no cooldown started
+	e_vis.queue_free()
+	await process_frame
+	gs.weapon_cooldown = 0.0
+	var mag1: int = gs.get_equipped_weapon().mag_current
+	lvl.locked_target = e_wall # simulate lock held when enemy moves behind wall
+	lvl._update_locked_target()
+	_check(lvl.locked_target == null, "R-01: lock drops when LOS to locked target is lost (Ed's decision #2)")
+	lvl.execute_quick_tactical_fire()
+	_check(gs.get_equipped_weapon().mag_current == mag1 and is_zero_approx(gs.weapon_cooldown), "R-01: occluded-only target spends 0 ammo and triggers no cooldown")
+
+	e_wall.queue_free()
+	await process_frame
+
+
+func _test_r02_damage_cancels_burst(gs: Node, lvl: Node) -> void:
+	gs.reset_run()
+	gs.is_dialogue_open = false
+	gs.is_menu_open = false
+	gs.equip_weapon(3) # mp5a5 (rate_of_fire = 4)
+	gs.weapon_cooldown = 0.0
+	lvl.collision_img = null
+	lvl.player.action_anim = ""
+	lvl.player.dash_timer = 0.0
+
+	var enemy_scene: PackedScene = load("res://src/entities/enemies/deformed_common.tscn") as PackedScene
+	var en: Node = enemy_scene.instantiate()
+	lvl.add_child(en)
+	en.global_position = lvl.player.global_position + Vector2(55, 0)
+	en.max_hp = 500
+	en.hp = 500
+
+	# Force 100% hit chance for deterministic burst queueing
+	gs.balance_config["accuracy"]["in_range_smg"] = 1.0
+	var mag0: int = gs.get_equipped_weapon().mag_current
+	lvl.execute_weapon_attack_on(en, false)
+	_check(gs.get_equipped_weapon().mag_current == mag0 - 1, "R-02: only 1st bullet of 4-round SMG burst spent immediately")
+	_check(lvl.pending_burst_shots.size() == 3, "R-02: remaining 3 burst bullets queued")
+
+	# Take damage via real apply_damage before 2nd bullet fires
+	gs.apply_damage(10, lvl.player.global_position)
+	_check(lvl.pending_burst_shots.is_empty(), "R-02: apply_damage clears remaining pending_burst_shots")
+	_check(gs.get_equipped_weapon().mag_current == mag0 - 1, "R-02: only bullets already fired were spent (Ed's decision #1)")
+
+	gs.load_balance_config()
 	en.queue_free()
 	await process_frame
 
@@ -221,7 +458,6 @@ func _test_bc007_wall_los_and_ap_pierce(gs: Node, lvl: Node) -> void:
 	var player: Node = lvl.player
 	player.global_position = Vector2(100.0, 100.0)
 
-	# Build a synthetic 400x200 collision mask with a vertical solid wall at x=150..158
 	var img := Image.create(400, 200, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0, 0, 0, 0))
 	for x in range(150, 159):
@@ -238,13 +474,11 @@ func _test_bc007_wall_los_and_ap_pierce(gs: Node, lvl: Node) -> void:
 	blocked_en.global_position = Vector2(190.0, 100.0)
 	var b_hp: int = blocked_en.hp
 
-	# Cryo-Shock must not hit enemy behind wall
 	gs.battery = 100.0
 	gs.battery_heat = 0.0
 	lvl.cast_cryo_shock()
 	_check(blocked_en.frost_timer <= 0.0, "BC-007: Cryo-Shock blocked by wall")
 
-	# Melee cleave must not hit enemy behind wall
 	lvl._on_player_melee_impact({
 		"target": blocked_en,
 		"weapon": gs.weapons[0],
@@ -256,7 +490,7 @@ func _test_bc007_wall_los_and_ap_pierce(gs: Node, lvl: Node) -> void:
 	_check(blocked_en.hp == b_hp, "BC-007: melee cleave blocked by wall")
 	blocked_en.queue_free()
 
-	# AP pierce test: front (x=140), primary (x=180), back1 (x=220), back2 (x=260) in clear room
+	# AP & overpen pierce: front(140), primary(180), back1(220), back2(260)
 	lvl.collision_img = null
 	var e_front: Node = enemy_scene.instantiate()
 	var e_prim: Node = enemy_scene.instantiate()
@@ -274,48 +508,121 @@ func _test_bc007_wall_los_and_ap_pierce(gs: Node, lvl: Node) -> void:
 	var hb10: int = e_back1.hp
 	var hb20: int = e_back2.hp
 
-	# Default AP (pierce_max_extra = 1): hits primary + back1, NOT front, NOT back2
 	lvl._execute_single_queued_bullet({
-		"target": e_prim,
-		"damage": 20,
-		"is_crit": false,
-		"hit_part": "body",
-		"perks": PackedStringArray([]),
-		"weapon_id": "m4a1",
-		"in_range": true,
-		"force_stagger": false,
-		"pierce_line": true,
-		"pierce_max_extra": 1,
-		"room_gen": lvl._room_generation,
+		"target": e_prim, "damage": 20, "is_crit": false, "hit_part": "body",
+		"perks": PackedStringArray([]), "weapon_id": "m4a1", "in_range": true,
+		"force_stagger": false, "pierce_line": true, "pierce_max_extra": 1, "room_gen": lvl._room_generation,
 	})
-	_check(e_prim.hp < hp0, "BC-007: AP hits primary")
-	_check(e_front.hp == hf0, "BC-007: AP does NOT pierce enemy in FRONT of primary")
-	_check(e_back1.hp < hb10, "BC-007: AP pierces 1st enemy behind primary")
-	_check(e_back2.hp == hb20, "BC-007: default AP stops after 1 extra target")
+	_check(e_prim.hp < hp0 and e_front.hp == hf0 and e_back1.hp < hb10 and e_back2.hp == hb20,
+		"BC-007: default AP hits primary + 1 behind, skips front & 2nd behind")
 
-	# Upgraded AP (overpen -> pierce_max_extra = 3): hits back1 AND back2
 	var hb2_before: int = e_back2.hp
 	lvl._execute_single_queued_bullet({
-		"target": e_prim,
-		"damage": 20,
-		"is_crit": false,
-		"hit_part": "body",
-		"perks": PackedStringArray(["overpen"]),
-		"weapon_id": "m4a1",
-		"in_range": true,
-		"force_stagger": false,
-		"pierce_line": true,
-		"pierce_max_extra": 3,
-		"room_gen": lvl._room_generation,
+		"target": e_prim, "damage": 20, "is_crit": false, "hit_part": "body",
+		"perks": PackedStringArray(["overpen"]), "weapon_id": "m4a1", "in_range": true,
+		"force_stagger": false, "pierce_line": true, "pierce_max_extra": 3, "room_gen": lvl._room_generation,
 	})
-	_check(e_back2.hp < hb2_before, "BC-007: overpen upgrade pierces multiple enemies behind primary")
+	_check(e_back2.hp < hb2_before, "R-04/BC-007: overpen pierces multiple enemies behind primary")
 
 	for e in [e_front, e_prim, e_back1, e_back2]:
 		e.queue_free()
 	await process_frame
 
 
-func _test_bc009_multitouch_and_focus_reset(gs: Node, lvl: Node) -> void:
+func _test_r10_room_progression_and_doors(gs: Node, lvl: Node) -> void:
+	gs.reset_run()
+	gs.is_dialogue_open = false
+	gs.is_menu_open = false
+	lvl.load_room("corridor", "padrao")
+	await process_frame
+	gs.is_dialogue_open = false
+
+	# Find corridor_to_main_hall door (requires_keycard = true)
+	var hall_door: Dictionary = {}
+	for d in lvl.active_doors:
+		if str((d as Dictionary).get("id", "")) == "corridor_to_main_hall":
+			hall_door = d as Dictionary
+			break
+	_check(not hall_door.is_empty(), "R-10: found corridor_to_main_hall door")
+
+	# Without keycard: door refuses transition
+	gs.has_keycard = false
+	lvl.nearby_interactable = {"type": "door", "data": hall_door, "label": "Porta"}
+	lvl.trigger_interact()
+	_check(gs.current_room_id == "corridor" and lvl.player.action_anim != "open_door", "R-10: keycard door stays locked when has_keycard=false")
+
+	# With keycard: enters open_door (invulnerable) and refuses double trigger
+	gs.has_keycard = true
+	lvl.nearby_interactable = {"type": "door", "data": hall_door, "label": "Porta"}
+	lvl.trigger_interact()
+	var invuln_during_door: bool = lvl.player.is_invulnerable()
+	if lvl.player.action_anim == "open_door":
+		_check(invuln_during_door, "R-10: Elisabeth is invulnerable during open_door")
+		lvl._on_player_open_door_finished(lvl.player.pending_door_payload)
+		lvl.player.action_anim = ""
+		lvl.player.pending_door_payload = {}
+	_check(gs.current_room_id == "main_hall", "R-10: keycard opens transition to main_hall")
+
+	# Save & reload preserves keycard and defeated enemy keys
+	gs.defeated_enemy_keys["corridor_0"] = true
+	_check(gs.save_game(Vector2(200, 300)), "R-10: save preserves room & keycard")
+	gs.reset_run()
+	_check(gs.load_game() and gs.has_keycard and gs.defeated_enemy_keys.has("corridor_0"), "R-10: reload restores keycard & defeated enemies")
+	_cleanup_test_saves(gs)
+
+
+func _test_r13_hazards_and_persistence(gs: Node, lvl: Node) -> void:
+	gs.reset_run()
+	gs.is_dialogue_open = false
+	gs.is_menu_open = false
+	lvl.load_room("gala_hall", "padrao")
+	await process_frame
+	gs.is_dialogue_open = false
+	_check(not lvl.active_hazards.is_empty(), "R-13: gala_hall spawns hazards")
+	var hz: Dictionary = lvl.active_hazards[0]
+	var hpos: Vector2 = hz["pos"] as Vector2
+
+	# Knife cannot detonate hazard
+	gs.equip_weapon(0)
+	lvl.collision_img = null
+	lvl.player.global_position = hpos + Vector2(-40, 0)
+	lvl.shoot_hazard(hz, false)
+	_check(not bool(hz["triggered"]), "R-13: melee knife cannot detonate environmental hazard")
+
+	# Wall blocking LOS prevents detonation & spends 0 ammo
+	gs.equip_weapon(2) # shotgun
+	gs.weapon_cooldown = 0.0
+	var img := Image.create(700, 600, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var wall_x: int = int(hpos.x - 20)
+	for x in range(wall_x, wall_x + 6):
+		for y in range(0, 600):
+			img.set_pixel(x, y, Color(1, 1, 1, 1))
+	lvl.collision_img = img
+	var mag_before: int = gs.get_equipped_weapon().mag_current
+	lvl.shoot_hazard(hz, false)
+	_check(not bool(hz["triggered"]) and gs.get_equipped_weapon().mag_current == mag_before, "R-13: hazard blocked by wall does not detonate & spends 0 ammo")
+
+	# Clear LOS: detonates, hurts Elisabeth without 1-shotting full HP, idempotent, persists on room reload & save
+	lvl.collision_img = null
+	gs.hp = gs.max_hp
+	lvl.player.dash_timer = 0.0
+	lvl.shoot_hazard(hz, false)
+	_check(bool(hz["triggered"]), "R-13: firearm detonates hazard with clear LOS")
+	_check(gs.hp < gs.max_hp and gs.hp > 0, "R-13: hazard blast hurts nearby Elisabeth without 1-shotting full HP")
+	var hp_after_blast: int = gs.hp
+	gs.weapon_cooldown = 0.0
+	lvl.shoot_hazard(hz, false)
+	_check(gs.hp == hp_after_blast, "R-13: detonated hazard is idempotent (cannot trigger twice)")
+
+	# Re-entering gala_hall keeps hazard triggered (Ed's decision #4)
+	lvl.load_room("gala_hall", "padrao")
+	await process_frame
+	gs.is_dialogue_open = false
+	_check(bool(lvl.active_hazards[0]["triggered"]), "R-13: detonated hazard stays triggered upon re-entering room")
+
+
+func _test_bc009_r23_multitouch_focus_and_canceled(gs: Node, lvl: Node) -> void:
 	gs.reset_run()
 	gs.is_dialogue_open = false
 	gs.is_menu_open = false
@@ -324,7 +631,6 @@ func _test_bc009_multitouch_and_focus_reset(gs: Node, lvl: Node) -> void:
 	var joy: Control = hud.get_node("VirtualJoystick")
 	var bt: Button = hud.btn_tactical
 
-	# Finger 0 holds joystick, finger 1 opens belt
 	var jc: Vector2 = joy.get_global_transform_with_canvas() * (joy.size * 0.5)
 	var t0 := InputEventScreenTouch.new(); t0.index = 0; t0.pressed = true; t0.position = jc
 	joy._input(t0); hud._input(t0)
@@ -335,20 +641,28 @@ func _test_bc009_multitouch_and_focus_reset(gs: Node, lvl: Node) -> void:
 	hud._input(t1)
 	_check(hud.tactical_panel.visible and joy.active_touch_index == 0, "BC-009: 2nd finger opens belt while joystick held")
 
-	# Focus out clears joystick vector and HUD active touches
+	# R-23: InputEventScreenTouch.canceled == true clears joystick and HUD touch index
+	var tc0 := InputEventScreenTouch.new(); tc0.index = 0; tc0.pressed = true; tc0.canceled = true; tc0.position = jc
+	joy._input(tc0); hud._input(tc0)
+	var tc1 := InputEventScreenTouch.new(); tc1.index = 1; tc1.pressed = true; tc1.canceled = true; tc1.position = bc
+	hud._input(tc1)
+	_check(joy.active_touch_index == -1 and gs.virtual_move_vector == Vector2.ZERO, "R-23: touch.canceled resets joystick & move vector")
+	_check(hud._active_touches.is_empty(), "R-23: touch.canceled clears HUD active touches")
+
+	# Focus out clears joystick and HUD
+	joy._input(t0); hud._input(t0); joy._input(d0)
 	joy.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
 	hud.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
-	_check(joy.active_touch_index == -1 and gs.virtual_move_vector == Vector2.ZERO, "BC-009: focus-out resets joystick & move vector")
-	_check(hud._active_touches.is_empty(), "BC-009: focus-out clears HUD active touches")
+	_check(joy.active_touch_index == -1 and gs.virtual_move_vector == Vector2.ZERO and hud._active_touches.is_empty(), "BC-009: focus-out resets joystick & HUD")
 	hud.tactical_panel.visible = false
 
 
-func _test_bc006_manna_death_sync(gs: Node, eb: Node, lvl: Node) -> void:
+func _test_bc006_r22_end_run_idempotent(gs: Node, eb: Node, lvl: Node) -> void:
 	var go_count: Array[int] = [0]
 	var cb: Callable = func() -> void: go_count[0] += 1
 	eb.game_over_triggered.connect(cb)
 
-	# Path 1: MANNA growth reaches 100% with HP > 0
+	# MANNA growth 100% with HP > 0
 	gs.reset_run()
 	gs.is_dialogue_open = false
 	gs.is_menu_open = false
@@ -357,21 +671,20 @@ func _test_bc006_manna_death_sync(gs: Node, eb: Node, lvl: Node) -> void:
 	gs.infection = 99.9
 	gs.in_safe_room = false
 	gs.tick_realtime(2.0, false)
-	_check(gs.is_game_over and gs.hp > 0, "BC-006: MANNA growth 100%% triggers game over with HP > 0")
-	_check(lvl.player.action_anim == "death", "BC-006: Elisabeth plays death anim on MANNA growth death")
-	_check(go_count[0] == 1, "BC-006: game_over_triggered fires exactly once (growth)")
+	_check(gs.is_game_over and gs.hp > 0 and lvl.player.action_anim == "death" and go_count[0] == 1 and gs.last_end_reason == "manna",
+		"BC-006: MANNA growth death syncs anim & emits game_over once")
 
-	# Path 2: MANNA contact reaches 100% with HP > 0
+	# R-22: simultaneous HP=0 + MANNA=100% + reload active -> emits once, preserves first cause, cancels reload
 	go_count[0] = 0
 	gs.reset_run()
 	gs.is_dialogue_open = false
 	gs.is_menu_open = false
-	lvl.player.action_anim = ""
-	gs.hp = 300
-	gs.infection = 92.0
-	gs.add_infection(14.0, lvl.player.global_position)
-	_check(gs.is_game_over and gs.hp > 0, "BC-006: MANNA contact 100%% triggers game over with HP > 0")
-	_check(lvl.player.action_anim == "death", "BC-006: Elisabeth plays death anim on MANNA contact death")
-	_check(go_count[0] == 1, "BC-006: game_over_triggered fires exactly once (contact)")
+	lvl.player.action_anim = "open_door"
+	gs.is_reloading = true
+	gs.hp = 5
+	gs.apply_damage(500, lvl.player.global_position) # triggers end_run("hp")
+	gs.add_infection(100.0, lvl.player.global_position) # must NOT re-emit or overwrite reason
+	_check(go_count[0] == 1 and gs.last_end_reason == "hp" and not gs.is_reloading and lvl.player.action_anim == "death",
+		"R-22: combined HP+MANNA death during open_door/reload emits once & preserves first cause")
 
 	eb.game_over_triggered.disconnect(cb)

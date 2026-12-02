@@ -103,5 +103,11 @@
     "shotgun_point_blank_push_px": 185.0,
     "shotgun_mid_range_push_px": 120.0,
     "shotgun_poise_push_mult": 0.18
+  },
+  "flinch_shot": {
+    "deflect_chance": 0.50,
+    "hit_chance_mult": 0.25,
+    "dmg_mult": 0.70,
+    "deflect_spread_rad": 0.38
   }
 }

@@ -40,6 +40,7 @@ var nearby_interactable: Dictionary = {}
 var retrigger_blocked_door_id: String = ""
 
 var tracer_lines: Array[Dictionary] = []
+var impact_effects: Array[Dictionary] = []
 var floating_texts: Array[Dictionary] = []
 var enemy_projectiles: Array[Dictionary] = []
 var pending_burst_shots: Array[Dictionary] = []
@@ -62,6 +63,7 @@ func _ready() -> void:
 	player.melee_impact_frame.connect(_on_player_melee_impact)
 	player.ranged_shot_frame.connect(_on_player_ranged_shot_frame)
 	player.open_door_finished.connect(_on_player_open_door_finished)
+	player.action_cancelled.connect(_on_player_action_cancelled)
 
 	bg_sprite = Sprite2D.new()
 	bg_sprite.name = "RoomBackground"
@@ -104,6 +106,7 @@ func _arr_to_rect2(arr: Array) -> Rect2:
 func load_room(room_id: String, spawn_name: String = "padrao", custom_world_pos: Vector2 = Vector2(-1.0, -1.0)) -> void:
 	_room_generation += 1
 	pending_burst_shots.clear()
+	impact_effects.clear()
 	if player != null and is_instance_valid(player):
 		player.cancel_pending_actions("room_change")
 	current_room = RoomDatabase.get_room(room_id)
@@ -516,7 +519,7 @@ func _spawn_room_hazards(room_id: String) -> void:
 			"radius": GameState.get_balance("hazards", "gas_cylinder_radius_px", 115.0),
 			"enemy_dmg": int(GameState.get_balance("hazards", "gas_cylinder_enemy_dmg", 145.0)),
 			"player_dmg": int(GameState.get_balance("hazards", "gas_cylinder_player_dmg", 110.0)),
-			"triggered": false,
+			"triggered": GameState.triggered_hazards.has("gala_gas_1"),
 		})
 		active_hazards.append({
 			"id": "gala_chandelier_1",
@@ -526,7 +529,7 @@ func _spawn_room_hazards(room_id: String) -> void:
 			"radius": GameState.get_balance("hazards", "chandelier_radius_px", 105.0),
 			"enemy_dmg": int(GameState.get_balance("hazards", "chandelier_enemy_dmg", 165.0)),
 			"player_dmg": int(GameState.get_balance("hazards", "chandelier_player_dmg", 95.0)),
-			"triggered": false,
+			"triggered": GameState.triggered_hazards.has("gala_chandelier_1"),
 		})
 	elif room_id == "corridor":
 		active_hazards.append({
@@ -538,7 +541,7 @@ func _spawn_room_hazards(room_id: String) -> void:
 			"enemy_dmg": int(GameState.get_balance("hazards", "electric_panel_enemy_dmg", 85.0)),
 			"player_dmg": int(GameState.get_balance("hazards", "electric_panel_player_dmg", 65.0)),
 			"stun_sec": GameState.get_balance("hazards", "electric_stun_sec", 2.8),
-			"triggered": false,
+			"triggered": GameState.triggered_hazards.has("corridor_electric_1"),
 		})
 
 
@@ -571,6 +574,64 @@ func _has_line_of_sight(from_pos: Vector2, to_pos: Vector2) -> bool:
 			return false
 		d += step_px
 	return true
+
+
+## Ray-marches a deviated bullet ray against the room collision mask to find visible wall impacts.
+func _raycast_wall_impact(from_pos: Vector2, dir: Vector2, max_dist: float) -> Dictionary:
+	var n_dir: Vector2 = dir.normalized() if dir.length_squared() > 0.001 else Vector2.RIGHT
+	if collision_img != null:
+		var d: float = 10.0
+		while d <= max_dist:
+			var pt: Vector2 = from_pos + n_dir * d
+			if _is_point_blocked_by_mask(pt):
+				return {"hit_wall": true, "pos": pt}
+			d += 4.0
+	return {"hit_wall": false, "pos": from_pos + n_dir * max_dist}
+
+
+## Physical miss feedback (Ed's realism directive): renders the stray round hitting a visible wall
+## (sparks + plaster/stone chips) or skidding into the floor (scuff + dust puff) instead of 'ERROU!' text.
+func _spawn_miss_impact(shot_dir: Vector2, target_pos: Vector2, max_dist: float, tracer_col: Color, is_flinch: bool = false) -> void:
+	var base_dir: Vector2 = shot_dir.normalized() if shot_dir.length_squared() > 0.001 else Vector2.RIGHT
+	var sign_f: float = -1.0 if randf() < 0.5 else 1.0
+	var base_spread: float = GameState.get_balance("flinch_shot", "deflect_spread_rad", 0.38) if is_flinch else 0.22
+	var deflect_ang: float = sign_f * randf_range(base_spread * 0.65, base_spread * 1.25)
+	var stray_dir: Vector2 = base_dir.rotated(deflect_ang)
+	var dist_to_target: float = player.global_position.distance_to(target_pos)
+	var ray_len: float = clampf(dist_to_target + randf_range(18.0, 88.0), 56.0, maxf(120.0, max_dist))
+	var ray: Dictionary = _raycast_wall_impact(player.global_position, stray_dir, ray_len)
+	var hit_wall: bool = bool(ray["hit_wall"])
+	var hit_pos: Vector2 = ray["pos"] as Vector2
+	var visual_end: Vector2 = hit_pos + Vector2(0, -18 if hit_wall else -2)
+	tracer_lines.append({
+		"from": player.global_position + Vector2(0, -24),
+		"to": visual_end,
+		"color": Color(tracer_col.r, tracer_col.g, tracer_col.b, 0.78),
+		"width": 1.9,
+		"ttl": 0.11,
+	})
+	var chips: Array[Vector2] = []
+	var back_dir: Vector2 = -stray_dir
+	for _c in range(5 if hit_wall else 4):
+		var c_ang: float = randf_range(-1.15, 1.15)
+		chips.append(back_dir.rotated(c_ang) * randf_range(10.0, 24.0 if hit_wall else 16.0))
+	impact_effects.append({
+		"surface": "wall" if hit_wall else "floor",
+		"pos": visual_end,
+		"ttl": 0.42 if hit_wall else 0.52,
+		"max_ttl": 0.42 if hit_wall else 0.52,
+		"chips": chips,
+		"flinch": is_flinch,
+	})
+	AudioManager.play_sfx("step", -7.5 if hit_wall else -9.0, 0.38 if hit_wall else 0.15)
+	fx_layer.queue_redraw()
+
+
+func _on_player_action_cancelled(_action: String, reason: String) -> void:
+	# R-02 (Ed's decision #1): taking damage, dying, switching weapon, or changing room
+	# cancels all queued burst shots so only bullets already fired are consumed.
+	if reason == "damage" or reason == "death" or reason == "weapon_switch" or reason == "room_change":
+		pending_burst_shots.clear()
 
 
 func _process(delta: float) -> void:
@@ -627,6 +688,11 @@ func _process(delta: float) -> void:
 		if float(tracer_lines[i]["ttl"]) <= 0.0:
 			tracer_lines.remove_at(i)
 
+	for i in range(impact_effects.size() - 1, -1, -1):
+		impact_effects[i]["ttl"] = float(impact_effects[i]["ttl"]) - delta
+		if float(impact_effects[i]["ttl"]) <= 0.0:
+			impact_effects.remove_at(i)
+
 	for i in range(floating_texts.size() - 1, -1, -1):
 		floating_texts[i]["ttl"] = float(floating_texts[i]["ttl"]) - delta
 		floating_texts[i]["pos"] = (floating_texts[i]["pos"] as Vector2) + Vector2(0, -34.0 * delta)
@@ -658,21 +724,26 @@ func _process(delta: float) -> void:
 
 	if not GameState.is_world_paused():
 		for i in range(pending_burst_shots.size() - 1, -1, -1):
+			if i >= pending_burst_shots.size():
+				continue
 			var shot: Dictionary = pending_burst_shots[i]
 			shot["delay"] = float(shot["delay"]) - delta
 			if float(shot["delay"]) <= 0.0:
-				_execute_single_queued_bullet(shot)
 				pending_burst_shots.remove_at(i)
+				_execute_single_queued_bullet(shot)
 
-	if redraw_fx:
+	if redraw_fx or not impact_effects.is_empty():
 		fx_layer.queue_redraw()
 
 
 func _update_locked_target() -> void:
 	if locked_target != null and (not is_instance_valid(locked_target) or locked_target.hp <= 0):
 		locked_target = null
+	# R-01 (Ed's decision #2): drop lock if wall blocks LOS to the locked target
+	if locked_target != null and player != null and not _has_line_of_sight(player.global_position, locked_target.global_position):
+		locked_target = null
 	if locked_target == null:
-		locked_target = get_nearest_enemy_in_range()
+		locked_target = get_nearest_enemy_in_range(true)
 	for node in get_tree().get_nodes_in_group("enemies"):
 		var en: EnemyBase = node as EnemyBase
 		if en != null:
@@ -1037,6 +1108,9 @@ func shoot_hazard(hz: Dictionary, _from_anim: bool = false) -> void:
 	GameState.consume_mag_ammo(1)
 	GameState.start_weapon_cooldown(weapon)
 	hz["triggered"] = true
+	var hid: String = str(hz.get("id", ""))
+	if hid != "":
+		GameState.triggered_hazards[hid] = true
 
 	var kind: String = str(hz.get("kind", "gas_cylinder"))
 	var rad: float = float(hz.get("radius", 110.0))
@@ -1109,12 +1183,14 @@ func shoot_hazard(hz: Dictionary, _from_anim: bool = false) -> void:
 
 
 
-func get_nearest_enemy_in_range() -> EnemyBase:
+func get_nearest_enemy_in_range(require_los: bool = true) -> EnemyBase:
 	var best: EnemyBase = null
 	var best_dist: float = 99999.0
 	for node in get_tree().get_nodes_in_group("enemies"):
 		var en: EnemyBase = node as EnemyBase
 		if en == null or en.hp <= 0:
+			continue
+		if require_los and player != null and not _has_line_of_sight(player.global_position, en.global_position):
 			continue
 		var d: float = GameState.get_perspective_distance(player.global_position, en.global_position, player.y_scale_movimento)
 		if d < best_dist:
@@ -1127,9 +1203,12 @@ func execute_quick_tactical_fire() -> void:
 	if GameState.is_dialogue_open or GameState.is_menu_open or GameState.is_game_over or GameState.is_victory or GameState.dialogue_close_grace_timer > 0.0:
 		return
 	_update_locked_target()
-	var target: EnemyBase = locked_target if (locked_target != null and is_instance_valid(locked_target) and locked_target.hp > 0) else get_nearest_enemy_in_range()
+	var target: EnemyBase = locked_target if (locked_target != null and is_instance_valid(locked_target) and locked_target.hp > 0) else get_nearest_enemy_in_range(true)
 	if target == null:
-		EventBus.toast_message.emit("Nenhuma ameaça na sala!", Color(1.0, 0.72, 0.3))
+		if get_nearest_enemy_in_range(false) != null:
+			EventBus.floating_text_requested.emit("SEM LINHA DE TIRO", player.global_position + Vector2(0, -64), Color(1.0, 0.7, 0.35))
+		else:
+			EventBus.toast_message.emit("Nenhuma ameaça na sala!", Color(1.0, 0.72, 0.3))
 		return
 	locked_target = target
 	_update_locked_target()
@@ -1386,6 +1465,7 @@ func _on_player_ranged_shot_frame(payload: Dictionary) -> void:
 	if expected_ammo != "" and equipped.loaded_ammo_type != expected_ammo:
 		return
 	var kind: String = str(payload.get("kind", "enemy"))
+	var flinch_shot: bool = bool(payload.get("flinch_shot", false))
 	if kind == "hazard":
 		var hz: Dictionary = payload.get("hazard", {}) as Dictionary
 		shoot_hazard(hz, true)
@@ -1393,12 +1473,12 @@ func _on_player_ranged_shot_frame(payload: Dictionary) -> void:
 		var t_var: Variant = payload.get("target")
 		var target: EnemyBase = (t_var as EnemyBase) if is_instance_valid(t_var) else null
 		if target == null or target.hp <= 0:
-			target = get_nearest_enemy_in_range()
+			target = get_nearest_enemy_in_range(true)
 		if target != null:
-			execute_weapon_attack_on(target, true)
+			execute_weapon_attack_on(target, true, flinch_shot)
 
 
-func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false) -> void:
+func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false, flinch_shot: bool = false) -> void:
 	if GameState.is_game_over or GameState.is_victory:
 		return
 	if target == null or not is_instance_valid(target) or target.hp <= 0:
@@ -1465,13 +1545,6 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false) -> vo
 				"room_gen": _room_generation,
 			}, shoot_spd)
 			return
-		var shots: int = GameState.consume_mag_ammo(weapon.rate_of_fire)
-		if GameState.darkness_timer > 0.0 and randf() < 0.35:
-			EventBus.weapon_fired.emit(player.global_position + Vector2(0, -24), target.global_position + Vector2(24, -40), false)
-			EventBus.floating_text_requested.emit("ERROU (DARKNESS)!", target.global_position + Vector2(0, -56), Color(0.65, 0.55, 0.9))
-			GameState.start_weapon_cooldown(weapon)
-			return
-
 		var ammo_info: Dictionary = BioDatabase.get_ammo_info(weapon.loaded_ammo_type)
 		var ammo_dmg_mult: float = float(ammo_info.get("dmg_mult", 1.0))
 		var ammo_crit_bonus: float = float(ammo_info.get("crit_bonus", 0.0))
@@ -1480,6 +1553,13 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false) -> vo
 		var ammo_pierce_line: bool = bool(ammo_info.get("pierce_line", false))
 		var ammo_color: Color = ammo_info.get("color", Color(1.0, 0.92, 0.55, 1.0)) as Color
 		var out_stag_mult: float = GameState.get_balance("enemy_poise", "out_of_range_stagger_mult", 0.08)
+
+		if GameState.darkness_timer > 0.0 and randf() < 0.35:
+			GameState.consume_mag_ammo(1)
+			AudioManager.play_weapon_sfx(weapon.id, false)
+			_spawn_miss_impact(shot_dir, target.global_position, maxf(max_r * 1.4, dist + 80.0), ammo_color, flinch_shot)
+			GameState.start_weapon_cooldown(weapon)
+			return
 
 		# PE2 Back Attack detection: shooting from behind enemy's facing direction deals +35% damage (& knocks down inside range!)
 		var is_back_attack: bool = shot_dir.dot(target.get_facing_vector()) > 0.38
@@ -1505,6 +1585,9 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false) -> vo
 			base_total *= 1.22
 
 		var hit_tags: String = ""
+		if flinch_shot:
+			base_total *= GameState.get_balance("flinch_shot", "dmg_mult", 0.70)
+			hit_tags += " [DESVIO]"
 		if is_back_attack:
 			hit_tags += " [COSTAS +35%]"
 		elif is_point_blank:
@@ -1513,17 +1596,15 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false) -> vo
 			EventBus.floating_text_requested.emit("ATENUAÇÃO (DISTÂNCIA)", target.global_position + Vector2(0, -72), Color(1.0, 0.65, 0.25))
 
 		var hit_chance: float = GameState.compute_hit_chance(weapon, dist)
+		if flinch_shot:
+			hit_chance *= GameState.get_balance("flinch_shot", "hit_chance_mult", 0.25)
 		if randf() > hit_chance:
-			var miss_offset: Vector2 = Vector2(randf_range(-42.0, 42.0), randf_range(-38.0, 18.0))
-			if miss_offset.length() < 18.0:
-				miss_offset = Vector2(32.0, -16.0)
-			EventBus.weapon_fired.emit(player.global_position + Vector2(0, -24), target.global_position + miss_offset, false)
-			var miss_lbl: String = "ERROU! (LONGE)" if not in_range else "ERROU!"
-			EventBus.floating_text_requested.emit(miss_lbl, target.global_position + Vector2(0, -64), Color(1.0, 0.62, 0.25))
+			GameState.consume_mag_ammo(1)
+			AudioManager.play_weapon_sfx(weapon.id, false)
+			_spawn_miss_impact(shot_dir, target.global_position, maxf(max_r * 1.45, dist + 90.0), ammo_color, flinch_shot)
 			GameState.record_weapon_fire(weapon)
 			GameState.focus_charge = 25.0 if weapon.perks.has("quickdraw") else 10.0
 			GameState.start_weapon_cooldown(weapon)
-			fx_layer.queue_redraw()
 			return
 
 		var hit_part: String = GameState.selected_boss_part if (in_range or bool(ammo_info.get("armor_pierce", false))) else "body"
@@ -1532,6 +1613,7 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false) -> vo
 		var extra_burst_dur: float = 0.0
 
 		if weapon.fire_pattern == "spread" and pellets_override > 1:
+			GameState.consume_mag_ammo(1)
 			# SHOTGUN (12G Buckshot / 12G Firefly): Wide cone + heavy physical recoil + stopping/pushback inside radius (gated by enemy poise!)
 			var pellet_count: int = pellets_override
 			var dmg_per_pellet: int = maxi(4, int(round(base_total / float(pellet_count))))
@@ -1593,7 +1675,8 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false) -> vo
 			fx_layer.queue_redraw()
 		else:
 			# SEQUENTIAL SHOTS (SMG 4x / M93R 3x / Rifle / Pistol / 12G R.Slug single heavy slug)
-			var num_bullets: int = 1 if weapon.loaded_ammo_type == "12g_rslug" else maxi(1, shots)
+			# R-02 (Ed's decision #1): consume 1 bullet per round ONLY when that round actually fires.
+			var num_bullets: int = 1 if (flinch_shot or weapon.loaded_ammo_type == "12g_rslug") else maxi(1, mini(weapon.rate_of_fire, weapon.mag_current))
 			var per_bullet_base: float = base_total / float(num_bullets)
 			var tracer_col: Color = ammo_color
 			if weapon.perks.has("frost") and weapon.loaded_ammo_type == "9mm_pb":
@@ -1617,6 +1700,10 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false) -> vo
 				per_recoil = lerpf(55.0, 18.0, fam)
 				per_rec_t = lerpf(0.06, 0.02, fam)
 
+			var has_overpen: bool = weapon.perks.has("overpen")
+			var can_pierce: bool = ammo_pierce_line or has_overpen
+			var pierce_extra: int = 3 if (ammo_pierce_line and has_overpen) else (2 if has_overpen else 1)
+
 			var burst_norm: float = 1.0 / sqrt(float(maxi(1, num_bullets)))
 			var eff_stag_prob: float = ammo_stagger_chance * burst_norm * (1.0 if in_range else out_stag_mult)
 			for b_i in range(num_bullets):
@@ -1631,6 +1718,7 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false) -> vo
 					"hit_part": hit_part,
 					"perks": weapon.perks,
 					"weapon_id": weapon.id,
+					"consume_ammo": true,
 					"color": tracer_col,
 					"width": 3.8 if weapon.loaded_ammo_type == "12g_rslug" else (2.3 if weapon.fire_pattern == "precision" else 2.5),
 					"jitter": jit,
@@ -1641,8 +1729,8 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false) -> vo
 					"in_range": in_range,
 					"bonus_tag": hit_tags if b_i == 0 else "",
 					"burn": ammo_burn,
-					"pierce_line": ammo_pierce_line,
-					"pierce_max_extra": 3 if weapon.perks.has("overpen") else 1,
+					"pierce_line": can_pierce,
+					"pierce_max_extra": pierce_extra,
 					"room_gen": _room_generation,
 					"push_back": 150.0 if weapon.loaded_ammo_type == "12g_rslug" else (75.0 if weapon.loaded_ammo_type == "9mm_hydra" else 0.0),
 				}
@@ -1662,17 +1750,24 @@ func _execute_single_queued_bullet(shot: Dictionary) -> void:
 		return
 	if int(shot.get("room_gen", _room_generation)) != _room_generation:
 		return
+	if bool(shot.get("consume_ammo", false)):
+		var eq_w: WeaponData = GameState.get_equipped_weapon()
+		var expected_wid: String = str(shot.get("weapon_id", ""))
+		if eq_w == null or (expected_wid != "" and eq_w.id != expected_wid) or eq_w.mag_current <= 0:
+			return
 	var target_var: Variant = shot.get("target")
 	if not is_instance_valid(target_var):
 		return
 	var target: EnemyBase = target_var as EnemyBase
 	if target == null or target.hp <= 0:
 		# PE2 Autofire: automatically switch queued burst bullets to nearest remaining enemy if primary died mid-burst!
-		target = get_nearest_enemy_in_range()
+		target = get_nearest_enemy_in_range(true)
 		if target == null:
 			return
 	if not _has_line_of_sight(player.global_position, target.global_position):
 		return
+	if bool(shot.get("consume_ammo", false)):
+		GameState.consume_mag_ammo(1)
 	var jit: float = float(shot.get("jitter", 5.0))
 	var offset := Vector2(randf_range(-jit, jit), randf_range(-jit, jit))
 	var sdir: Vector2 = (target.global_position - player.global_position).normalized()
@@ -1983,6 +2078,38 @@ func draw_fx_layer() -> void:
 		var burst_r: float = clampf(ttl * 70.0, 4.0, 18.0)
 		fx_layer.draw_circle(from_p, burst_r * 0.65, Color(1.0, 0.96, 0.72, clampf(ttl * 5.0, 0.0, 0.9)))
 		fx_layer.draw_arc(to_p, burst_r, 0.0, TAU, 16, col, 2.0, true)
+
+	# Physical bullet miss impacts (wall sparks/chips or floor scuff/dust — no 'ERROU!' text)
+	for imp in impact_effects:
+		var ipos: Vector2 = imp["pos"] as Vector2
+		var ittl: float = float(imp["ttl"])
+		var imax: float = maxf(0.05, float(imp.get("max_ttl", 0.45)))
+		var prog: float = clampf(1.0 - (ittl / imax), 0.0, 1.0)
+		var alpha: float = clampf(ittl / imax, 0.0, 1.0)
+		var is_wall: bool = str(imp.get("surface", "floor")) == "wall"
+		var chips: Array = imp.get("chips", []) as Array
+		if is_wall:
+			# Wall chip mark + bright brief spark + flying stone/plaster dust
+			fx_layer.draw_circle(ipos, 2.6, Color(0.10, 0.09, 0.08, alpha * 0.78))
+			if prog < 0.35:
+				var sp_a: float = (1.0 - prog / 0.35)
+				fx_layer.draw_circle(ipos, 4.5 * sp_a + 1.5, Color(1.0, 0.92, 0.65, sp_a * 0.92))
+			fx_layer.draw_circle(ipos, 4.0 + prog * 9.0, Color(0.76, 0.73, 0.68, alpha * 0.32))
+			for cv in chips:
+				var v: Vector2 = cv as Vector2
+				var tip: Vector2 = ipos + v * prog
+				if prog < 0.45:
+					fx_layer.draw_line(ipos + v * (prog * 0.45), tip, Color(1.0, 0.86, 0.48, alpha * 0.85), 1.4, true)
+				else:
+					fx_layer.draw_circle(tip + Vector2(0, prog * 5.0), 1.4, Color(0.68, 0.65, 0.60, alpha * 0.65))
+		else:
+			# Floor bullet scuff + low dust puff
+			fx_layer.draw_circle(ipos, 3.2, Color(0.08, 0.08, 0.09, alpha * 0.55))
+			fx_layer.draw_circle(ipos + Vector2(0, -prog * 4.0), 5.0 + prog * 11.0, Color(0.66, 0.63, 0.58, alpha * 0.34))
+			for cv in chips:
+				var v2: Vector2 = cv as Vector2
+				var p2: Vector2 = ipos + v2 * prog + Vector2(0, -sin(prog * PI) * 4.0)
+				fx_layer.draw_circle(p2, 1.3, Color(0.74, 0.70, 0.64, alpha * 0.62))
 
 	# Enemy acid / darkness projectiles
 	for pr in enemy_projectiles:
