@@ -71,6 +71,7 @@ func _initialize() -> void:
 	await _test_r33_bc015_flinch_hazard(gs, lvl)
 	await _test_r34_bc018_burst_per_bullet_accuracy(gs, lvl)
 	await _test_r30_executiva_faro_atlas_and_states(gs, lvl)
+	await _test_r35_m870_atlas_and_top_door(gs, lvl)
 	await _test_bc009_r23_multitouch_focus_and_canceled(gs, lvl)
 	await _test_bc006_r22_end_run_idempotent(gs, eb, lvl)
 
@@ -426,9 +427,11 @@ func _test_r01_autoaim_and_lock_los(gs: Node, lvl: Node) -> void:
 	gs.reset_run()
 	gs.is_dialogue_open = false
 	gs.is_menu_open = false
-	gs.equip_weapon(2) # shotgun (instant fire, no 9mm windup)
+	gs.equip_weapon(3) # mp5a5 (instant fire without pre-contact shoot windup)
 	gs.weapon_cooldown = 0.0
+	lvl.pending_burst_shots.clear()
 	var player: Node = lvl.player
+	player.action_anim = ""
 	player.global_position = Vector2(100, 100)
 
 	# Wall at x=130..138 separating player(100,100) from e_wall(155,100)
@@ -450,6 +453,7 @@ func _test_r01_autoaim_and_lock_los(gs: Node, lvl: Node) -> void:
 	lvl.locked_target = null
 	var mag0: int = gs.get_equipped_weapon().mag_current
 	lvl.execute_quick_tactical_fire()
+	lvl.pending_burst_shots.clear()
 	_check(lvl.locked_target == e_vis, "R-01: auto-aim selects visible enemy over closer occluded enemy")
 	_check(gs.get_equipped_weapon().mag_current == mag0 - 1, "R-01: shot fired once at visible enemy")
 
@@ -641,8 +645,9 @@ func _test_r13_hazards_and_persistence(gs: Node, lvl: Node) -> void:
 	_check(not bool(hz["triggered"]), "R-13: melee knife cannot detonate environmental hazard")
 
 	# Wall blocking LOS prevents detonation & spends 0 ammo
-	gs.equip_weapon(2) # shotgun
+	gs.equip_weapon(3) # mp5a5 (instant fire without pre-contact shoot windup)
 	gs.weapon_cooldown = 0.0
+	lvl.player.action_anim = ""
 	var img := Image.create(700, 600, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0, 0, 0, 0))
 	var wall_x: int = int(hpos.x - 20)
@@ -656,7 +661,7 @@ func _test_r13_hazards_and_persistence(gs: Node, lvl: Node) -> void:
 
 	# Clear LOS: detonates, hurts Elisabeth without 1-shotting full HP, idempotent, persists on room reload & save
 	lvl.collision_img = null
-	gs.balance_config["accuracy"]["in_range_shotgun"] = 1.0
+	gs.balance_config["accuracy"]["in_range_smg"] = 1.0
 	gs.hp = gs.max_hp
 	lvl.player.dash_timer = 0.0
 	lvl.shoot_hazard(hz, false)
@@ -848,6 +853,95 @@ func _test_r30_executiva_faro_atlas_and_states(gs: Node, lvl: Node) -> void:
 	gs.is_reloading = false
 	en.queue_free()
 	await process_frame
+
+
+func _test_r35_m870_atlas_and_top_door(gs: Node, lvl: Node) -> void:
+	# 1. Verify M870 compact atlas loads all 6 actions x 8 dirs with side_faces_right=true & shoot events
+	var atlas_cls: Script = load("res://src/utils/character_atlas.gd") as Script
+	var m870_atlas: RefCounted = atlas_cls.call("get_atlas", "elisabeth_m870")
+	_check(m870_atlas != null and bool(m870_atlas.side_faces_right), "R-35: elisabeth_m870 atlas loaded with side_faces_right=true")
+	var all_30_ok: bool = true
+	var events_ok: bool = true
+	if m870_atlas != null:
+		for act in ["idle", "walk", "run", "draw", "shoot", "reload"]:
+			for d8 in range(8):
+				var r: Dictionary = m870_atlas.call("resolve_8dir", act, d8)
+				var an: String = str(r.get("anim", ""))
+				var expected_flip: bool = (d8 == 2 or d8 == 4 or d8 == 6)
+				if an == "" or not an.begins_with(act + "_") or bool(r.get("flip_h", false)) != expected_flip or float(m870_atlas.call("get_clip_duration", an)) <= 0.0:
+					all_30_ok = false
+				if act == "shoot":
+					if int(m870_atlas.call("get_clip_event_frame", an, "muzzle", -1)) != 6 or int(m870_atlas.call("get_clip_event_frame", an, "cancel", -1)) != 18:
+						events_ok = false
+	_check(all_30_ok, "R-35: M870 resolves all 6 actions x 8 dirs with exact flip_h and positive duration")
+	_check(events_ok, "R-35: M870 shoot clips expose muzzle=6 and cancel=18 events")
+
+	# 2. Verify M870 draw, shoot muzzle-frame timing (frame 6 @ 22fps = 0.273s), and standing reload pose
+	gs.reset_run()
+	gs.is_dialogue_open = false
+	gs.is_menu_open = false
+	lvl.load_room("gala_hall", "padrao")
+	await process_frame
+	gs.is_dialogue_open = false
+	lvl.collision_img = null
+	var player: Node = lvl.player
+	player.action_anim = ""
+	player.auto_walk_active = false
+	player.dash_timer = 0.0
+
+	gs.equip_weapon(0) # knife first so switching to m870 triggers draw
+	player.action_anim = ""
+	gs.equip_weapon(2) # m870
+	_check(player.has_ranged_anim_for("m870") and player.action_anim == "draw", "R-35: equipping M870 triggers draw animation")
+
+	# Shoot enemy with M870 -> windup before frame 6, fires on frame 6
+	gs.weapon_cooldown = 0.0
+	player.action_anim = ""
+	gs.balance_config["accuracy"]["in_range_shotgun"] = 1.0
+	var enemy_scene: PackedScene = load("res://src/entities/enemies/deformed_common.tscn") as PackedScene
+	var en: Node = enemy_scene.instantiate()
+	lvl.add_child(en)
+	en.global_position = player.global_position + Vector2(60.0, 0.0)
+	var hp0: int = en.hp
+	var mag0: int = gs.get_equipped_weapon().mag_current
+	lvl.execute_weapon_attack_on(en, false)
+	_check(player.action_anim == "shoot" and not player.ranged_shot_fired and gs.get_equipped_weapon().mag_current == mag0,
+		"R-35: M870 enters pre-contact shoot windup without spending ammo immediately")
+	player._physics_process(0.15) # frame 3 < muzzle(6)
+	_check(not player.ranged_shot_fired and gs.get_equipped_weapon().mag_current == mag0,
+		"R-35: M870 holds shot before muzzle frame 6")
+	player._physics_process(0.20) # total 0.35s >= 6/22s -> fires!
+	_check(player.ranged_shot_fired and gs.get_equipped_weapon().mag_current == mag0 - 1 and en.hp < hp0,
+		"R-35: M870 fires on muzzle frame 6, spends 1 shell, and damages target")
+
+	# Standing reload with M870 renders reload pose cleanly
+	player.action_anim = ""
+	gs.weapon_cooldown = 0.0
+	gs.ammo_by_type["12g_buck"] = 12
+	_check(gs.reload_equipped_weapon(false) and gs.is_reloading, "R-35: M870 reload starts")
+	player._physics_process(0.10)
+	_check(player.sprite.texture != null, "R-35: M870 standing reload renders valid AtlasTexture")
+	gs.is_reloading = false
+	gs.reload_timer = 0.0
+	gs.load_balance_config()
+	en.queue_free()
+	await process_frame
+
+	# 3. Verify Gala Hall top door (gala_to_corridor) ALWAYS plays UP (dir8=1) even from far-left edge approach
+	var top_door: Dictionary = {}
+	for d in lvl.active_doors:
+		if str((d as Dictionary).get("id", "")) == "gala_to_corridor":
+			top_door = d as Dictionary
+			break
+	_check(not top_door.is_empty(), "R-35: found gala_to_corridor door in gala_hall")
+	player.action_anim = ""
+	player.global_position = Vector2(340.0, 165.0) # far-left edge of [338,148,431,178] where old code chose RIGHT!
+	lvl.nearby_interactable = {"type": "door", "data": top_door, "label": "Corredor"}
+	lvl.trigger_interact()
+	_check(player.action_anim == "open_door" and player.dir8 == 1,
+		"R-35: gala_to_corridor approached from left edge still opens UP (dir8=1, open_door_cima)")
+	player.action_anim = ""
+	player.pending_door_payload = {}
 
 
 func _test_bc009_r23_multitouch_focus_and_canceled(gs: Node, lvl: Node) -> void:

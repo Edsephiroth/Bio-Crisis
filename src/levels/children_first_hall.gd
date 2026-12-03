@@ -877,14 +877,24 @@ func trigger_interact() -> void:
 		var target_room: String = str(target_room_v)
 		var target_spawn_name: String = str(data.get("target_spawn", "padrao"))
 		var drect: Rect2 = _arr_to_rect2(data.get("rect", []) as Array)
+		var explicit_dir: String = str(data.get("dir", "")).to_lower()
 		var door_dir: Vector2 = Vector2.UP
-		if drect.size.length_squared() > 1.0:
-			var dc: Vector2 = drect.get_center()
-			var rel: Vector2 = dc - player.global_position
-			if absf(rel.x) > absf(rel.y) * 1.6:
-				door_dir = Vector2.RIGHT if rel.x >= 0.0 else Vector2.LEFT
-			else:
-				door_dir = Vector2.UP if dc.y < room_size.y * 0.5 else Vector2.DOWN
+		match explicit_dir:
+			"up", "cima", "n", "north":
+				door_dir = Vector2.UP
+			"down", "baixo", "s", "south":
+				door_dir = Vector2.DOWN
+			"left", "esquerda", "w", "west":
+				door_dir = Vector2.LEFT
+			"right", "direita", "e", "east":
+				door_dir = Vector2.RIGHT
+			_:
+				if drect.size.length_squared() > 1.0:
+					var dc: Vector2 = drect.get_center()
+					if drect.size.x >= drect.size.y:
+						door_dir = Vector2.UP if dc.y < room_size.y * 0.5 else Vector2.DOWN
+					else:
+						door_dir = Vector2.LEFT if dc.x < room_size.x * 0.5 else Vector2.RIGHT
 		nearby_interactable = {}
 		EventBus.interaction_prompt_changed.emit(false, "")
 		player.start_open_door(door_dir, {
@@ -1034,7 +1044,7 @@ func shoot_hazard(hz: Dictionary, _from_anim: bool = false, flinch_shot: bool = 
 			GameState.reload_equipped_weapon(false)
 		return
 
-	if not _from_anim and weapon.id == "tactical_9mm" and player.pistol_atlas != null:
+	if not _from_anim and player.has_ranged_anim_for(weapon.id):
 		if player.action_anim == "shoot" and not player.ranged_shot_fired:
 			return
 		GameState.start_weapon_cooldown(weapon)
@@ -1400,7 +1410,7 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false, flinc
 			if not _from_anim:
 				GameState.reload_equipped_weapon(false)
 			return
-		if not _from_anim and weapon.id == "tactical_9mm" and player.pistol_atlas != null:
+		if not _from_anim and player.has_ranged_anim_for(weapon.id):
 			if player.action_anim == "shoot" and not player.ranged_shot_fired:
 				return
 			GameState.start_weapon_cooldown(weapon)

@@ -12,6 +12,7 @@ extends CharacterBody2D
 var atlas: CharacterAtlas = null
 var knife_atlas: CharacterAtlas = null
 var pistol_atlas: CharacterAtlas = null
+var shotgun_atlas: CharacterAtlas = null
 var fallback_walk_tex: Texture2D = null
 var char_scale: float = 0.48
 var fallback_scale: float = 0.76
@@ -226,6 +227,10 @@ func _on_player_hit_flinch() -> void:
 		play_action_anim("damage", 1.85)
 
 
+func has_ranged_anim_for(weapon_id: String) -> bool:
+	return (weapon_id == "tactical_9mm" and pistol_atlas != null) or (weapon_id == "m870" and shotgun_atlas != null)
+
+
 func _on_player_stats_changed() -> void:
 	var cur_w: WeaponData = GameState.get_equipped_weapon()
 	var cur_w_id: String = cur_w.id if cur_w != null else ""
@@ -235,16 +240,17 @@ func _on_player_stats_changed() -> void:
 		cancel_pending_actions("weapon_switch")
 		if action_anim == "shoot" or action_anim == "attack":
 			action_anim = ""
-		if cur_w_id == "tactical_9mm" and pistol_atlas != null and not GameState.is_game_over and action_anim != "open_door":
+		if has_ranged_anim_for(cur_w_id) and not GameState.is_game_over and action_anim != "open_door":
 			var fam: float = GameState.get_weapon_familiarity(cur_w)
-			var draw_spd: float = lerpf(1.0, 1.35, fam)
-			var draw_time: float = 0.54 / draw_spd
+			var is_m870: bool = (cur_w_id == "m870")
+			var draw_spd: float = lerpf(1.0, 1.30 if is_m870 else 1.35, fam)
+			var draw_time: float = (0.78 if is_m870 else 0.54) / draw_spd
 			GameState.weapon_cooldown = maxf(GameState.weapon_cooldown, draw_time)
 			GameState.weapon_cooldown_max = maxf(GameState.weapon_cooldown_max, GameState.weapon_cooldown)
 			GameState.weapon_cooldowns_by_id[cur_w_id] = GameState.weapon_cooldown
-			AudioManager.play_sfx("reload", -5.5, 0.22)
+			AudioManager.play_sfx("reload", -4.5 if is_m870 else -5.5, -0.10 if is_m870 else 0.22)
 			if not get_tree().get_nodes_in_group("enemies").is_empty():
-				EventBus.floating_text_requested.emit("SACANDO 9MM", global_position + Vector2(0, -58), Color(0.82, 0.92, 1.0))
+				EventBus.floating_text_requested.emit("SACANDO M870" if is_m870 else "SACANDO 9MM", global_position + Vector2(0, -58), Color(0.82, 0.92, 1.0))
 			play_action_anim("draw", draw_spd)
 			queue_redraw()
 			return
@@ -255,7 +261,15 @@ func _on_player_stats_changed() -> void:
 		if action_anim != "death":
 			play_action_anim("death", 1.0)
 	elif not auto_walk_active and action_anim == "" and velocity.length_squared() < 4.0:
-		_render_pose("idle", dir8, idle_timer, true)
+		if GameState.is_reloading and cur_w_id == "m870" and shotgun_atlas != null:
+			var rel_dur0: float = maxf(0.2, GameState.reload_duration)
+			var rel_elapsed0: float = maxf(0.0, rel_dur0 - GameState.reload_timer)
+			var rres0: Dictionary = shotgun_atlas.resolve_8dir("reload", dir8)
+			var clip_dur0: float = shotgun_atlas.get_clip_duration(str(rres0.get("anim", "")))
+			var rel_spd0: float = (clip_dur0 / rel_dur0) if clip_dur0 > 0.0 else 1.0
+			_render_pose("reload", dir8, rel_elapsed0, false, rel_spd0)
+		else:
+			_render_pose("idle", dir8, idle_timer, true)
 	queue_redraw()
 
 
@@ -265,6 +279,7 @@ func apply_active_character() -> void:
 	atlas = CharacterAtlas.get_atlas(atlas_id)
 	knife_atlas = CharacterAtlas.get_atlas("elisabeth_knife") if atlas_id == "elisabeth" else null
 	pistol_atlas = CharacterAtlas.get_atlas("elisabeth_9mm") if atlas_id == "elisabeth" else null
+	shotgun_atlas = CharacterAtlas.get_atlas("elisabeth_m870") if atlas_id == "elisabeth" else null
 	char_scale = float(ch.get("scale", 0.48))
 	fallback_scale = float(ch.get("fallback_scale", 0.76))
 	var fb_path: String = str(ch.get("fallback_walk", ""))
@@ -421,7 +436,12 @@ func _pick_atlas_for_action(action: String, d8: int) -> CharacterAtlas:
 		var kanim: String = str(kres.get("anim", ""))
 		if kanim != "" and not (action == "run" and not kanim.begins_with("run_")):
 			return knife_atlas
-	if pistol_atlas != null and (action == "shoot" or action == "draw" or (w != null and w.id == "tactical_9mm")):
+	if shotgun_atlas != null and w != null and w.id == "m870":
+		var sres: Dictionary = shotgun_atlas.resolve_8dir(action, d8)
+		var sanim: String = str(sres.get("anim", ""))
+		if sanim != "" and not (action == "run" and not sanim.begins_with("run_")):
+			return shotgun_atlas
+	if pistol_atlas != null and ((w != null and w.id == "tactical_9mm") or (w == null and (action == "shoot" or action == "draw"))):
 		var pres: Dictionary = pistol_atlas.resolve_8dir(action, d8)
 		var panim: String = str(pres.get("anim", ""))
 		if panim != "" and not (action == "run" and not panim.begins_with("run_")):
@@ -539,9 +559,10 @@ func _physics_process(delta: float) -> void:
 		action_anim_elapsed += delta
 		var cur_fidx: int = act_atlas.get_frame_index(act_anim_name, action_anim_elapsed, action_anim_speed) if (act_atlas != null and act_anim_name != "") else 999
 
-		# Allow crisp movement cancel after 9mm shot recoil (frame >= 12) or Knife follow-through (frame >= 19)
+		# Allow crisp movement cancel after firearm shot recoil (event "cancel": 9mm=12, M870=18) or Knife follow-through (frame >= 19)
+		var cancel_f: int = act_atlas.get_clip_event_frame(act_anim_name, "cancel", 12) if (act_atlas != null and act_anim_name != "") else 12
 		var has_move_intent: bool = kb_vec.length() > 0.14 or GameState.virtual_move_vector.length() > 0.14
-		var wants_move_after_shot: bool = (action_anim == "shoot" and ranged_shot_fired and cur_fidx >= 12 and has_move_intent) or (action_anim == "attack" and melee_impact_fired and cur_fidx >= 19 and has_move_intent)
+		var wants_move_after_shot: bool = (action_anim == "shoot" and ranged_shot_fired and cur_fidx >= cancel_f and has_move_intent) or (action_anim == "attack" and melee_impact_fired and cur_fidx >= 19 and has_move_intent)
 		if not wants_move_after_shot:
 			velocity = Vector2.ZERO
 			_render_pose(action_anim, dir8, action_anim_elapsed, false, action_anim_speed)
@@ -575,8 +596,9 @@ func _physics_process(delta: float) -> void:
 						pending_melee_payload = {}
 						melee_impact_frame.emit(mp2)
 				elif action_anim == "shoot" and not ranged_shot_fired and not pending_ranged_payload.is_empty():
-					# Frame 4 in trimmed 4..21 clip == original f8 exact yellow muzzle-flash frame!
-					if cur_fidx >= 4:
+					# Sync exact muzzle-flash frame from atlas metadata (9mm default=4, M870=6)
+					var muzzle_f: int = act_atlas.get_clip_event_frame(act_anim_name, "muzzle", 4)
+					if cur_fidx >= muzzle_f:
 						ranged_shot_fired = true
 						var rp2: Dictionary = pending_ranged_payload
 						pending_ranged_payload = {}
@@ -683,7 +705,17 @@ func _physics_process(delta: float) -> void:
 	else:
 		idle_timer += delta
 		last_step_half = -1
-		_render_pose("idle", dir8, idle_timer, true)
+		var eq_w: WeaponData = GameState.get_equipped_weapon()
+		if GameState.is_reloading and eq_w != null and eq_w.id == "m870" and shotgun_atlas != null:
+			var rres: Dictionary = shotgun_atlas.resolve_8dir("reload", dir8)
+			var ranim: String = str(rres.get("anim", ""))
+			var rel_dur: float = maxf(0.2, GameState.reload_duration)
+			var rel_elapsed: float = maxf(0.0, rel_dur - GameState.reload_timer)
+			var clip_dur: float = shotgun_atlas.get_clip_duration(ranim)
+			var rel_spd: float = (clip_dur / rel_dur) if clip_dur > 0.0 else 1.0
+			_render_pose("reload", dir8, rel_elapsed, false, rel_spd)
+		else:
+			_render_pose("idle", dir8, idle_timer, true)
 
 	flashlight.position = Vector2(0, -18) + facing_dir * 34.0
 

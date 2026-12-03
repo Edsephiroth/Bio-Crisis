@@ -93,14 +93,26 @@ func load_from_folder(folder_path: String, char_id: String) -> bool:
 			tex_frames.append(at)
 
 		if not tex_frames.is_empty():
+			var ev_raw: Variant = ad.get("events", {})
+			var ev_dict: Dictionary = (ev_raw as Dictionary) if (ev_raw is Dictionary) else {}
 			animations[anim_name] = {
 				"fps": fps,
 				"tipo": tipo,
 				"anchor": anchor,
 				"frames": tex_frames,
+				"events": ev_dict,
 			}
 
 	return not animations.is_empty()
+
+
+func get_clip_event_frame(anim_name: String, event_name: String, fallback: int) -> int:
+	if not animations.has(anim_name):
+		return fallback
+	var evs: Dictionary = (animations[anim_name] as Dictionary).get("events", {}) as Dictionary
+	if evs.has(event_name):
+		return int(evs[event_name])
+	return fallback
 
 
 func has_anim(anim_name: String) -> bool:
@@ -295,6 +307,28 @@ func resolve_8dir(action: String, dir8: int) -> Dictionary:
 				7:
 					anim = _pick_first_existing(["draw_diagonal_cima", "draw_lateral", "draw_cima"])
 					flip_h = right_flip if anim != "draw_cima" else false
+		"reload":
+			match dir8:
+				0: anim = _pick_first_existing(["reload_baixo", "reload_lateral"])
+				1: anim = _pick_first_existing(["reload_cima", "reload_lateral"])
+				2:
+					anim = _pick_first_existing(["reload_lateral", "reload_baixo"])
+					flip_h = left_flip if anim == "reload_lateral" else false
+				3:
+					anim = _pick_first_existing(["reload_lateral", "reload_baixo"])
+					flip_h = right_flip if anim == "reload_lateral" else false
+				4:
+					anim = _pick_first_existing(["reload_diagonal_baixo", "reload_lateral", "reload_baixo"])
+					flip_h = left_flip if anim != "reload_baixo" else false
+				5:
+					anim = _pick_first_existing(["reload_diagonal_baixo", "reload_lateral", "reload_baixo"])
+					flip_h = right_flip if anim != "reload_baixo" else false
+				6:
+					anim = _pick_first_existing(["reload_diagonal_cima", "reload_lateral", "reload_cima"])
+					flip_h = left_flip if anim != "reload_cima" else false
+				7:
+					anim = _pick_first_existing(["reload_diagonal_cima", "reload_lateral", "reload_cima"])
+					flip_h = right_flip if anim != "reload_cima" else false
 		"idle":
 			match dir8:
 				0: anim = _pick_first_existing(["idle_baixo", "idle_idle_baixo"])
@@ -312,11 +346,11 @@ func resolve_8dir(action: String, dir8: int) -> Dictionary:
 					anim = _pick_first_existing(["idle_diagonal_baixo", "idle_lateral", "idle_baixo", "idle_idle_baixo"])
 					flip_h = right_flip if (anim == "idle_diagonal_baixo" or anim == "idle_lateral") else false
 				6:
-					anim = _pick_first_existing(["idle_cima", "idle_lateral", "idle_idle_cima"])
-					flip_h = left_flip if anim == "idle_lateral" else false
+					anim = _pick_first_existing(["idle_diagonal_cima", "idle_cima", "idle_lateral", "idle_idle_cima"])
+					flip_h = left_flip if (anim == "idle_diagonal_cima" or anim == "idle_lateral") else false
 				7:
-					anim = _pick_first_existing(["idle_cima", "idle_lateral", "idle_idle_cima"])
-					flip_h = right_flip if anim == "idle_lateral" else false
+					anim = _pick_first_existing(["idle_diagonal_cima", "idle_cima", "idle_lateral", "idle_idle_cima"])
+					flip_h = right_flip if (anim == "idle_diagonal_cima" or anim == "idle_lateral") else false
 		"damage", "collect", "open_door", "scare":
 			match dir8:
 				0: anim = _pick_first_existing(["%s_baixo" % action])
