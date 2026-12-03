@@ -1637,7 +1637,7 @@ func _execute_single_queued_bullet(shot: Dictionary) -> void:
 	AudioManager.play_weapon_sfx(str(shot.get("weapon_id", "m93r")), false)
 	# BC-018: per-bullet accuracy roll (each bullet in a burst rolls independently; misses hit wall/floor physically)
 	var b_hit: float = float(shot.get("hit_chance", 1.0))
-	if randf() > b_hit:
+	if b_hit <= 0.0 or randf() > b_hit:
 		var b_max_r: float = float(shot.get("max_r", GameState.get_current_range_px()))
 		var b_dist: float = player.global_position.distance_to(target.global_position)
 		_spawn_miss_impact(

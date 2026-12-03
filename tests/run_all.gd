@@ -749,7 +749,9 @@ func _test_r34_bc018_burst_per_bullet_accuracy(gs: Node, lvl: Node) -> void:
 	en.global_position = lvl.player.global_position + Vector2(60, 0)
 	var hp0: int = en.hp
 
-	# With 0% hit chance, bullet 0 misses into floor/wall AND remaining 3 burst bullets STILL queue & roll independently
+	# With 0% hit chance (and no focus/laser bonus), bullet 0 misses into floor/wall AND remaining 3 burst bullets STILL queue & roll independently
+	gs.focus_charge = 0.0
+	gs.laser_crit_ready = false
 	gs.balance_config["accuracy"]["in_range_smg"] = 0.0
 	var mag0: int = gs.get_equipped_weapon().mag_current
 	lvl.execute_weapon_attack_on(en, false)
@@ -759,7 +761,7 @@ func _test_r34_bc018_burst_per_bullet_accuracy(gs: Node, lvl: Node) -> void:
 	for _step in range(3):
 		lvl._process(0.08)
 	_check(lvl.pending_burst_shots.is_empty() and gs.get_equipped_weapon().mag_current == mag0 - 4 and en.hp == hp0 and lvl.impact_effects.size() == 4,
-		"R-34/BC-018: all 4 burst rounds rolled independently (4 ammo spent, 4 physical miss impacts, 0 dmg)")
+		"R-34/BC-018: all 4 burst rounds rolled independently (pending=%d, spent=%d, dmg=%d, impacts=%d)" % [lvl.pending_burst_shots.size(), mag0 - gs.get_equipped_weapon().mag_current, hp0 - en.hp, lvl.impact_effects.size()])
 
 	gs.load_balance_config()
 	en.queue_free()
