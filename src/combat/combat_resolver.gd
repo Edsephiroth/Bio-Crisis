@@ -207,38 +207,177 @@ static func resolve_shotgun_spread(
 	in_range: bool,
 	fam: float,
 	ammo_color: Color,
-	enemies: Array
+	enemies: Array,
+	hazards: Array = [],
+	pierce_line: bool = false,
+	pierce_max_extra: int = 0,
+	pierce_falloff_first: float = 0.72,
+	pierce_falloff_step: float = 0.85,
+	pierce_falloff_min: float = 0.25
 ) -> Dictionary:
 	var spread_scale: float = lerpf(1.25, 0.75, fam)
 	var angles: Array[float] = [-0.28 * spread_scale, -0.14 * spread_scale, 0.0, 0.14 * spread_scale, 0.28 * spread_scale]
 	var tracer_len: float = maxf(max_r + 18.0, minf(dist + 12.0, max_r * 1.85))
 	var tracers: Array[Dictionary] = []
 	var enemies_hit: Dictionary = {}
+	var hazards_hit: Array[Dictionary] = []
+	var max_hits_per_pellet: int = (1 + maxi(1, pierce_max_extra)) if pierce_line else 1
+
 	for ang in angles:
 		var pdir: Vector2 = shot_dir.rotated(ang)
-		var end_p: Vector2 = player_pos + pdir * tracer_len
-		tracers.append({
-			"from": player_pos + Vector2(0, -24),
-			"to": end_p + Vector2(0, -24),
-			"color": ammo_color,
-			"width": 2.8,
-			"ttl": 0.18,
-		})
+		var ray_candidates: Array[Dictionary] = []
 		for node in enemies:
 			var en: EnemyBase = node as EnemyBase
 			if en == null or not is_instance_valid(en) or en.hp <= 0:
 				continue
 			var rel: Vector2 = en.global_position - player_pos
+			var proj: float = rel.dot(pdir)
+			if proj <= 4.0:
+				continue
 			var pdist: float = perspective_distance(player_pos, en.global_position, y_scale)
 			if pdist <= max_r + 36.0 and absf(pdir.angle_to(rel.normalized())) <= 0.20 and has_line_of_sight(collision_img, player_pos, en.global_position):
-				enemies_hit[en] = int(enemies_hit.get(en, 0)) + 1
-	if enemies_hit.is_empty() and target != null and is_instance_valid(target) and has_line_of_sight(collision_img, player_pos, target.global_position):
-		enemies_hit[target] = 3 if in_range else 2
-	return {"tracers": tracers, "enemies_hit": enemies_hit}
+				ray_candidates.append({"kind": "enemy", "enemy": en, "proj": proj, "pos": en.global_position})
+		for hz_v in hazards:
+			if not (hz_v is Dictionary):
+				continue
+			var hz: Dictionary = hz_v as Dictionary
+			if bool(hz.get("triggered", false)) or str(hz.get("kind", "")) == "chandelier":
+				continue
+			var hpos: Vector2 = hz.get("pos", Vector2.ZERO) as Vector2
+			var hrel: Vector2 = hpos - player_pos
+			var hproj: float = hrel.dot(pdir)
+			if hproj <= 4.0:
+				continue
+			var hpdist: float = perspective_distance(player_pos, hpos, y_scale)
+			if hpdist <= max_r + 36.0 and absf(pdir.angle_to(hrel.normalized())) <= 0.16 and has_line_of_sight(collision_img, player_pos, hpos):
+				ray_candidates.append({"kind": "hazard", "hazard": hz, "proj": hproj, "pos": hpos})
+
+		ray_candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["proj"]) < float(b["proj"]))
+
+		var ray_end: Vector2 = player_pos + pdir * tracer_len
+		var hit_idx: int = 0
+		var prev_pos: Vector2 = player_pos
+		for rc in ray_candidates:
+			if hit_idx >= max_hits_per_pellet:
+				break
+			var cpos: Vector2 = rc["pos"] as Vector2
+			if hit_idx > 0 and not has_line_of_sight(collision_img, prev_pos, cpos):
+				break
+			var weight: float = 1.0 if hit_idx == 0 else maxf(pierce_falloff_min, pierce_falloff_first * pow(pierce_falloff_step, float(hit_idx - 1)))
+			if str(rc["kind"]) == "enemy":
+				var hit_en: EnemyBase = rc["enemy"] as EnemyBase
+				enemies_hit[hit_en] = float(enemies_hit.get(hit_en, 0.0)) + weight
+			else:
+				var hit_hz: Dictionary = rc["hazard"] as Dictionary
+				if not hazards_hit.has(hit_hz):
+					hazards_hit.append(hit_hz)
+			ray_end = cpos
+			prev_pos = cpos
+			hit_idx += 1
+
+		tracers.append({
+			"from": player_pos + Vector2(0, -24),
+			"to": ray_end + Vector2(0, -24),
+			"color": ammo_color,
+			"width": 2.8,
+			"ttl": 0.18,
+		})
+
+	if enemies_hit.is_empty() and hazards_hit.is_empty() and target != null and is_instance_valid(target) and has_line_of_sight(collision_img, player_pos, target.global_position):
+		enemies_hit[target] = 3.0 if in_range else 2.0
+	return {"tracers": tracers, "enemies_hit": enemies_hit, "hazards_hit": hazards_hit}
 
 
-## BC-007 & R-04: selects pierce targets strictly behind primary in line of fire, unblocked by walls,
-## sorted closest-first and capped at max_extra.
+## Physical bullet raycast along sdir from player_pos:
+## - Respects laws of physics: any live enemy or ground-level untriggered hazard standing physically
+##   in the line of fire intercepts the shot first (100% normal damage).
+## - Without pierce: stops at the first physical impact (enemy or hazard).
+## - With pierce (AP ammo or 'overpen' perk): penetrates up to 1 + pierce_max_extra bodies/hazards
+##   along the ray, reducing damage progressively on each subsequent hit (1.0 -> 0.72 -> 0.612 -> ...),
+##   and halting if a wall blocks LOS between consecutive impacts.
+static func trace_bullet_line(
+	collision_img: Image,
+	player_pos: Vector2,
+	sdir: Vector2,
+	max_dist: float,
+	enemies: Array,
+	hazards: Array,
+	pierce_line: bool,
+	pierce_max_extra: int,
+	pierce_falloff_first: float = 0.72,
+	pierce_falloff_step: float = 0.85,
+	pierce_falloff_min: float = 0.25,
+	body_radius: float = 22.0,
+	hazard_radius: float = 22.0,
+	intended_target: EnemyBase = null
+) -> Array[Dictionary]:
+	var n_dir: Vector2 = sdir.normalized() if sdir.length_squared() > 0.001 else Vector2.RIGHT
+	var candidates: Array[Dictionary] = []
+
+	for node in enemies:
+		var en: EnemyBase = node as EnemyBase
+		if en == null or not is_instance_valid(en) or en.hp <= 0:
+			continue
+		var rel: Vector2 = en.global_position - player_pos
+		var proj: float = rel.dot(n_dir)
+		if proj <= 4.0 or proj > max_dist:
+			continue
+		var erad: float = body_radius * (1.35 if en.is_boss else 1.0)
+		var perp: float = absf(rel.cross(n_dir))
+		if perp <= erad or (en == intended_target and perp <= erad + 10.0):
+			if has_line_of_sight(collision_img, player_pos, en.global_position):
+				candidates.append({
+					"kind": "enemy",
+					"enemy": en,
+					"proj": proj,
+					"pos": en.global_position,
+				})
+
+	for hz_v in hazards:
+		if not (hz_v is Dictionary):
+			continue
+		var hz: Dictionary = hz_v as Dictionary
+		if bool(hz.get("triggered", false)):
+			continue
+		# Ceiling-mounted chandeliers sit above horizontal line of fire unless explicitly targeted
+		if str(hz.get("kind", "")) == "chandelier":
+			continue
+		var hpos: Vector2 = hz.get("pos", Vector2.ZERO) as Vector2
+		var hrel: Vector2 = hpos - player_pos
+		var hproj: float = hrel.dot(n_dir)
+		if hproj <= 4.0 or hproj > max_dist:
+			continue
+		if absf(hrel.cross(n_dir)) <= hazard_radius:
+			if has_line_of_sight(collision_img, player_pos, hpos):
+				candidates.append({
+					"kind": "hazard",
+					"hazard": hz,
+					"proj": hproj,
+					"pos": hpos,
+				})
+
+	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["proj"]) < float(b["proj"]))
+
+	var max_hits: int = (1 + maxi(1, pierce_max_extra)) if pierce_line else 1
+	var hits: Array[Dictionary] = []
+	var prev_pos: Vector2 = player_pos
+	for c in candidates:
+		if hits.size() >= max_hits:
+			break
+		var cpos: Vector2 = c["pos"] as Vector2
+		if hits.size() > 0 and not has_line_of_sight(collision_img, prev_pos, cpos):
+			break
+		var h_idx: int = hits.size()
+		var mult: float = 1.0 if h_idx == 0 else maxf(pierce_falloff_min, pierce_falloff_first * pow(pierce_falloff_step, float(h_idx - 1)))
+		var entry: Dictionary = c.duplicate()
+		entry["hit_index"] = h_idx
+		entry["dmg_mult"] = mult
+		hits.append(entry)
+		prev_pos = cpos
+	return hits
+
+
+## Legacy wrapper kept for direct callers: selects pierce targets strictly behind primary in line of fire.
 static func select_pierce_targets(
 	collision_img: Image,
 	player_pos: Vector2,

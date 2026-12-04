@@ -1060,7 +1060,7 @@ func shoot_hazard(hz: Dictionary, _from_anim: bool = false, flinch_shot: bool = 
 	if flinch_shot:
 		h_hit *= GameState.get_balance("flinch_shot", "hit_chance_mult", 0.25)
 	var darkness_miss: bool = GameState.darkness_timer > 0.0 and randf() < 0.35
-	if darkness_miss or randf() > h_hit:
+	if darkness_miss or h_hit <= 0.0 or randf() > h_hit:
 		GameState.consume_mag_ammo(1)
 		AudioManager.play_weapon_sfx(weapon.id, false)
 		var ammo_info_h: Dictionary = BioDatabase.get_ammo_info(weapon.loaded_ammo_type)
@@ -1070,14 +1070,72 @@ func shoot_hazard(hz: Dictionary, _from_anim: bool = false, flinch_shot: bool = 
 		GameState.start_weapon_cooldown(weapon)
 		return
 
-	# Consume 1 bullet to trigger the hazard
+	# Consume 1 bullet and resolve physical interception along the line to the hazard
 	GameState.consume_mag_ammo(1)
 	GameState.start_weapon_cooldown(weapon)
+	AudioManager.play_weapon_sfx(weapon.id, false)
+
+	var ammo_info_ok: Dictionary = BioDatabase.get_ammo_info(weapon.loaded_ammo_type)
+	var ammo_pierce_h: bool = bool(ammo_info_ok.get("pierce_line", false))
+	var has_overpen_h: bool = weapon.perks.has("overpen")
+	var can_pierce_h: bool = ammo_pierce_h or has_overpen_h
+	var pierce_extra_h: int = 3 if (ammo_pierce_h and has_overpen_h) else (2 if has_overpen_h else 1)
+	var p_first: float = GameState.get_balance("ballistics", "pierce_falloff_first", 0.72)
+	var p_step: float = GameState.get_balance("ballistics", "pierce_falloff_step", 0.85)
+	var p_min: float = GameState.get_balance("ballistics", "pierce_falloff_min", 0.25)
+	var body_r: float = GameState.get_balance("ballistics", "body_intercept_radius_px", 22.0)
+	var hz_r: float = GameState.get_balance("ballistics", "hazard_intercept_radius_px", 22.0)
+
+	var kind: String = str(hz.get("kind", "gas_cylinder"))
+	if kind != "chandelier":
+		var raw_hdist: float = player.global_position.distance_to(hpos)
+		var trace_dist: float = maxf(raw_hdist + (70.0 if can_pierce_h else 12.0), max_r + 30.0)
+		var line_hits: Array[Dictionary] = CombatResolver.trace_bullet_line(
+			collision_img, player.global_position, shot_dir, trace_dist,
+			get_tree().get_nodes_in_group("enemies"), active_hazards,
+			can_pierce_h, pierce_extra_h, p_first, p_step, p_min, body_r, hz_r, null
+		)
+		if not line_hits.is_empty():
+			var base_h_dmg: float = float(GameState.get_total_attack()) * float(ammo_info_ok.get("dmg_mult", 1.0)) * CombatResolver.compute_pe2_attenuation(hdist, max_r)
+			var farthest_h_pos: Vector2 = hpos
+			for lh in line_hits:
+				var h_idx: int = int(lh["hit_index"])
+				var lpos: Vector2 = lh["pos"] as Vector2
+				farthest_h_pos = lpos
+				if str(lh["kind"]) == "enemy":
+					var hit_en: EnemyBase = lh["enemy"] as EnemyBase
+					if is_instance_valid(hit_en) and hit_en.hp > 0:
+						var en_dmg_hit: int = maxi(1, int(round(base_h_dmg * float(lh["dmg_mult"]))))
+						var tag_h: String = " [PERFUROU]" if h_idx > 0 else ""
+						hit_en.take_damage(en_dmg_hit, false, "body", false, h_idx == 0, tag_h, float(lh["proj"]) <= max_r)
+				else:
+					var hit_hz: Dictionary = lh["hazard"] as Dictionary
+					_detonate_hazard(hit_hz, weapon.id, h_idx > 0, false)
+			tracer_lines.append({
+				"from": player.global_position + Vector2(0, -24),
+				"to": farthest_h_pos + Vector2(0, -18),
+				"color": ammo_info_ok.get("color", Color(1.0, 0.92, 0.55, 1.0)) as Color,
+				"width": 2.6,
+				"ttl": 0.16,
+			})
+			GameState.record_weapon_fire(weapon)
+			fx_layer.queue_redraw()
+			return
+
+	_detonate_hazard(hz, weapon.id, false, true)
+	GameState.record_weapon_fire(weapon)
+	fx_layer.queue_redraw()
+
+
+func _detonate_hazard(hz: Dictionary, _weapon_id: String, via_pierce: bool = false, emit_tracer: bool = true) -> void:
+	if bool(hz.get("triggered", false)):
+		return
 	hz["triggered"] = true
 	var hid: String = str(hz.get("id", ""))
 	if hid != "":
 		GameState.triggered_hazards[hid] = true
 
+	var hpos: Vector2 = hz.get("pos", Vector2.ZERO) as Vector2
 	var kind: String = str(hz.get("kind", "gas_cylinder"))
 	var rad: float = float(hz.get("radius", 110.0))
 	var en_dmg: int = int(hz.get("enemy_dmg", 140))
@@ -1091,15 +1149,15 @@ func shoot_hazard(hz: Dictionary, _from_anim: bool = false, flinch_shot: bool = 
 		burst_col = Color(0.35, 0.92, 1.0, 1.0)
 		event_title = "CURTO-CIRCUITO!"
 
-	AudioManager.play_weapon_sfx(weapon.id, false)
 	EventBus.screen_shake_requested.emit(9.5, 0.32)
-	tracer_lines.append({
-		"from": player.global_position + Vector2(0, -24),
-		"to": hpos,
-		"color": Color(1.0, 0.92, 0.55, 1.0),
-		"width": 2.6,
-		"ttl": 0.16,
-	})
+	if emit_tracer:
+		tracer_lines.append({
+			"from": player.global_position + Vector2(0, -24),
+			"to": hpos,
+			"color": Color(1.0, 0.92, 0.55, 1.0),
+			"width": 2.6,
+			"ttl": 0.16,
+		})
 	# Radial blast lines for immediate visual impact
 	for i in range(10):
 		var ang: float = (TAU / 10.0) * float(i)
@@ -1139,12 +1197,12 @@ func shoot_hazard(hz: Dictionary, _from_anim: bool = false, flinch_shot: bool = 
 		GameState.apply_damage(pl_dmg, player.global_position)
 		EventBus.floating_text_requested.emit("PERIGO AMBIENTAL! -%d HP" % pl_dmg, player.global_position + Vector2(0, -64), Color(1.0, 0.28, 0.22))
 
-	EventBus.floating_text_requested.emit(event_title, hpos + Vector2(0, -44), burst_col)
-	var summary_msg: String = "%s (%d ameaça(s) atingida(s))" % [event_title, hit_enemies]
+	var title_out: String = (event_title + " [PERFUROU]") if via_pierce else event_title
+	EventBus.floating_text_requested.emit(title_out, hpos + Vector2(0, -44), burst_col)
+	var summary_msg: String = "%s (%d ameaça(s) atingida(s))" % [title_out, hit_enemies]
 	if hit_player:
 		summary_msg += " — Elisabeth sofreu -%d HP!" % pl_dmg
 	EventBus.toast_message.emit(summary_msg, burst_col)
-	GameState.record_weapon_fire(weapon)
 	fx_layer.queue_redraw()
 
 
@@ -1496,10 +1554,17 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false, flinc
 			var shake_pwr: float = lerpf(8.5, 4.5, fam)
 			player.apply_recoil(shot_dir, recoil_push, recoil_rec)
 			EventBus.screen_shake_requested.emit(shake_pwr, 0.24)
+			var sg_overpen: bool = weapon.perks.has("overpen")
+			var sg_pierce: bool = ammo_pierce_line or sg_overpen
+			var sg_extra: int = 3 if (ammo_pierce_line and sg_overpen) else (2 if sg_overpen else 1)
+			var p_first_sg: float = GameState.get_balance("ballistics", "pierce_falloff_first", 0.72)
+			var p_step_sg: float = GameState.get_balance("ballistics", "pierce_falloff_step", 0.85)
+			var p_min_sg: float = GameState.get_balance("ballistics", "pierce_falloff_min", 0.25)
 			var sp_res: Dictionary = CombatResolver.resolve_shotgun_spread(
 				collision_img, player.global_position, target, shot_dir,
 				player.y_scale_movimento, max_r, dist, in_range, fam, ammo_color,
-				get_tree().get_nodes_in_group("enemies")
+				get_tree().get_nodes_in_group("enemies"), active_hazards,
+				sg_pierce, sg_extra, p_first_sg, p_step_sg, p_min_sg
 			)
 			for tr in (sp_res["tracers"] as Array):
 				tracer_lines.append(tr as Dictionary)
@@ -1509,12 +1574,12 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false, flinc
 			for en_key in enemies_hit.keys():
 				var en: EnemyBase = en_key as EnemyBase
 				if is_instance_valid(en):
-					var pellets_landed: int = int(enemies_hit[en_key])
+					var pellets_weight: float = float(enemies_hit[en_key])
 					var en_dist: float = GameState.get_perspective_distance(player.global_position, en.global_position, player.y_scale_movimento)
 					var en_in_range: bool = en_dist <= max_r
 					var en_pb: bool = en_dist <= 78.0
 					var is_c: bool = en_in_range and (randf() < crit_chance)
-					var total_en_dmg: int = int(round(float(dmg_per_pellet * pellets_landed) * (1.45 if is_c else 1.0)))
+					var total_en_dmg: int = maxi(1, int(round(float(dmg_per_pellet) * pellets_weight * (1.45 if is_c else 1.0))))
 					var stagger_hit: bool = en_in_range or (randf() < (ammo_stagger_chance * out_stag_mult))
 					en.take_damage(total_en_dmg, is_c, hit_part, false, stagger_hit, hit_tags, en_in_range)
 					if is_instance_valid(en) and en.hp > 0:
@@ -1528,6 +1593,9 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false, flinc
 						if ammo_burn:
 							en.apply_burn(5.0)
 						en.apply_weapon_perks(weapon.perks)
+			for hz_hit_v in (sp_res.get("hazards_hit", []) as Array):
+				if hz_hit_v is Dictionary:
+					_detonate_hazard(hz_hit_v as Dictionary, weapon.id, sg_pierce, false)
 			GameState.record_weapon_fire(weapon)
 			fx_layer.queue_redraw()
 		else:
@@ -1647,51 +1715,72 @@ func _execute_single_queued_bullet(shot: Dictionary) -> void:
 		)
 		return
 	EventBus.screen_shake_requested.emit(2.6, 0.08)
+	var cur_r: float = float(shot.get("max_r", GameState.get_current_range_px()))
+	var can_pierce: bool = bool(shot.get("pierce_line", false))
+	var max_extra: int = maxi(1, int(shot.get("pierce_max_extra", 1)))
+	var p_first: float = GameState.get_balance("ballistics", "pierce_falloff_first", 0.72)
+	var p_step: float = GameState.get_balance("ballistics", "pierce_falloff_step", 0.85)
+	var p_min: float = GameState.get_balance("ballistics", "pierce_falloff_min", 0.25)
+	var body_r: float = GameState.get_balance("ballistics", "body_intercept_radius_px", 22.0)
+	var hz_r: float = GameState.get_balance("ballistics", "hazard_intercept_radius_px", 22.0)
+	var target_raw_dist: float = player.global_position.distance_to(target.global_position)
+	var trace_max_dist: float = maxf(cur_r + 60.0, target_raw_dist + (70.0 if can_pierce else 16.0))
+
+	var line_hits: Array[Dictionary] = CombatResolver.trace_bullet_line(
+		collision_img, player.global_position, sdir, trace_max_dist,
+		get_tree().get_nodes_in_group("enemies"), active_hazards,
+		can_pierce, max_extra, p_first, p_step, p_min, body_r, hz_r, target
+	)
+	if line_hits.is_empty():
+		line_hits.append({
+			"kind": "enemy",
+			"enemy": target,
+			"proj": target_raw_dist,
+			"pos": target.global_position,
+			"hit_index": 0,
+			"dmg_mult": 1.0,
+		})
+
+	var force_stag: bool = bool(shot.get("force_stagger", false))
+	var push_back: float = float(shot.get("push_back", 0.0))
+	var base_dmg: float = float(shot["damage"])
+	var is_crit: bool = bool(shot["is_crit"])
+	var weapon_id_s: String = str(shot.get("weapon_id", "m93r"))
+	var farthest_pos: Vector2 = target.global_position
+
+	for entry in line_hits:
+		var h_idx: int = int(entry["hit_index"])
+		var epos: Vector2 = entry["pos"] as Vector2
+		farthest_pos = epos
+		if str(entry["kind"]) == "hazard":
+			var hit_hz: Dictionary = entry["hazard"] as Dictionary
+			_detonate_hazard(hit_hz, weapon_id_s, h_idx > 0, false)
+			continue
+		var hit_en: EnemyBase = entry["enemy"] as EnemyBase
+		if hit_en == null or not is_instance_valid(hit_en) or hit_en.hp <= 0:
+			continue
+		var hit_in_r: bool = bool(shot.get("in_range", true)) if (h_idx == 0 and hit_en == target) else (float(entry["proj"]) <= cur_r)
+		var dmg_mult: float = float(entry["dmg_mult"])
+		var final_dmg: int = maxi(1, int(round(base_dmg * dmg_mult)))
+		var part_str: String = str(shot["hit_part"]) if h_idx == 0 else "body"
+		var tag_str: String = str(shot.get("bonus_tag", "")) if h_idx == 0 else " [PERFUROU]"
+		var stag_now: bool = force_stag if h_idx == 0 else hit_in_r
+		hit_en.take_damage(final_dmg, is_crit, part_str, false, stag_now, tag_str, hit_in_r)
+		if is_instance_valid(hit_en) and hit_en.hp > 0:
+			if h_idx == 0 and hit_in_r and push_back > 0.0 and force_stag:
+				hit_en.apply_stun_knockdown(0.75, sdir * push_back, "RECUOU!" if push_back >= 130.0 else "", false)
+			if bool(shot.get("burn", false)):
+				hit_en.apply_burn(5.0)
+			if h_idx == 0 and bool(shot.get("apply_perks", false)):
+				hit_en.apply_weapon_perks(shot["perks"] as PackedStringArray)
+
 	tracer_lines.append({
 		"from": player.global_position + Vector2(0, -24),
-		"to": target.global_position + Vector2(0, -24) + offset,
+		"to": farthest_pos + Vector2(0, -24) + offset,
 		"color": shot.get("color", Color(1.0, 0.92, 0.55, 1.0)) as Color,
 		"width": float(shot.get("width", 2.4)),
 		"ttl": 0.12,
 	})
-	var shot_in_range: bool = bool(shot.get("in_range", true))
-	var force_stag: bool = bool(shot.get("force_stagger", false))
-	var push_back: float = float(shot.get("push_back", 0.0))
-	var primary_pos: Vector2 = target.global_position
-	target.take_damage(
-		int(shot["damage"]),
-		bool(shot["is_crit"]),
-		str(shot["hit_part"]),
-		false,
-		force_stag,
-		str(shot.get("bonus_tag", "")),
-		shot_in_range
-	)
-	if is_instance_valid(target) and target.hp > 0:
-		if shot_in_range and push_back > 0.0 and force_stag:
-			target.apply_stun_knockdown(0.75, sdir * push_back, "RECUOU!" if push_back >= 130.0 else "", false)
-		if bool(shot.get("burn", false)):
-			target.apply_burn(5.0)
-		if bool(shot.get("apply_perks", false)):
-			target.apply_weapon_perks(shot["perks"] as PackedStringArray)
-
-	# 5.56mm Tungsten AP / OVERPEN (BC-007 & R-04): Pierces ONLY targets strictly behind primary in line (LOS checked).
-	if bool(shot.get("pierce_line", false)):
-		var cur_r: float = GameState.get_current_range_px()
-		var max_extra: int = maxi(1, int(shot.get("pierce_max_extra", 1)))
-		var candidates: Array[Dictionary] = CombatResolver.select_pierce_targets(
-			collision_img, player.global_position, target, primary_pos, sdir, cur_r, max_extra,
-			get_tree().get_nodes_in_group("enemies")
-		)
-		var pierced: int = 0
-		for c in candidates:
-			var other_en: EnemyBase = c["enemy"] as EnemyBase
-			if not is_instance_valid(other_en) or other_en.hp <= 0:
-				continue
-			var other_in_r: bool = float(c["proj"]) <= cur_r
-			var dmg_mult: float = 0.72 * pow(0.85, float(pierced))
-			other_en.take_damage(int(round(float(shot["damage"]) * dmg_mult)), bool(shot["is_crit"]), "body", false, other_in_r, " [AP PERFUROU]", other_in_r)
-			pierced += 1
 	fx_layer.queue_redraw()
 
 

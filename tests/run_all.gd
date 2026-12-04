@@ -73,6 +73,7 @@ func _initialize() -> void:
 	await _test_r30_executiva_faro_atlas_and_states(gs, lvl)
 	await _test_r35_m870_atlas_and_top_door(gs, lvl)
 	await _test_r36_mp5_atlas_and_burst_sync(gs, lvl)
+	await _test_r37_physical_interception_pierce_falloff_and_hazards(gs, lvl)
 	await _test_bc009_r23_multitouch_focus_and_canceled(gs, lvl)
 	await _test_bc006_r22_end_run_idempotent(gs, eb, lvl)
 
@@ -548,42 +549,43 @@ func _test_bc007_wall_los_and_ap_pierce(gs: Node, lvl: Node) -> void:
 	})
 	_check(blocked_en.hp == b_hp, "BC-007: melee cleave blocked by wall")
 	blocked_en.queue_free()
+	await process_frame
 
-	# AP & overpen pierce: front(140), primary(180), back1(220), back2(260)
+	# AP & overpen pierce: behind_player(60), front(140), primary(180), back1(220), back2(260)
 	lvl.collision_img = null
+	lvl.active_hazards.clear()
+	var e_behind: Node = enemy_scene.instantiate()
 	var e_front: Node = enemy_scene.instantiate()
 	var e_prim: Node = enemy_scene.instantiate()
 	var e_back1: Node = enemy_scene.instantiate()
 	var e_back2: Node = enemy_scene.instantiate()
-	for e in [e_front, e_prim, e_back1, e_back2]:
+	for e in [e_behind, e_front, e_prim, e_back1, e_back2]:
 		lvl.add_child(e)
+		e.max_hp = 200
+		e.hp = 200
+	e_behind.global_position = Vector2(60.0, 100.0)
 	e_front.global_position = Vector2(140.0, 100.0)
 	e_prim.global_position = Vector2(180.0, 100.0)
 	e_back1.global_position = Vector2(220.0, 100.0)
 	e_back2.global_position = Vector2(260.0, 100.0)
 
-	var hf0: int = e_front.hp
-	var hp0: int = e_prim.hp
-	var hb10: int = e_back1.hp
-	var hb20: int = e_back2.hp
-
 	lvl._execute_single_queued_bullet({
 		"target": e_prim, "damage": 20, "is_crit": false, "hit_part": "body",
 		"perks": PackedStringArray([]), "weapon_id": "m4a1", "in_range": true,
-		"force_stagger": false, "pierce_line": true, "pierce_max_extra": 1, "room_gen": lvl._room_generation,
+		"force_stagger": false, "pierce_line": true, "pierce_max_extra": 1, "max_r": 260.0, "room_gen": lvl._room_generation,
 	})
-	_check(e_prim.hp < hp0 and e_front.hp == hf0 and e_back1.hp < hb10 and e_back2.hp == hb20,
-		"BC-007: default AP hits primary + 1 behind, skips front & 2nd behind")
+	_check(e_behind.hp == 200 and e_front.hp < 200 and e_prim.hp < 200 and e_back1.hp == 200 and e_back2.hp == 200,
+		"BC-007: default AP hits interceptor + target behind (2 total), skips behind-player & further enemies")
 
 	var hb2_before: int = e_back2.hp
 	lvl._execute_single_queued_bullet({
 		"target": e_prim, "damage": 20, "is_crit": false, "hit_part": "body",
 		"perks": PackedStringArray(["overpen"]), "weapon_id": "m4a1", "in_range": true,
-		"force_stagger": false, "pierce_line": true, "pierce_max_extra": 3, "room_gen": lvl._room_generation,
+		"force_stagger": false, "pierce_line": true, "pierce_max_extra": 3, "max_r": 260.0, "room_gen": lvl._room_generation,
 	})
-	_check(e_back2.hp < hb2_before, "R-04/BC-007: overpen pierces multiple enemies behind primary")
+	_check(e_behind.hp == 200 and e_back2.hp < hb2_before, "R-04/BC-007: overpen pierces multiple enemies along ray without hitting behind player")
 
-	for e in [e_front, e_prim, e_back1, e_back2]:
+	for e in [e_behind, e_front, e_prim, e_back1, e_back2]:
 		e.queue_free()
 	await process_frame
 
@@ -1013,6 +1015,170 @@ func _test_r36_mp5_atlas_and_burst_sync(gs: Node, lvl: Node) -> void:
 	lvl.pending_burst_shots.clear()
 	gs.load_balance_config()
 	en.queue_free()
+	await process_frame
+
+
+func _test_r37_physical_interception_pierce_falloff_and_hazards(gs: Node, lvl: Node) -> void:
+	gs.reset_run()
+	gs.is_dialogue_open = false
+	gs.is_menu_open = false
+	lvl.collision_img = null
+	lvl.active_hazards.clear()
+	lvl.pending_burst_shots.clear()
+	var player: Node = lvl.player
+	player.global_position = Vector2(100.0, 100.0)
+	player.action_anim = ""
+	player.dash_timer = 0.0
+	player.auto_walk_active = false
+
+	var enemy_scene: PackedScene = load("res://src/entities/enemies/deformed_common.tscn") as PackedScene
+	var e0: Node = enemy_scene.instantiate() # front interceptor at 140
+	var e1: Node = enemy_scene.instantiate() # intended target at 180
+	var e2: Node = enemy_scene.instantiate() # behind target at 220
+	var e3: Node = enemy_scene.instantiate() # farthest at 260
+	for e in [e0, e1, e2, e3]:
+		lvl.add_child(e)
+		e.max_hp = 400
+		e.hp = 400
+	e0.global_position = Vector2(140.0, 100.0)
+	e1.global_position = Vector2(180.0, 100.0)
+	e2.global_position = Vector2(220.0, 100.0)
+	e3.global_position = Vector2(260.0, 100.0)
+
+	# 1. Without Pierce: enemy walking in front (e0) intercepts shot meant for e1; e1 takes 0 dmg!
+	lvl._execute_single_queued_bullet({
+		"target": e1, "damage": 40, "is_crit": false, "hit_part": "body",
+		"perks": PackedStringArray([]), "weapon_id": "mp5a5", "in_range": true,
+		"force_stagger": false, "pierce_line": false, "pierce_max_extra": 0,
+		"max_r": 240.0, "room_gen": lvl._room_generation,
+	})
+	_check(e0.hp == 360 and e1.hp == 400 and e2.hp == 400,
+		"R-37: non-piercing shot aimed at e1 is physically intercepted by e0 in front (e0=%d, e1=%d)" % [e0.hp, e1.hp])
+
+	# 2. With Pierce (max_extra=3): pierces e0 -> e1 -> e2 -> e3 with strictly decreasing progressive damage!
+	for e in [e0, e1, e2, e3]:
+		e.hp = 400
+	lvl._execute_single_queued_bullet({
+		"target": e1, "damage": 40, "is_crit": false, "hit_part": "body",
+		"perks": PackedStringArray(["overpen"]), "weapon_id": "m4a1", "in_range": true,
+		"force_stagger": false, "pierce_line": true, "pierce_max_extra": 3,
+		"max_r": 260.0, "room_gen": lvl._room_generation,
+	})
+	var d0: int = 400 - e0.hp
+	var d1: int = 400 - e1.hp
+	var d2: int = 400 - e2.hp
+	var d3: int = 400 - e3.hp
+	_check(d0 == 40 and d1 < d0 and d2 < d1 and d3 < d2 and d3 > 0,
+		"R-37: pierce deals 100%% to 1st hit and strictly decreasing progressive dmg (%d > %d > %d > %d)" % [d0, d1, d2, d3])
+
+	# 3. Environmental hazard (gas cylinder / extinguisher) behind e0:
+	#    - Non-piercing shot stops in e0 -> hazard NOT triggered
+	#    - Piercing shot passes through e0 and detonates hazard -> hurts Elisabeth/enemies in blast!
+	e1.queue_free(); e2.queue_free(); e3.queue_free()
+	await process_frame
+	e0.hp = 400
+	var test_hz: Dictionary = {
+		"id": "r37_extinguisher",
+		"kind": "gas_cylinder",
+		"label": "EXTINTOR DE TESTE",
+		"pos": Vector2(195.0, 100.0),
+		"radius": 115.0,
+		"enemy_dmg": 120,
+		"player_dmg": 80,
+		"triggered": false,
+	}
+	lvl.active_hazards.clear()
+	lvl.active_hazards.append(test_hz)
+	gs.hp = gs.max_hp
+	lvl._execute_single_queued_bullet({
+		"target": e0, "damage": 30, "is_crit": false, "hit_part": "body",
+		"perks": PackedStringArray([]), "weapon_id": "mp5a5", "in_range": true,
+		"force_stagger": false, "pierce_line": false, "pierce_max_extra": 0,
+		"max_r": 240.0, "room_gen": lvl._room_generation,
+	})
+	_check(not bool(test_hz["triggered"]) and e0.hp == 370,
+		"R-37: non-piercing bullet stopped by e0 does NOT detonate hazard behind")
+
+	# Wall between e0(140) and hazard(195) blocks pierce into hazard
+	var wimg := Image.create(300, 200, false, Image.FORMAT_RGBA8)
+	wimg.fill(Color(0, 0, 0, 0))
+	for x in range(165, 171):
+		for y in range(0, 200):
+			wimg.set_pixel(x, y, Color(1, 1, 1, 1))
+	lvl.collision_img = wimg
+	lvl._execute_single_queued_bullet({
+		"target": e0, "damage": 30, "is_crit": false, "hit_part": "body",
+		"perks": PackedStringArray(["overpen"]), "weapon_id": "m4a1", "in_range": true,
+		"force_stagger": false, "pierce_line": true, "pierce_max_extra": 2,
+		"max_r": 240.0, "room_gen": lvl._room_generation,
+	})
+	_check(not bool(test_hz["triggered"]),
+		"R-37: wall behind e0 stops piercing bullet from detonating occluded hazard")
+
+	# Clear LOS + Pierce -> passes through e0 and detonates hazard behind (hurting both e0 & Elisabeth in blast radius!)
+	lvl.collision_img = null
+	var hp_pl_before: int = gs.hp
+	var hp_e0_before: int = e0.hp
+	lvl._execute_single_queued_bullet({
+		"target": e0, "damage": 30, "is_crit": false, "hit_part": "body",
+		"perks": PackedStringArray(["overpen"]), "weapon_id": "m4a1", "in_range": true,
+		"force_stagger": false, "pierce_line": true, "pierce_max_extra": 2,
+		"max_r": 240.0, "room_gen": lvl._room_generation,
+	})
+	_check(bool(test_hz["triggered"]) and e0.hp <= hp_e0_before - 150 and gs.hp < hp_pl_before,
+		"R-37: piercing bullet through e0 detonates hazard behind, damaging e0 & nearby Elisabeth")
+
+	# 4. Direct shoot_hazard intercepted by front enemy when weapon has no pierce
+	var test_hz2: Dictionary = {
+		"id": "r37_extinguisher_2",
+		"kind": "gas_cylinder",
+		"label": "EXTINTOR 2",
+		"pos": Vector2(195.0, 100.0),
+		"radius": 115.0,
+		"enemy_dmg": 120,
+		"player_dmg": 80,
+		"triggered": false,
+	}
+	lvl.active_hazards.clear()
+	lvl.active_hazards.append(test_hz2)
+	gs.equip_weapon(3) # mp5a5 (no pierce)
+	gs.weapon_cooldown = 0.0
+	player.action_anim = ""
+	gs.balance_config["accuracy"]["in_range_smg"] = 1.0
+	e0.hp = 400
+	lvl.shoot_hazard(test_hz2, true)
+	_check(not bool(test_hz2["triggered"]) and e0.hp < 400,
+		"R-37: direct shoot_hazard without pierce is physically intercepted by e0 standing in front")
+
+	# With overpen installed on MP5: shoot_hazard pierces e0 AND detonates test_hz2 behind!
+	gs.get_equipped_weapon().perks.append("overpen")
+	gs.weapon_cooldown = 0.0
+	lvl.shoot_hazard(test_hz2, true)
+	_check(bool(test_hz2["triggered"]),
+		"R-37: direct shoot_hazard WITH overpen pierces e0 in front and detonates hazard behind")
+
+	# 5. Shotgun spread first-blocker: without pierce front enemy blocks aligned enemy behind; with overpen hits both
+	var e_back: Node = enemy_scene.instantiate()
+	lvl.add_child(e_back)
+	e0.hp = 400
+	e_back.max_hp = 400
+	e_back.hp = 400
+	e0.global_position = Vector2(145.0, 100.0)
+	e_back.global_position = Vector2(200.0, 100.0)
+	lvl.active_hazards.clear()
+	var cr_cls: Script = load("res://src/combat/combat_resolver.gd") as Script
+	var sg_no_pierce: Dictionary = cr_cls.call("resolve_shotgun_spread", null, Vector2(100, 100), e_back, Vector2.RIGHT, 0.8, 165.0, 100.0, true, 0.0, Color.YELLOW, [e0, e_back], [], false, 0)
+	var eh_no: Dictionary = sg_no_pierce["enemies_hit"] as Dictionary
+	var sg_pierce: Dictionary = cr_cls.call("resolve_shotgun_spread", null, Vector2(100, 100), e_back, Vector2.RIGHT, 0.8, 165.0, 100.0, true, 0.0, Color.YELLOW, [e0, e_back], [], true, 2)
+	var eh_yes: Dictionary = sg_pierce["enemies_hit"] as Dictionary
+	_check(eh_no.has(e0) and not eh_no.has(e_back), "R-37: shotgun spread without pierce stops in front enemy shielding aligned enemy behind")
+	_check(eh_yes.has(e0) and eh_yes.has(e_back) and float(eh_yes[e_back]) < float(eh_yes[e0]),
+		"R-37: shotgun spread WITH overpen penetrates to enemy behind with progressive damage reduction")
+
+	gs.load_balance_config()
+	e0.queue_free()
+	e_back.queue_free()
+	lvl.active_hazards.clear()
 	await process_frame
 
 

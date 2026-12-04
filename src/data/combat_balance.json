@@ -111,5 +111,12 @@
     "hit_chance_mult": 0.25,
     "dmg_mult": 0.70,
     "deflect_spread_rad": 0.38
+  },
+  "ballistics": {
+    "body_intercept_radius_px": 22.0,
+    "hazard_intercept_radius_px": 22.0,
+    "pierce_falloff_first": 0.72,
+    "pierce_falloff_step": 0.85,
+    "pierce_falloff_min": 0.25
   }
 }
