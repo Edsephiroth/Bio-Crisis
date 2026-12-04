@@ -1025,6 +1025,9 @@ func _test_r37_physical_interception_pierce_falloff_and_hazards(gs: Node, lvl: N
 	lvl.collision_img = null
 	lvl.active_hazards.clear()
 	lvl.pending_burst_shots.clear()
+	for old_en in lvl.get_tree().get_nodes_in_group("enemies"):
+		old_en.queue_free()
+	await process_frame
 	var player: Node = lvl.player
 	player.global_position = Vector2(100.0, 100.0)
 	player.action_anim = ""
@@ -1038,6 +1041,7 @@ func _test_r37_physical_interception_pierce_falloff_and_hazards(gs: Node, lvl: N
 	var e3: Node = enemy_scene.instantiate() # farthest at 260
 	for e in [e0, e1, e2, e3]:
 		lvl.add_child(e)
+		e.set_physics_process(false)
 		e.max_hp = 400
 		e.hp = 400
 	e0.global_position = Vector2(140.0, 100.0)
@@ -1076,6 +1080,8 @@ func _test_r37_physical_interception_pierce_falloff_and_hazards(gs: Node, lvl: N
 	#    - Piercing shot passes through e0 and detonates hazard -> hurts Elisabeth/enemies in blast!
 	e1.queue_free(); e2.queue_free(); e3.queue_free()
 	await process_frame
+	player.global_position = Vector2(100.0, 100.0)
+	e0.global_position = Vector2(140.0, 100.0)
 	e0.hp = 400
 	var test_hz: Dictionary = {
 		"id": "r37_extinguisher",
@@ -1117,6 +1123,8 @@ func _test_r37_physical_interception_pierce_falloff_and_hazards(gs: Node, lvl: N
 
 	# Clear LOS + Pierce -> passes through e0 and detonates hazard behind (hurting both e0 & Elisabeth in blast radius!)
 	lvl.collision_img = null
+	player.global_position = Vector2(100.0, 100.0)
+	e0.global_position = Vector2(140.0, 100.0)
 	var hp_pl_before: int = gs.hp
 	var hp_e0_before: int = e0.hp
 	lvl._execute_single_queued_bullet({
@@ -1126,7 +1134,7 @@ func _test_r37_physical_interception_pierce_falloff_and_hazards(gs: Node, lvl: N
 		"max_r": 240.0, "room_gen": lvl._room_generation,
 	})
 	_check(bool(test_hz["triggered"]) and e0.hp <= hp_e0_before - 150 and gs.hp < hp_pl_before,
-		"R-37: piercing bullet through e0 detonates hazard behind, damaging e0 & nearby Elisabeth")
+		"R-37: piercing bullet through e0 detonates hazard behind (trig=%s, e0_dmg=%d, pl_dmg=%d)" % [str(test_hz["triggered"]), hp_e0_before - e0.hp, hp_pl_before - gs.hp])
 
 	# 4. Direct shoot_hazard intercepted by front enemy when weapon has no pierce
 	var test_hz2: Dictionary = {
@@ -1144,11 +1152,13 @@ func _test_r37_physical_interception_pierce_falloff_and_hazards(gs: Node, lvl: N
 	gs.equip_weapon(3) # mp5a5 (no pierce)
 	gs.weapon_cooldown = 0.0
 	player.action_anim = ""
+	player.global_position = Vector2(100.0, 100.0)
+	e0.global_position = Vector2(140.0, 100.0)
 	gs.balance_config["accuracy"]["in_range_smg"] = 1.0
 	e0.hp = 400
 	lvl.shoot_hazard(test_hz2, true)
 	_check(not bool(test_hz2["triggered"]) and e0.hp < 400,
-		"R-37: direct shoot_hazard without pierce is physically intercepted by e0 standing in front")
+		"R-37: direct shoot_hazard without pierce intercepted by e0 in front (trig=%s, e0_hp=%d)" % [str(test_hz2["triggered"]), e0.hp])
 
 	# With overpen installed on MP5: shoot_hazard pierces e0 AND detonates test_hz2 behind!
 	gs.get_equipped_weapon().perks.append("overpen")
@@ -1160,6 +1170,7 @@ func _test_r37_physical_interception_pierce_falloff_and_hazards(gs: Node, lvl: N
 	# 5. Shotgun spread first-blocker: without pierce front enemy blocks aligned enemy behind; with overpen hits both
 	var e_back: Node = enemy_scene.instantiate()
 	lvl.add_child(e_back)
+	e_back.set_physics_process(false)
 	e0.hp = 400
 	e_back.max_hp = 400
 	e_back.hp = 400
