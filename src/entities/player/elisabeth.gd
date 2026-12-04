@@ -13,6 +13,7 @@ var atlas: CharacterAtlas = null
 var knife_atlas: CharacterAtlas = null
 var pistol_atlas: CharacterAtlas = null
 var shotgun_atlas: CharacterAtlas = null
+var smg_atlas: CharacterAtlas = null
 var fallback_walk_tex: Texture2D = null
 var char_scale: float = 0.48
 var fallback_scale: float = 0.76
@@ -228,7 +229,7 @@ func _on_player_hit_flinch() -> void:
 
 
 func has_ranged_anim_for(weapon_id: String) -> bool:
-	return (weapon_id == "tactical_9mm" and pistol_atlas != null) or (weapon_id == "m870" and shotgun_atlas != null)
+	return (weapon_id == "tactical_9mm" and pistol_atlas != null) or (weapon_id == "m870" and shotgun_atlas != null) or (weapon_id == "mp5a5" and smg_atlas != null)
 
 
 func _on_player_stats_changed() -> void:
@@ -243,14 +244,17 @@ func _on_player_stats_changed() -> void:
 		if has_ranged_anim_for(cur_w_id) and not GameState.is_game_over and action_anim != "open_door":
 			var fam: float = GameState.get_weapon_familiarity(cur_w)
 			var is_m870: bool = (cur_w_id == "m870")
+			var is_mp5: bool = (cur_w_id == "mp5a5")
 			var draw_spd: float = lerpf(1.0, 1.30 if is_m870 else 1.35, fam)
-			var draw_time: float = (0.78 if is_m870 else 0.54) / draw_spd
+			var base_draw_t: float = 0.78 if is_m870 else (0.62 if is_mp5 else 0.54)
+			var draw_time: float = base_draw_t / draw_spd
 			GameState.weapon_cooldown = maxf(GameState.weapon_cooldown, draw_time)
 			GameState.weapon_cooldown_max = maxf(GameState.weapon_cooldown_max, GameState.weapon_cooldown)
 			GameState.weapon_cooldowns_by_id[cur_w_id] = GameState.weapon_cooldown
-			AudioManager.play_sfx("reload", -4.5 if is_m870 else -5.5, -0.10 if is_m870 else 0.22)
+			AudioManager.play_sfx("reload", -4.5 if is_m870 else (-5.0 if is_mp5 else -5.5), -0.10 if is_m870 else (0.08 if is_mp5 else 0.22))
 			if not get_tree().get_nodes_in_group("enemies").is_empty():
-				EventBus.floating_text_requested.emit("SACANDO M870" if is_m870 else "SACANDO 9MM", global_position + Vector2(0, -58), Color(0.82, 0.92, 1.0))
+				var draw_lbl: String = "SACANDO M870" if is_m870 else ("SACANDO MP5" if is_mp5 else "SACANDO 9MM")
+				EventBus.floating_text_requested.emit(draw_lbl, global_position + Vector2(0, -58), Color(0.82, 0.92, 1.0))
 			play_action_anim("draw", draw_spd)
 			queue_redraw()
 			return
@@ -280,6 +284,7 @@ func apply_active_character() -> void:
 	knife_atlas = CharacterAtlas.get_atlas("elisabeth_knife") if atlas_id == "elisabeth" else null
 	pistol_atlas = CharacterAtlas.get_atlas("elisabeth_9mm") if atlas_id == "elisabeth" else null
 	shotgun_atlas = CharacterAtlas.get_atlas("elisabeth_m870") if atlas_id == "elisabeth" else null
+	smg_atlas = CharacterAtlas.get_atlas("elisabeth_mp5") if atlas_id == "elisabeth" else null
 	char_scale = float(ch.get("scale", 0.48))
 	fallback_scale = float(ch.get("fallback_scale", 0.76))
 	var fb_path: String = str(ch.get("fallback_walk", ""))
@@ -441,6 +446,11 @@ func _pick_atlas_for_action(action: String, d8: int) -> CharacterAtlas:
 		var sanim: String = str(sres.get("anim", ""))
 		if sanim != "" and not (action == "run" and not sanim.begins_with("run_")):
 			return shotgun_atlas
+	if smg_atlas != null and w != null and w.id == "mp5a5":
+		var mres: Dictionary = smg_atlas.resolve_8dir(action, d8)
+		var manim: String = str(mres.get("anim", ""))
+		if manim != "" and not (action == "run" and not manim.begins_with("run_")):
+			return smg_atlas
 	if pistol_atlas != null and ((w != null and w.id == "tactical_9mm") or (w == null and (action == "shoot" or action == "draw"))):
 		var pres: Dictionary = pistol_atlas.resolve_8dir(action, d8)
 		var panim: String = str(pres.get("anim", ""))

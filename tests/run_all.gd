@@ -72,6 +72,7 @@ func _initialize() -> void:
 	await _test_r34_bc018_burst_per_bullet_accuracy(gs, lvl)
 	await _test_r30_executiva_faro_atlas_and_states(gs, lvl)
 	await _test_r35_m870_atlas_and_top_door(gs, lvl)
+	await _test_r36_mp5_atlas_and_burst_sync(gs, lvl)
 	await _test_bc009_r23_multitouch_focus_and_canceled(gs, lvl)
 	await _test_bc006_r22_end_run_idempotent(gs, eb, lvl)
 
@@ -453,7 +454,9 @@ func _test_r01_autoaim_and_lock_los(gs: Node, lvl: Node) -> void:
 	lvl.locked_target = null
 	var mag0: int = gs.get_equipped_weapon().mag_current
 	lvl.execute_quick_tactical_fire()
+	player._physics_process(0.15) # crosses MP5 muzzle frame 3 (0.107s)
 	lvl.pending_burst_shots.clear()
+	player.action_anim = ""
 	_check(lvl.locked_target == e_vis, "R-01: auto-aim selects visible enemy over closer occluded enemy")
 	_check(gs.get_equipped_weapon().mag_current == mag0 - 1, "R-01: shot fired once at visible enemy")
 
@@ -493,6 +496,7 @@ func _test_r02_damage_cancels_burst(gs: Node, lvl: Node) -> void:
 	gs.balance_config["accuracy"]["in_range_smg"] = 1.0
 	var mag0: int = gs.get_equipped_weapon().mag_current
 	lvl.execute_weapon_attack_on(en, false)
+	lvl.player._physics_process(0.15) # crosses MP5 muzzle frame 3 -> bullet 0 fires, 3 queued
 	_check(gs.get_equipped_weapon().mag_current == mag0 - 1, "R-02: only 1st bullet of 4-round SMG burst spent immediately")
 	_check(lvl.pending_burst_shots.size() == 3, "R-02: remaining 3 burst bullets queued")
 
@@ -665,6 +669,8 @@ func _test_r13_hazards_and_persistence(gs: Node, lvl: Node) -> void:
 	gs.hp = gs.max_hp
 	lvl.player.dash_timer = 0.0
 	lvl.shoot_hazard(hz, false)
+	lvl.player._physics_process(0.15) # crosses MP5 muzzle frame 3
+	lvl.player.action_anim = ""
 	gs.load_balance_config()
 	_check(bool(hz["triggered"]), "R-13: firearm detonates hazard with clear LOS")
 	_check(gs.hp < gs.max_hp and gs.hp > 0, "R-13: hazard blast hurts nearby Elisabeth without 1-shotting full HP")
@@ -755,6 +761,7 @@ func _test_r34_bc018_burst_per_bullet_accuracy(gs: Node, lvl: Node) -> void:
 	gs.balance_config["accuracy"]["in_range_smg"] = 0.0
 	var mag0: int = gs.get_equipped_weapon().mag_current
 	lvl.execute_weapon_attack_on(en, false)
+	lvl.player._physics_process(0.15) # crosses MP5 muzzle frame 3 -> bullet 0 fires & queues remaining 3
 	_check(lvl.pending_burst_shots.size() == 3 and gs.get_equipped_weapon().mag_current == mag0 - 1,
 		"R-34/BC-018: missed 1st bullet in SMG burst still queues remaining 3 rounds for per-bullet rolls")
 	# Advance time in small steps (0.24s total < 0.42s VFX ttl) so all 3 remaining rounds fire before impact 0 fades
@@ -944,6 +951,69 @@ func _test_r35_m870_atlas_and_top_door(gs: Node, lvl: Node) -> void:
 		"R-35: gala_to_corridor approached from left edge still opens UP (dir8=1, open_door_cima)")
 	player.action_anim = ""
 	player.pending_door_payload = {}
+
+
+func _test_r36_mp5_atlas_and_burst_sync(gs: Node, lvl: Node) -> void:
+	# 1. Verify MP5 compact atlas loads all 5 actions x 8 dirs with side_faces_right=true & shoot events
+	var atlas_cls: Script = load("res://src/utils/character_atlas.gd") as Script
+	var mp5_atlas: RefCounted = atlas_cls.call("get_atlas", "elisabeth_mp5")
+	_check(mp5_atlas != null and bool(mp5_atlas.side_faces_right), "R-36: elisabeth_mp5 atlas loaded with side_faces_right=true")
+	var all_25_ok: bool = true
+	var events_ok: bool = true
+	if mp5_atlas != null:
+		for act in ["idle", "walk", "run", "draw", "shoot"]:
+			for d8 in range(8):
+				var r: Dictionary = mp5_atlas.call("resolve_8dir", act, d8)
+				var an: String = str(r.get("anim", ""))
+				var expected_flip: bool = (d8 == 2 or d8 == 4 or d8 == 6)
+				if an == "" or not an.begins_with(act + "_") or bool(r.get("flip_h", false)) != expected_flip or float(mp5_atlas.call("get_clip_duration", an)) <= 0.0:
+					all_25_ok = false
+				if act == "shoot":
+					if int(mp5_atlas.call("get_clip_event_frame", an, "muzzle", -1)) != 3 or int(mp5_atlas.call("get_clip_event_frame", an, "cancel", -1)) != 15:
+						events_ok = false
+	_check(all_25_ok, "R-36: MP5 resolves all 5 actions x 8 dirs with exact flip_h and positive duration")
+	_check(events_ok, "R-36: MP5 shoot clips expose muzzle=3 and cancel=15 events")
+
+	# 2. Verify MP5 draw anim, pre-muzzle hold, and muzzle-frame 4-round burst launch
+	gs.reset_run()
+	gs.is_dialogue_open = false
+	gs.is_menu_open = false
+	lvl.collision_img = null
+	lvl.pending_burst_shots.clear()
+	var player: Node = lvl.player
+	player.action_anim = ""
+	player.auto_walk_active = false
+	player.dash_timer = 0.0
+
+	gs.equip_weapon(0) # knife first so switching to mp5a5 triggers draw
+	player.action_anim = ""
+	gs.equip_weapon(3) # mp5a5
+	_check(player.has_ranged_anim_for("mp5a5") and player.action_anim == "draw", "R-36: equipping MP5 triggers draw animation")
+
+	gs.weapon_cooldown = 0.0
+	player.action_anim = ""
+	gs.balance_config["accuracy"]["in_range_smg"] = 1.0
+	var enemy_scene: PackedScene = load("res://src/entities/enemies/deformed_common.tscn") as PackedScene
+	var en: Node = enemy_scene.instantiate()
+	lvl.add_child(en)
+	en.max_hp = 500
+	en.hp = 500
+	en.global_position = player.global_position + Vector2(60.0, 0.0)
+	var mag0: int = gs.get_equipped_weapon().mag_current
+	lvl.execute_weapon_attack_on(en, false)
+	_check(player.action_anim == "shoot" and not player.ranged_shot_fired and gs.get_equipped_weapon().mag_current == mag0,
+		"R-36: MP5 enters pre-contact shoot windup without spending ammo immediately")
+	player._physics_process(0.06) # frame 1 < muzzle(3)
+	_check(not player.ranged_shot_fired and gs.get_equipped_weapon().mag_current == mag0,
+		"R-36: MP5 holds burst before muzzle frame 3")
+	player._physics_process(0.08) # total 0.14s >= 3/28s -> fires bullet 0 & queues 3 burst rounds!
+	_check(player.ranged_shot_fired and gs.get_equipped_weapon().mag_current == mag0 - 1 and lvl.pending_burst_shots.size() == 3 and en.hp < 500,
+		"R-36: MP5 fires bullet 0 on muzzle frame 3 and queues 3 burst rounds")
+
+	lvl.pending_burst_shots.clear()
+	gs.load_balance_config()
+	en.queue_free()
+	await process_frame
 
 
 func _test_bc009_r23_multitouch_focus_and_canceled(gs: Node, lvl: Node) -> void:
