@@ -548,12 +548,14 @@ func _test_bc007_wall_los_and_ap_pierce(gs: Node, lvl: Node) -> void:
 		"room_gen": lvl._room_generation,
 	})
 	_check(blocked_en.hp == b_hp, "BC-007: melee cleave blocked by wall")
-	blocked_en.queue_free()
+	for old_en in lvl.get_tree().get_nodes_in_group("enemies"):
+		old_en.queue_free()
 	await process_frame
 
 	# AP & overpen pierce: behind_player(60), front(140), primary(180), back1(220), back2(260)
 	lvl.collision_img = null
 	lvl.active_hazards.clear()
+	player.global_position = Vector2(100.0, 100.0)
 	var e_behind: Node = enemy_scene.instantiate()
 	var e_front: Node = enemy_scene.instantiate()
 	var e_prim: Node = enemy_scene.instantiate()
@@ -561,6 +563,7 @@ func _test_bc007_wall_los_and_ap_pierce(gs: Node, lvl: Node) -> void:
 	var e_back2: Node = enemy_scene.instantiate()
 	for e in [e_behind, e_front, e_prim, e_back1, e_back2]:
 		lvl.add_child(e)
+		e.set_physics_process(false)
 		e.max_hp = 200
 		e.hp = 200
 	e_behind.global_position = Vector2(60.0, 100.0)
