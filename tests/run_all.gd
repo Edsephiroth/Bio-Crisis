@@ -75,6 +75,7 @@ func _initialize() -> void:
 	await _test_r36_mp5_atlas_and_burst_sync(gs, lvl)
 	await _test_r37_physical_interception_pierce_falloff_and_hazards(gs, lvl)
 	await _test_r38_bloco1_hygiene_memory_and_ballistics(gs, lvl)
+	await _test_r39_bloco2_world_state_persistence_and_save_v4(gs, lvl)
 	await _test_bc009_r23_multitouch_focus_and_canceled(gs, lvl)
 	await _test_bc006_r22_end_run_idempotent(gs, eb, lvl)
 
@@ -1416,6 +1417,219 @@ func _test_r38_bloco1_hygiene_memory_and_ballistics(gs: Node, lvl: Node) -> void
 	e_front.queue_free(); e_far.queue_free()
 	lvl.active_hazards.clear()
 	await process_frame
+
+
+func _test_r39_bloco2_world_state_persistence_and_save_v4(gs: Node, lvl: Node) -> void:
+	# --- C4-P01: Wound enemy, leave room, return -> same stable ID and exact HP preserved ---
+	gs.reset_run()
+	gs.is_dialogue_open = false
+	gs.is_menu_open = false
+	lvl.load_room("gala_hall", "padrao", Vector2(-1, -1), true)
+	await process_frame
+	var gala_e1: Node = null
+	var gala_e2: Node = null
+	for n in get_nodes_in_group("enemies"):
+		if str(n.get("enemy_key")) == "cf_gala_exec_01":
+			gala_e1 = n
+		elif str(n.get("enemy_key")) == "cf_gala_exec_02":
+			gala_e2 = n
+	_check(gala_e1 != null and gala_e2 != null, "R-39/C4-P01: gala_hall spawns stable IDs cf_gala_exec_01 & cf_gala_exec_02")
+	var orig_max: int = int(gala_e1.max_hp)
+	gala_e1.take_damage(37, false, "body", false, false, "", true)
+	var wounded_hp: int = int(gala_e1.hp)
+	lvl.load_room("corridor", "vindo_do_salao")
+	await process_frame
+	lvl.load_room("gala_hall", "vindo_do_corredor")
+	await process_frame
+	var gala_e1_ret: Node = null
+	for n in get_nodes_in_group("enemies"):
+		if str(n.get("enemy_key")) == "cf_gala_exec_01":
+			gala_e1_ret = n
+	_check(gala_e1_ret != null and int(gala_e1_ret.hp) == wounded_hp and int(gala_e1_ret.hp) < orig_max,
+		"R-39/C4-P01: returning to gala_hall preserves cf_gala_exec_01 wounded HP (%d/%d)" % [int(gala_e1_ret.hp) if gala_e1_ret != null else -1, orig_max])
+
+	# --- C4-P03: Reordering room JSON inimigos array never changes identity or wounded state ---
+	var reordered_room: Dictionary = RoomDatabase.get_room("gala_hall").duplicate(true)
+	var arr_rev: Array = (reordered_room.get("inimigos", []) as Array).duplicate(true)
+	arr_rev.reverse()
+	reordered_room["inimigos"] = arr_rev
+	gs.world_state.seed_room_from_data("gala_hall", reordered_room)
+	var rec_e1_after_rev: Dictionary = gs.world_state.get_enemy("cf_gala_exec_01")
+	_check(int(rec_e1_after_rev.get("hp", -1)) == wounded_hp and str(rec_e1_after_rev.get("id", "")) == "cf_gala_exec_01",
+		"R-39/C4-P03: reordering room enemy array preserves cf_gala_exec_01 identity and HP (%d)" % int(rec_e1_after_rev.get("hp", -1)))
+
+	# --- C4-P02: Kill enemy, revisit, advance milestone, save v4/load -> never respawns, unique reward ---
+	var gala_e2_now: Node = null
+	for n in get_nodes_in_group("enemies"):
+		if str(n.get("enemy_key")) == "cf_gala_exec_02":
+			gala_e2_now = n
+	gala_e2_now.take_damage(999, false, "body", false, false, "", true)
+	await process_frame
+	var second_grant: bool = gs.mark_enemy_defeated("cf_gala_exec_02")
+	gs.set_story_flag("corridor_keycard_obtained")
+	_check(gs.save_game(lvl.player.global_position), "R-39/C4-P02: Save v4 succeeds after kill + wound")
+	gs.reset_run()
+	_check(gs.load_game(), "R-39/C4-P02: Load v4 succeeds")
+	lvl.load_room("gala_hall", "padrao", Vector2(-1, -1), true)
+	await process_frame
+	var found_dead_e2: bool = false
+	var found_wounded_e1_after_save: int = -1
+	for n in get_nodes_in_group("enemies"):
+		if str(n.get("enemy_key")) == "cf_gala_exec_02":
+			found_dead_e2 = true
+		elif str(n.get("enemy_key")) == "cf_gala_exec_01":
+			found_wounded_e1_after_save = int(n.hp)
+	_check(not found_dead_e2 and not second_grant and found_wounded_e1_after_save == wounded_hp,
+		"R-39/C4-P02: dead cf_gala_exec_02 never respawns/double-rewards & wounded cf_gala_exec_01 persists across Save v4 (hp=%d)" % found_wounded_e1_after_save)
+
+	# --- C4-P07 & Ed #4: Eligible world clock frozen in menus, dialogues, game_over, and Safe Rooms ---
+	gs.reset_run()
+	gs.current_room_id = "gala_hall"
+	gs.is_menu_open = true; gs.tick_realtime(10.0, false); gs.is_menu_open = false
+	gs.is_dialogue_open = true; gs.tick_realtime(10.0, false); gs.is_dialogue_open = false
+	gs.in_safe_room = true; gs.tick_realtime(25.0, false); gs.in_safe_room = false
+	var clk_frozen: float = gs.world_state.world_eligible_sec
+	gs.tick_realtime(15.0, false)
+	var clk_active: float = gs.world_state.world_eligible_sec
+	var corr_e1_elig: float = float(gs.world_state.get_enemy("cf_corridor_exec_01").get("eligible_elapsed_sec", 0.0))
+	_check(is_equal_approx(clk_frozen, 0.0) and is_equal_approx(clk_active, 15.0) and is_equal_approx(corr_e1_elig, 15.0),
+		"R-39/C4-P07/Ed#4: world_eligible_sec frozen in menu/dialogue/SafeRoom (%.1f) and ticks outside (%.1f)" % [clk_frozen, clk_active])
+
+	# --- C4-P04: Milestone WITHOUT sufficient eligible time -> NO evolution ---
+	gs.set_story_flag("corridor_keycard_obtained")
+	var evo_no_time: Array[String] = gs.world_state.evaluate_evolutions("gala_hall")
+	_check(evo_no_time.is_empty() and str(gs.world_state.get_enemy("cf_corridor_exec_01").get("grade", "")) == "D-01",
+		"R-39/C4-P04: milestone without enough eligible time (15s < 60s) does NOT evolve cf_corridor_exec_01")
+
+	# --- C4-P05: Sufficient eligible time WITHOUT milestone -> NO evolution ---
+	gs.reset_run()
+	gs.current_room_id = "gala_hall"
+	gs.in_safe_room = false
+	gs.tick_realtime(80.0, false)
+	var evo_no_flag: Array[String] = gs.world_state.evaluate_evolutions("gala_hall")
+	_check(evo_no_flag.is_empty() and str(gs.world_state.get_enemy("cf_corridor_exec_01").get("grade", "")) == "D-01",
+		"R-39/C4-P05: sufficient eligible time (80s) without narrative milestone does NOT evolve cf_corridor_exec_01")
+
+	# --- C4-P06: Milestone + time + eligible off-screen -> evolves ONCE, preserves HP ratio, zero pop-in, persists in Save v4 ---
+	gs.world_state.enemies["cf_corridor_exec_01"]["hp"] = 50 # 50 / 95 wounded before evolution
+	gs.set_story_flag("corridor_keycard_obtained")
+	# While player is IN corridor -> ZERO pop-in!
+	var evo_in_room: Array[String] = gs.world_state.evaluate_evolutions("corridor")
+	_check(evo_in_room.is_empty() and str(gs.world_state.get_enemy("cf_corridor_exec_01").get("grade", "")) == "D-01",
+		"R-39/C4-P06: evolution NEVER pops in while player is inside enemy's active room")
+	# Transition from gala_hall -> corridor triggers off-screen evolution cleanly!
+	lvl.load_room("gala_hall", "padrao", Vector2(-1, -1), true)
+	await process_frame
+	lvl.load_room("corridor", "vindo_do_salao")
+	await process_frame
+	var corr_d02: Node = null
+	for n in get_nodes_in_group("enemies"):
+		if str(n.get("enemy_key")) == "cf_corridor_exec_01":
+			corr_d02 = n
+	var expected_d02_max: int = int(round(95.0 * 1.45)) # 138
+	var expected_d02_hp: int = int(round(float(expected_d02_max) * (50.0 / 95.0))) # 73
+	var evo_repeat: Array[String] = gs.world_state.evaluate_evolutions("gala_hall")
+	_check(corr_d02 != null and str(corr_d02.bio_grade) == "D-02" and bool(corr_d02.is_visual_placeholder) and str(corr_d02.reload_sensory_profile) == "keen" and int(corr_d02.max_hp) == expected_d02_max and int(corr_d02.hp) == expected_d02_hp and evo_repeat.is_empty(),
+		"R-39/C4-P06: cf_corridor_exec_01 evolves once to D-02 proto with preserved HP ratio (%d/%d, keen)" % [int(corr_d02.hp) if corr_d02 != null else -1, int(corr_d02.max_hp) if corr_d02 != null else -1])
+	# Save v4 and reload preserves D-02 evolution!
+	gs.save_game(lvl.player.global_position)
+	gs.reset_run()
+	gs.load_game()
+	var d02_after_load: Dictionary = gs.world_state.get_enemy("cf_corridor_exec_01")
+	_check(str(d02_after_load.get("grade", "")) == "D-02" and int(d02_after_load.get("hp", -1)) == expected_d02_hp,
+		"R-39/C4-P06: Save v4 round-trip preserves evolved D-02 grade & HP")
+
+	# --- C4-P08: Off-screen migration moves single entity without duplicating ---
+	gs.reset_run()
+	var mig_blocked_active: bool = gs.world_state.migrate_enemy_to_room("cf_gala_exec_03", "corridor", Vector2(200, 300), "gala_hall", "mig_01")
+	var mig_ok: bool = gs.world_state.migrate_enemy_to_room("cf_gala_exec_03", "corridor", Vector2(200, 300), "main_hall", "mig_01")
+	var mig_dup_event: bool = gs.world_state.migrate_enemy_to_room("cf_gala_exec_03", "gala_hall", Vector2(200, 300), "main_hall", "mig_01")
+	var count_e3: int = 0
+	for rid_m in RoomDatabase.ROOM_META.keys():
+		for r_m in gs.world_state.get_alive_enemies_for_room(str(rid_m)):
+			if str(r_m.get("id", "")) == "cf_gala_exec_03":
+				count_e3 += 1
+	_check(not mig_blocked_active and mig_ok and not mig_dup_event and count_e3 == 1 and str(gs.world_state.get_enemy("cf_gala_exec_03").get("room_id", "")) == "corridor",
+		"R-39/C4-P08: off-screen migration moves cf_gala_exec_03 uniquely (count=%d, room=corridor, idempotent)" % count_e3)
+
+	# --- C4-P09: Legacy v3 save migration & strict malformed v4 rejection BEFORE reset_run ---
+	var paths: Dictionary = gs.get_save_paths()
+	var pri: String = str(paths["primary"])
+	_cleanup_test_saves(gs)
+	var v3_save: Dictionary = {
+		"version": 3,
+		"room_id": "corridor",
+		"player_x": 237.5,
+		"player_y": 500.0,
+		"level": 2,
+		"exp": 5,
+		"exp_to_next": 8,
+		"hp": 310,
+		"max_hp": 445,
+		"battery": 75.0,
+		"max_battery": 100.0,
+		"base_attack": 25,
+		"bp": 88,
+		"play_time_seconds": 120.0,
+		"has_keycard": true,
+		"defeated_enemy_keys": {"gala_hall_e_0": true, "main_hall_boss": true},
+		"seen_dialogues": {"note_stranger": true},
+	}
+	var f_v3 := FileAccess.open(pri, FileAccess.WRITE)
+	f_v3.store_string(JSON.stringify(v3_save))
+	f_v3.close()
+	var v3_ok: bool = gs.load_game()
+	_check(v3_ok and gs.is_enemy_defeated("cf_gala_exec_01") and gs.is_enemy_defeated("cf_main_hall_alpha_01") and not gs.is_enemy_defeated("cf_gala_exec_02") and gs.has_story_flag("corridor_keycard_obtained") and gs.has_document("note_stranger"),
+		"R-39/C4-P09: v3 save migrates cleanly to v4 mapping legacy enemy IDs, keycard flag & documents")
+
+	gs.bp = 9876
+	var bad_v4_cases: Array[Dictionary] = [
+		{"label": "negative world_eligible_sec", "ws": {"world_eligible_sec": -5.0}},
+		{"label": "invalid enemy room_id", "ws": {"enemies": {"cf_gala_exec_01": {"id": "cf_gala_exec_01", "alive": true, "room_id": "void_room", "grade": "D-01", "hp": 50, "max_hp": 95}}}},
+		{"label": "invalid bio grade", "ws": {"enemies": {"cf_gala_exec_01": {"id": "cf_gala_exec_01", "alive": true, "room_id": "gala_hall", "grade": "OMEGA_99", "hp": 50, "max_hp": 95}}}},
+		{"label": "alive enemy with hp=0", "ws": {"enemies": {"cf_gala_exec_01": {"id": "cf_gala_exec_01", "alive": true, "room_id": "gala_hall", "grade": "D-01", "hp": 0, "max_hp": 95}}}},
+		{"label": "mismatched key/id", "ws": {"enemies": {"cf_gala_exec_01": {"id": "cf_gala_exec_99", "alive": true, "room_id": "gala_hall", "grade": "D-01", "hp": 50, "max_hp": 95}}}},
+	]
+	for bc in bad_v4_cases:
+		_cleanup_test_saves(gs)
+		var bad_p: Dictionary = v3_save.duplicate(true)
+		bad_p["version"] = 4
+		bad_p["world_state"] = bc["ws"]
+		var fb := FileAccess.open(pri, FileAccess.WRITE)
+		fb.store_string(JSON.stringify(bad_p))
+		fb.close()
+		var ok_b: bool = gs.load_game()
+		_check(not ok_b and gs.bp == 9876, "R-39/C4-P09: malformed v4 save (%s) rejected without wiping run" % str(bc["label"]))
+	_cleanup_test_saves(gs)
+
+	# --- C4-P13: Safe Room AI barrier keeps enemies & projectiles out and pauses Manna ---
+	gs.reset_run()
+	gs.seen_dialogues["intro_gala"] = true
+	lvl.load_room("gala_hall", "padrao", Vector2(-1, -1), true)
+	await process_frame
+	gs.is_dialogue_open = false
+	gs.is_menu_open = false
+	var sr: Rect2 = lvl.safe_room_rect
+	lvl.player.global_position = sr.get_center()
+	gs.in_safe_room = true
+	gs.infection = 25.0
+	var hp_before_sr: int = gs.hp
+	var sr_enemy: Node = null
+	for n in get_nodes_in_group("enemies"):
+		if n is Node2D and n.has_method("take_damage"):
+			sr_enemy = n
+			break
+	sr_enemy.global_position = sr.get_center() # force enemy inside safe room to test barrier
+	sr_enemy.state = sr_enemy.AIState.CHASE
+	sr_enemy._physics_process(0.05)
+	gs.tick_realtime(5.0, false)
+	# Also fire an enemy projectile from outside toward the Safe Room
+	lvl.enemy_projectiles.clear()
+	lvl._on_enemy_projectile_spawned(Vector2(sr.end.x + 25.0, sr.get_center().y), Vector2.LEFT, 25, "poison")
+	for _p in range(15):
+		lvl._process(0.05)
+	_check(not sr.has_point(sr_enemy.global_position) and int(sr_enemy.state) == int(sr_enemy.AIState.IDLE) and gs.hp == hp_before_sr and is_equal_approx(gs.infection, 25.0) and lvl.enemy_projectiles.is_empty(),
+		"R-39/C4-P13: Safe Room AI barrier ejects enemy to IDLE, dissipates projectiles, protects HP & pauses Manna")
 
 
 func _test_bc009_r23_multitouch_focus_and_canceled(gs: Node, lvl: Node) -> void:

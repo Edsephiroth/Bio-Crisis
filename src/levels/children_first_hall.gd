@@ -48,6 +48,7 @@ var emergency_time: float = 0.0
 var pending_victory_after_dialogue: bool = false
 var locked_target: EnemyBase = null
 var _room_generation: int = 0
+var _loaded_room_id: String = ""
 
 
 
@@ -81,10 +82,10 @@ func _ready() -> void:
 	EventBus.dialogue_finished.connect(_on_dialogue_finished)
 
 	if loaded_from_save and GameState.saved_player_pos.x >= 0.0:
-		load_room(GameState.current_room_id, "", GameState.saved_player_pos)
+		load_room(GameState.current_room_id, "", GameState.saved_player_pos, true)
 		EventBus.toast_message.emit("Jogo carregado com sucesso!", Color(0.4, 1.0, 0.72))
 	else:
-		load_room("gala_hall", "padrao")
+		load_room("gala_hall", "padrao", Vector2(-1.0, -1.0), true)
 
 
 func _arr_to_vec2(arr: Array, fallback: Vector2 = Vector2.ZERO) -> Vector2:
@@ -103,19 +104,26 @@ func _arr_to_rect2(arr: Array) -> Rect2:
 	return Rect2()
 
 
-func load_room(room_id: String, spawn_name: String = "padrao", custom_world_pos: Vector2 = Vector2(-1.0, -1.0)) -> void:
+func load_room(room_id: String, spawn_name: String = "padrao", custom_world_pos: Vector2 = Vector2(-1.0, -1.0), skip_snapshot: bool = false) -> void:
 	if not RoomDatabase.has_room(room_id):
 		push_error("ChildrenFirstHall.load_room: unknown room_id '%s'" % room_id)
 		return
 	var next_room: Dictionary = RoomDatabase.get_room(room_id)
 	if next_room.is_empty():
 		return
+	# Bloco 2: snapshot live enemies of the room we are leaving BEFORE freeing nodes,
+	# then evaluate off-screen biological evolutions (never inside the room Elisabeth was in).
+	if not skip_snapshot and _loaded_room_id != "":
+		GameState.world_state.snapshot_live_enemies_in_tree(get_tree(), _loaded_room_id)
+		if _loaded_room_id != room_id:
+			GameState.world_state.evaluate_evolutions(_loaded_room_id)
 	_room_generation += 1
 	pending_burst_shots.clear()
 	impact_effects.clear()
 	if player != null and is_instance_valid(player):
 		player.cancel_pending_actions("room_change")
 	current_room = next_room
+	_loaded_room_id = room_id
 	GameState.current_room_id = room_id
 
 	var sz_arr: Array = current_room.get("tamanho_logico", [768, 753]) as Array
@@ -132,15 +140,17 @@ func load_room(room_id: String, spawn_name: String = "padrao", custom_world_pos:
 	canvas_modulate.color = current_room.get("ambient_color", Color(0.90, 0.90, 0.95, 1.0)) as Color
 	emergency_light.visible = false
 
-	# Safe room zone (Gala Hall only)
+	# Safe room zone (Gala Hall only) + sync AI boundary rect (C4-P13)
 	var zs_raw: Variant = current_room.get("zona_segura", null)
 	if zs_raw is Array and (zs_raw as Array).size() >= 4:
 		safe_room_rect = _arr_to_rect2(zs_raw as Array)
+		GameState.active_safe_room_rect = safe_room_rect
 		safe_light.visible = true
 		safe_light.position = safe_room_rect.get_center()
 		safe_light.energy = 0.25
 	else:
 		safe_room_rect = Rect2()
+		GameState.active_safe_room_rect = Rect2()
 		safe_light.visible = false
 		GameState.in_safe_room = false
 
@@ -466,6 +476,16 @@ func _bake_navigation_mesh() -> void:
 					pvec.append(_arr_to_vec2(pt_v as Array))
 				source_data.add_obstruction_outline(pvec)
 
+	# C4-P13: Keep enemies from pathing into an active Safe Room zone
+	if safe_room_rect.has_area():
+		var sr_guard: Rect2 = safe_room_rect.grow(8.0)
+		source_data.add_obstruction_outline(PackedVector2Array([
+			Vector2(sr_guard.position.x, sr_guard.position.y),
+			Vector2(sr_guard.end.x, sr_guard.position.y),
+			Vector2(sr_guard.end.x, sr_guard.end.y),
+			Vector2(sr_guard.position.x, sr_guard.end.y),
+		]))
+
 	NavigationServer2D.bake_from_source_geometry_data(nav_poly, source_data)
 	nav_region.navigation_polygon = nav_poly
 
@@ -477,41 +497,66 @@ func _trigger_dialogue_by_id(dialogue_id: String) -> void:
 
 
 func _spawn_room_enemies(room_id: String) -> void:
-	var enemies_arr: Array = current_room.get("inimigos", []) as Array
-	for idx in range(enemies_arr.size()):
-		var epos: Vector2 = _arr_to_vec2(enemies_arr[idx] as Array)
-		var key: String = "%s_e_%d" % [room_id, idx]
-		if not GameState.defeated_enemy_keys.has(key):
-			_spawn_enemy(epos, false, idx, key)
+	GameState.world_state.seed_room_from_data(room_id, current_room)
+	var alive_recs: Array[Dictionary] = GameState.world_state.get_alive_enemies_for_room(room_id)
+	for rec in alive_recs:
+		var eid: String = str(rec.get("id", ""))
+		if eid == "" or GameState.is_enemy_defeated(eid):
+			continue
+		_spawn_enemy_from_record(rec)
 
-	var boss_raw: Variant = current_room.get("chefe", null)
-	if boss_raw is Dictionary:
-		var bkey: String = "%s_boss" % room_id
-		if not GameState.defeated_enemy_keys.has(bkey):
-			var bpos: Vector2 = _arr_to_vec2((boss_raw as Dictionary).get("pos", [240.0, 172.0]) as Array)
-			_spawn_enemy(bpos, true, enemies_arr.size(), bkey)
+
+func _spawn_enemy_from_record(rec: Dictionary) -> void:
+	var enemy: EnemyBase = ENEMY_SCENE.instantiate() as EnemyBase
+	var pos := Vector2(float(rec.get("pos_x", 0.0)), float(rec.get("pos_y", 0.0)))
+	if _is_point_blocked_by_mask(pos) or (safe_room_rect.has_area() and safe_room_rect.grow(10.0).has_point(pos)):
+		pos = Vector2(float(rec.get("spawn_x", pos.x)), float(rec.get("spawn_y", pos.y)))
+	enemy.global_position = pos
+	enemy.enemy_key = str(rec.get("id", ""))
+	enemy.bio_grade = str(rec.get("grade", "D-01"))
+	enemy.is_visual_placeholder = bool(rec.get("is_visual_placeholder", false))
+	enemy.is_boss = bool(rec.get("is_boss", false))
+	enemy.enemy_name = str(rec.get("display_name", "Executiva Deformada"))
+	enemy.max_hp = maxi(1, int(rec.get("max_hp", 95)))
+	enemy.restored_hp = clampi(int(rec.get("hp", enemy.max_hp)), 1, enemy.max_hp)
+	enemy.move_speed = float(rec.get("move_speed", 76.0))
+	enemy.attack_damage = int(rec.get("attack_damage", 38))
+	enemy.detection_range = float(rec.get("detection_range", 360.0))
+	enemy.exp_reward = int(rec.get("exp_reward", 4))
+	enemy.bp_reward = int(rec.get("bp_reward", 18))
+	enemy.reload_sensory_profile = str(rec.get("sensory_profile", "standard"))
+	enemy.can_spit = bool(rec.get("can_spit", false))
+	if enemy.is_boss:
+		enemy.bestiary_id = "alpha_mutant"
+		enemy.scale = Vector2(1.42, 1.42)
+	else:
+		enemy.bestiary_id = str(rec.get("archetype_id", "deformed_common"))
+	entities_root.add_child(enemy)
 
 
 func _spawn_enemy(pos: Vector2, is_alpha: bool, idx: int, key: String) -> void:
-	var enemy: EnemyBase = ENEMY_SCENE.instantiate() as EnemyBase
-	enemy.global_position = pos
-	enemy.enemy_key = key
-	if is_alpha:
-		enemy.is_boss = true
-		enemy.bestiary_id = "alpha_mutant"
-		enemy.enemy_name = "MUTANTE ALFA (ORGANISMUS PRIMUS)"
-		enemy.max_hp = 520
-		enemy.move_speed = 86.0
-		enemy.attack_damage = 58
-		enemy.detection_range = 700.0
-		enemy.exp_reward = 25
-		enemy.bp_reward = 120
-		enemy.scale = Vector2(1.42, 1.42)
-	else:
-		enemy.enemy_name = "Executiva Deformada #%d" % (idx + 1)
-		enemy.max_hp = 95 + (idx % 2) * 20
-		enemy.move_speed = 74.0 + float(idx % 3) * 6.0
-	entities_root.add_child(enemy)
+	var rec: Dictionary = {
+		"id": key,
+		"is_boss": is_alpha,
+		"grade": "ALFA" if is_alpha else "D-01",
+		"archetype_id": "alpha_mutant" if is_alpha else "executiva_d01",
+		"display_name": "MUTANTE ALFA (ORGANISMUS PRIMUS)" if is_alpha else ("Executiva Deformada #%d" % (idx + 1)),
+		"max_hp": 520 if is_alpha else (95 + (idx % 2) * 20),
+		"hp": 520 if is_alpha else (95 + (idx % 2) * 20),
+		"pos_x": pos.x,
+		"pos_y": pos.y,
+		"spawn_x": pos.x,
+		"spawn_y": pos.y,
+		"move_speed": 86.0 if is_alpha else (74.0 + float(idx % 3) * 6.0),
+		"attack_damage": 58 if is_alpha else 38,
+		"detection_range": 700.0 if is_alpha else 360.0,
+		"exp_reward": 25 if is_alpha else 4,
+		"bp_reward": 120 if is_alpha else 18,
+		"sensory_profile": "none" if is_alpha else "standard",
+		"can_spit": is_alpha,
+		"is_visual_placeholder": false,
+	}
+	_spawn_enemy_from_record(rec)
 
 
 func _spawn_room_hazards(room_id: String) -> void:
@@ -656,10 +701,14 @@ func _process(delta: float) -> void:
 			var ppos: Vector2 = (pr["pos"] as Vector2) + (pr["vel"] as Vector2) * delta
 			pr["pos"] = ppos
 			var hit_wall: bool = _is_point_blocked_by_mask(ppos)
-			if hit_wall or float(pr["ttl"]) <= 0.0:
+			var hit_safe_room: bool = safe_room_rect.has_area() and safe_room_rect.has_point(ppos)
+			if hit_wall or hit_safe_room or float(pr["ttl"]) <= 0.0:
 				enemy_projectiles.remove_at(i)
 				continue
 			if ppos.distance_to(player.global_position + Vector2(0, -18)) <= 20.0:
+				if GameState.in_safe_room:
+					enemy_projectiles.remove_at(i)
+					continue
 				if not player.is_invulnerable():
 					GameState.apply_damage(int(pr["damage"]), player.global_position)
 					var proj_inoc: float = GameState.get_balance("manna", "hit_inoculation_projectile", 10.0)
@@ -805,12 +854,14 @@ func trigger_interact() -> void:
 			return
 		elif kind == "dialogue":
 			GameState.collected_pickups[pid] = true
+			GameState.unlock_document(str(data.get("dialogue_id", pid)))
 			active_pickups.erase(data)
 			AudioManager.play_sfx("atb_ready", -4.0, 0.02)
 			_trigger_dialogue_by_id(str(data.get("dialogue_id", "")))
 		elif kind == "keycard":
 			GameState.collected_pickups[pid] = true
 			GameState.has_keycard = true
+			GameState.set_story_flag("corridor_keycard_obtained")
 			active_pickups.erase(data)
 			AudioManager.play_sfx("level_up", -2.5, 0.0)
 			player.play_action_anim("collect", 1.65)
@@ -866,7 +917,7 @@ func trigger_interact() -> void:
 			AudioManager.play_sfx("player_hurt", -6.0, 0.1)
 			EventBus.toast_message.emit("Portas de evacuação seladas pelo sistema de contenção!", Color(1.0, 0.45, 0.35))
 			return
-		if GameState.current_room_id == "main_hall" and not GameState.defeated_enemy_keys.has("main_hall_boss"):
+		if GameState.current_room_id == "main_hall" and not GameState.is_enemy_defeated("cf_main_hall_alpha_01"):
 			AudioManager.play_sfx("player_hurt", -6.0, 0.1)
 			EventBus.toast_message.emit("LOCKDOWN ATIVO! Derrote o Mutante Alfa para destrancar a saída!", Color(1.0, 0.35, 0.35))
 			return
@@ -2019,7 +2070,7 @@ func _check_room_cleared() -> void:
 		GameState.battery_overheat_timer = 0.0
 		EventBus.toast_message.emit("Área limpa! +15 Créditos e +25% Bateria recuperada.", Color(0.35, 1.0, 0.72))
 		EventBus.player_stats_changed.emit()
-		if GameState.current_room_id == "main_hall" and GameState.defeated_enemy_keys.has("main_hall_boss") and not pending_victory_after_dialogue and not GameState.is_victory:
+		if GameState.current_room_id == "main_hall" and GameState.is_enemy_defeated("cf_main_hall_alpha_01") and not pending_victory_after_dialogue and not GameState.is_victory:
 			pending_victory_after_dialogue = true
 			call_deferred("_trigger_dialogue_by_id", "prologue_victory")
 

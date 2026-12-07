@@ -32,18 +32,51 @@
   ]
  },
  "inimigos": [
-  [
-   130.0,
-   325.0
-  ],
-  [
-   645.0,
-   325.0
-  ],
-  [
-   625.0,
-   575.0
-  ]
+  {
+   "id": "cf_gala_exec_01",
+   "legacy_id": "gala_hall_e_0",
+   "pos": [
+    130.0,
+    325.0
+   ],
+   "archetype_id": "executiva_d01",
+   "grade": "D-01",
+   "display_name": "Executiva Deformada #1",
+   "max_hp": 95,
+   "move_speed": 74.0,
+   "sensory_profile": "standard",
+   "evolution_eligible": true
+  },
+  {
+   "id": "cf_gala_exec_02",
+   "legacy_id": "gala_hall_e_1",
+   "pos": [
+    645.0,
+    325.0
+   ],
+   "archetype_id": "executiva_d01",
+   "grade": "D-01",
+   "display_name": "Executiva Deformada #2",
+   "max_hp": 115,
+   "move_speed": 80.0,
+   "sensory_profile": "standard",
+   "evolution_eligible": false
+  },
+  {
+   "id": "cf_gala_exec_03",
+   "legacy_id": "gala_hall_e_2",
+   "pos": [
+    625.0,
+    575.0
+   ],
+   "archetype_id": "executiva_d01",
+   "grade": "D-01",
+   "display_name": "Executiva Deformada #3",
+   "max_hp": 95,
+   "move_speed": 86.0,
+   "sensory_profile": "standard",
+   "evolution_eligible": false
+  }
  ],
  "portas": [
   {

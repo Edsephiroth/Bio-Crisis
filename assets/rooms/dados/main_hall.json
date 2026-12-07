@@ -28,14 +28,36 @@
   ]
  },
  "inimigos": [
-  [
-   100.1,
-   260.2
-  ],
-  [
-   382.9,
-   260.2
-  ]
+  {
+   "id": "cf_main_hall_exec_01",
+   "legacy_id": "main_hall_e_0",
+   "pos": [
+    100.1,
+    260.2
+   ],
+   "archetype_id": "executiva_d01",
+   "grade": "D-01",
+   "display_name": "Executiva Deformada #1",
+   "max_hp": 95,
+   "move_speed": 74.0,
+   "sensory_profile": "standard",
+   "evolution_eligible": false
+  },
+  {
+   "id": "cf_main_hall_exec_02",
+   "legacy_id": "main_hall_e_1",
+   "pos": [
+    382.9,
+    260.2
+   ],
+   "archetype_id": "executiva_d01",
+   "grade": "D-01",
+   "display_name": "Executiva Deformada #2",
+   "max_hp": 115,
+   "move_speed": 80.0,
+   "sensory_profile": "standard",
+   "evolution_eligible": false
+  }
  ],
  "portas": [
   {
@@ -406,6 +428,17 @@
   }
  },
  "chefe": {
+  "id": "cf_main_hall_alpha_01",
+  "legacy_id": "main_hall_boss",
+  "archetype_id": "alpha_mutant",
+  "grade": "ALFA",
+  "display_name": "MUTANTE ALFA (ORGANISMUS PRIMUS)",
+  "max_hp": 520,
+  "move_speed": 86.0,
+  "attack_damage": 58,
+  "detection_range": 700.0,
+  "exp_reward": 25,
+  "bp_reward": 120,
   "pos": [
    240.3,
    172.6

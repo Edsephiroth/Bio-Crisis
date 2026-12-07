@@ -85,6 +85,7 @@ var _poison_accum: float = 0.0
 var selected_boss_part: String = "body" # "arms", "body", "core"
 
 var in_safe_room: bool = false
+var active_safe_room_rect: Rect2 = Rect2()
 var is_menu_open: bool = false
 var is_dialogue_open: bool = false
 var is_game_over: bool = false
@@ -100,6 +101,7 @@ var collected_pickups: Dictionary = {}
 var defeated_enemy_keys: Dictionary = {}
 var triggered_hazards: Dictionary = {}
 var seen_dialogues: Dictionary = {}
+var world_state: WorldState = WorldState.new()
 
 var virtual_move_vector: Vector2 = Vector2.ZERO
 
@@ -271,6 +273,7 @@ func reset_run() -> void:
 	_poison_accum = 0.0
 	selected_boss_part = "body"
 	in_safe_room = false
+	active_safe_room_rect = Rect2()
 	is_menu_open = false
 	is_dialogue_open = false
 	is_game_over = false
@@ -285,8 +288,50 @@ func reset_run() -> void:
 	defeated_enemy_keys = {}
 	triggered_hazards = {}
 	seen_dialogues = {}
+	world_state.reset()
 	virtual_move_vector = Vector2.ZERO
 	EventBus.player_stats_changed.emit()
+
+
+func mark_enemy_defeated(entity_id: String) -> bool:
+	var cid: String = WorldState.resolve_canonical_id(entity_id)
+	var first_grant: bool = world_state.mark_enemy_defeated(cid)
+	if cid != "":
+		defeated_enemy_keys[cid] = true
+	if entity_id != "" and entity_id != cid:
+		defeated_enemy_keys[entity_id] = true
+	var leg: String = WorldState.get_legacy_alias_for(cid)
+	if leg != "":
+		defeated_enemy_keys[leg] = true
+	return first_grant
+
+
+func is_enemy_defeated(entity_id: String) -> bool:
+	if entity_id == "":
+		return false
+	var cid: String = WorldState.resolve_canonical_id(entity_id)
+	if world_state.is_enemy_defeated(cid):
+		return true
+	if bool(defeated_enemy_keys.get(entity_id, false)) or bool(defeated_enemy_keys.get(cid, false)):
+		return true
+	var leg: String = WorldState.get_legacy_alias_for(cid)
+	return leg != "" and bool(defeated_enemy_keys.get(leg, false))
+
+
+func set_story_flag(flag_id: String) -> bool:
+	return world_state.set_story_flag(flag_id)
+
+
+func has_story_flag(flag_id: String) -> bool:
+	return world_state.has_story_flag(flag_id)
+
+
+func unlock_document(doc_id: String) -> bool:
+	return world_state.unlock_document(doc_id)
+
+
+func has_document(doc_id: String) -> bool:
+	return world_state.has_document(doc_id)
 
 
 
@@ -1083,6 +1128,10 @@ func tick_realtime(delta: float, is_player_moving_fast: bool = false) -> void:
 	if is_world_paused():
 		return
 
+	# Complementary world clock (Ed #4 & C4-P07): freezes in menus, dialogues, cutscenes, and Safe Rooms
+	if not in_safe_room:
+		world_state.tick_eligible_clock(delta, current_room_id)
+
 	var changed: bool = false
 	var immediate_sync: bool = false
 
@@ -1371,6 +1420,9 @@ func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
 			"description": a.description,
 		})
 
+	if is_inside_tree():
+		world_state.snapshot_live_enemies_in_tree(get_tree(), current_room_id)
+
 	var room_data: Dictionary = RoomDatabase.get_room(current_room_id)
 	var payload: Dictionary = {
 		"version": SAVE_CURRENT_VERSION,
@@ -1398,6 +1450,10 @@ func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
 		"super_tools": super_tools,
 		"cryo_pulse_level": cryo_pulse_level,
 		"infection": infection,
+		"infection_pause_timer": infection_pause_timer,
+		"veggie_slow_timer": veggie_slow_timer,
+		"battery_heat": battery_heat,
+		"battery_overheat_timer": battery_overheat_timer,
 		"ammo_by_caliber": ammo_by_caliber,
 		"ammo_by_type": ammo_by_type,
 		"weapons": serialized_weapons,
@@ -1412,6 +1468,7 @@ func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
 		"seen_dialogues": seen_dialogues,
 		"bestiary_kills": bestiary_kills,
 		"weapon_familiarity": weapon_familiarity,
+		"world_state": world_state.serialize(),
 	}
 
 	var res: Dictionary = SaveService.write_atomic(
@@ -1465,6 +1522,10 @@ func load_game() -> bool:
 	super_tools = int(data.get("super_tools", 1))
 	cryo_pulse_level = maxi(1, int(data.get("cryo_pulse_level", 1)))
 	infection = clampf(float(data.get("infection", 0.0)), 0.0, 99.0)
+	infection_pause_timer = maxf(0.0, float(data.get("infection_pause_timer", 0.0)))
+	veggie_slow_timer = maxf(0.0, float(data.get("veggie_slow_timer", 0.0)))
+	battery_heat = clampf(float(data.get("battery_heat", 0.0)), 0.0, 100.0)
+	battery_overheat_timer = maxf(0.0, float(data.get("battery_overheat_timer", 0.0)))
 
 	if data.get("ammo_by_type") is Dictionary:
 		var saved_types: Dictionary = data["ammo_by_type"] as Dictionary
@@ -1562,6 +1623,21 @@ func load_game() -> bool:
 		bestiary_kills = (data["bestiary_kills"] as Dictionary).duplicate()
 	if data.get("weapon_familiarity") is Dictionary:
 		weapon_familiarity = (data["weapon_familiarity"] as Dictionary).duplicate()
+	if data.get("world_state") is Dictionary:
+		world_state.deserialize(data["world_state"] as Dictionary, RoomDatabase.ROOM_META)
+		for eid_v in world_state.enemies.keys():
+			var rec: Dictionary = world_state.enemies[eid_v] as Dictionary
+			if not bool(rec.get("alive", true)):
+				var cid: String = str(eid_v)
+				defeated_enemy_keys[cid] = true
+				var leg: String = WorldState.get_legacy_alias_for(cid)
+				if leg != "":
+					defeated_enemy_keys[leg] = true
+	else:
+		# Fallback if a legacy payload bypassed migration
+		for dk_v in defeated_enemy_keys.keys():
+			if bool(defeated_enemy_keys[dk_v]):
+				world_state.mark_enemy_defeated(str(dk_v))
 
 	EventBus.player_stats_changed.emit()
 	return true

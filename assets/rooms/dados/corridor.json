@@ -32,18 +32,51 @@
   ]
  },
  "inimigos": [
-  [
-   110.0,
-   215.0
-  ],
-  [
-   280.0,
-   320.0
-  ],
-  [
-   395.0,
-   450.0
-  ]
+  {
+   "id": "cf_corridor_exec_01",
+   "legacy_id": "corridor_e_0",
+   "pos": [
+    110.0,
+    215.0
+   ],
+   "archetype_id": "executiva_d01",
+   "grade": "D-01",
+   "display_name": "Executiva Deformada #1",
+   "max_hp": 95,
+   "move_speed": 74.0,
+   "sensory_profile": "standard",
+   "evolution_eligible": true
+  },
+  {
+   "id": "cf_corridor_exec_02",
+   "legacy_id": "corridor_e_1",
+   "pos": [
+    280.0,
+    320.0
+   ],
+   "archetype_id": "executiva_d01",
+   "grade": "D-01",
+   "display_name": "Executiva Deformada #2",
+   "max_hp": 115,
+   "move_speed": 80.0,
+   "sensory_profile": "standard",
+   "evolution_eligible": false
+  },
+  {
+   "id": "cf_corridor_exec_03",
+   "legacy_id": "corridor_e_2",
+   "pos": [
+    395.0,
+    450.0
+   ],
+   "archetype_id": "executiva_d01",
+   "grade": "D-01",
+   "display_name": "Executiva Deformada #3",
+   "max_hp": 95,
+   "move_speed": 86.0,
+   "sensory_profile": "standard",
+   "evolution_eligible": false
+  }
  ],
  "portas": [
   {

@@ -23,6 +23,9 @@ enum AIState { IDLE, CHASE, WINDUP, SPIT_WINDUP, SHOCKWAVE_WINDUP, RELOAD_PERCEI
 @onready var nav_agent: NavigationAgent2D = $NavigationAgent2D
 
 var hp: int = 95
+var restored_hp: int = -1
+var bio_grade: String = "D-01"
+var is_visual_placeholder: bool = false
 var boss_phase: int = 1
 var arms_hp: int = 160
 var arms_broken: bool = false
@@ -65,7 +68,7 @@ var death_fade_timer: float = 0.0
 func _ready() -> void:
 	motion_mode = CharacterBody2D.MOTION_MODE_FLOATING
 	wall_min_slide_angle = 0.0
-	hp = max_hp
+	hp = clampi(restored_hp, 1, max_hp) if restored_hp > 0 else max_hp
 	add_to_group("enemies")
 	EventBus.tactical_mode_changed.connect(_on_tactical_changed)
 	if not is_boss:
@@ -264,6 +267,8 @@ func _process(delta: float) -> void:
 		sprite.modulate = Color(0.7, 1.25, 0.55, 1.0)
 	elif is_boss and boss_phase == 2:
 		sprite.modulate = Color(1.25, 0.8, 0.95, 1.0)
+	elif is_visual_placeholder:
+		sprite.modulate = Color(1.08, 0.88, 1.16, 1.0)
 	else:
 		sprite.modulate = Color.WHITE
 
@@ -273,6 +278,27 @@ func _process(delta: float) -> void:
 		is_in_tactical_range = dist <= GameState.get_current_range_px()
 	if is_locked_target or scanned_marked or hp < max_hp or state != AIState.IDLE:
 		queue_redraw()
+
+
+func _clamp_outside_safe_room(sr: Rect2) -> void:
+	if not sr.has_area():
+		return
+	var guard: Rect2 = sr.grow(10.0)
+	if not guard.has_point(global_position):
+		return
+	var d_left: float = absf(global_position.x - guard.position.x)
+	var d_right: float = absf(guard.end.x - global_position.x)
+	var d_top: float = absf(global_position.y - guard.position.y)
+	var d_bot: float = absf(guard.end.y - global_position.y)
+	var m: float = minf(minf(d_left, d_right), minf(d_top, d_bot))
+	if m == d_right:
+		global_position.x = guard.end.x + 1.0
+	elif m == d_top:
+		global_position.y = guard.position.y - 1.0
+	elif m == d_left:
+		global_position.x = guard.position.x - 1.0
+	else:
+		global_position.y = guard.end.y + 1.0
 
 
 func _physics_process(delta: float) -> void:
@@ -287,10 +313,24 @@ func _physics_process(delta: float) -> void:
 		velocity = knockback_vel
 		move_and_slide()
 		knockback_vel = knockback_vel.move_toward(Vector2.ZERO, 760.0 * delta)
+		if GameState.active_safe_room_rect.has_area():
+			_clamp_outside_safe_room(GameState.active_safe_room_rect)
 
 	var player: ElisabethPlayer = _get_player()
 	if player == null:
 		return
+
+	# C4-P13: Safe Room AI barrier — enemies cannot invade a Safe Room or attack Elisabeth while she is inside it.
+	if GameState.active_safe_room_rect.has_area():
+		_clamp_outside_safe_room(GameState.active_safe_room_rect)
+		if GameState.in_safe_room:
+			if state != AIState.SHOCK and state != AIState.COOLDOWN:
+				state = AIState.IDLE
+				velocity = Vector2.ZERO
+				if atlas != null:
+					anim_elapsed += delta
+					_play_atlas_action("idle", dir8, anim_elapsed, 1.0)
+				return
 
 	var to_player: Vector2 = player.global_position - global_position
 	var dist: float = GameState.get_perspective_distance(global_position, player.global_position, player.y_scale_movimento)
@@ -363,6 +403,8 @@ func _physics_process(delta: float) -> void:
 				var slow_mult: float = 0.52 if frost_timer > 0.0 else 1.0
 				velocity = Vector2(dir.x, dir.y * player.y_scale_movimento) * spd * slow_mult
 				move_and_slide()
+				if GameState.active_safe_room_rect.has_area():
+					_clamp_outside_safe_room(GameState.active_safe_room_rect)
 
 				if atlas != null:
 					dir8 = _vec_to_dir8(dir)
@@ -419,6 +461,8 @@ func _physics_process(delta: float) -> void:
 			var slow_m: float = 0.52 if frost_timer > 0.0 else 1.0
 			velocity = Vector2(lunge_dir.x, lunge_dir.y * player.y_scale_movimento) * move_speed * lunge_mult * slow_m
 			move_and_slide()
+			if GameState.active_safe_room_rect.has_area():
+				_clamp_outside_safe_room(GameState.active_safe_room_rect)
 			if atlas != null:
 				anim_elapsed += delta
 				if _has_reload_faro_anims():
@@ -627,14 +671,15 @@ func take_damage(amount: int, is_crit: bool = false, hit_part: String = "body", 
 	queue_redraw()
 
 	if hp <= 0:
-		if enemy_key != "":
-			GameState.defeated_enemy_keys[enemy_key] = true
-		GameState.register_bestiary_kill(bestiary_id)
+		var first_reward: bool = GameState.mark_enemy_defeated(enemy_key) if enemy_key != "" else true
+		if first_reward:
+			GameState.register_bestiary_kill(bestiary_id)
 		remove_from_group("enemies")
 		collision_layer = 0
 		collision_mask = 0
-		EventBus.enemy_defeated.emit(enemy_name, exp_reward, bp_reward, global_position)
-		GameState.award_exp_and_bp(exp_reward, bp_reward, global_position)
+		EventBus.enemy_defeated.emit(enemy_name, exp_reward if first_reward else 0, bp_reward if first_reward else 0, global_position)
+		if first_reward:
+			GameState.award_exp_and_bp(exp_reward, bp_reward, global_position)
 		if atlas != null:
 			state = AIState.DYING
 			anim_elapsed = 0.0

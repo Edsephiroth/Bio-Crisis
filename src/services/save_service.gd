@@ -5,7 +5,7 @@ extends RefCounted
 ## Callers assemble the state dictionary, pass a path_set, and react to the returned status.
 
 const MIN_VERSION: int = 2
-const CURRENT_VERSION: int = 3
+const CURRENT_VERSION: int = 4
 
 
 static func make_path_set(base_path: String) -> Dictionary:
@@ -77,6 +77,42 @@ static func migrate_v2_to_v3(d: Dictionary) -> Dictionary:
 		out["battery"] = out["pe"]
 	if not out.has("battery_cells") and out.has("pe_lights"):
 		out["battery_cells"] = out["pe_lights"]
+	out["version"] = 3
+	return out
+
+
+## Explicit v3 -> v4 migration: maps legacy positional enemy keys (gala_hall_e_0, main_hall_boss, etc.)
+## into stable WorldState IDs without losing defeated enemies, pickups, dialogues, or hazards (C4-P09).
+static func migrate_v3_to_v4(d: Dictionary) -> Dictionary:
+	var out: Dictionary = d.duplicate(true)
+	if not out.has("world_state") or not (out["world_state"] is Dictionary):
+		var migrated_enemies: Dictionary = {}
+		if out.get("defeated_enemy_keys") is Dictionary:
+			var old_def: Dictionary = out["defeated_enemy_keys"] as Dictionary
+			for old_k_v in old_def.keys():
+				if not bool(old_def[old_k_v]):
+					continue
+				var old_k: String = str(old_k_v)
+				if WorldState.LEGACY_ENEMY_ID_MAP.has(old_k):
+					var cid: String = str(WorldState.LEGACY_ENEMY_ID_MAP[old_k])
+					migrated_enemies[cid] = {
+						"id": cid,
+						"alive": false,
+						"hp": 0,
+						"reward_granted": true,
+					}
+		var flags: Dictionary = {}
+		if bool(out.get("has_keycard", false)):
+			flags["corridor_keycard_obtained"] = true
+		var docs: Dictionary = {}
+		if out.get("seen_dialogues") is Dictionary and bool((out["seen_dialogues"] as Dictionary).get("note_stranger", false)):
+			docs["note_stranger"] = true
+		out["world_state"] = {
+			"world_eligible_sec": 0.0,
+			"story_flags": flags,
+			"unlocked_documents": docs,
+			"enemies": migrated_enemies,
+		}
 	out["version"] = CURRENT_VERSION
 	return out
 
@@ -87,18 +123,26 @@ static func validate(raw: Dictionary, valid_rooms: Dictionary, known_weapons: Di
 	var ver: int = int(raw["version"])
 	if ver < MIN_VERSION or ver > CURRENT_VERSION:
 		return {}
-	var d: Dictionary = migrate_v2_to_v3(raw) if ver == 2 else raw
+	var d: Dictionary = raw
+	if ver == 2:
+		d = migrate_v2_to_v3(d)
+		ver = 3
+	if ver == 3:
+		d = migrate_v3_to_v4(d)
 
-	# Core non-negative numeric fields
+	# Core non-negative numeric fields (including Manna/Cryo timers in v4)
 	var req_non_neg: Array[String] = [
 		"exp", "bp", "play_time_seconds", "medkits", "battery_cells",
 		"veggie_extracts", "purge_cartridges", "tools", "super_tools", "infection",
+		"infection_pause_timer", "veggie_slow_timer", "battery_heat", "battery_overheat_timer",
 	]
 	for k in req_non_neg:
 		if d.has(k):
 			if not _is_finite_num(d[k]) or float(d[k]) < 0.0:
 				return {}
 	if float(d.get("infection", 0.0)) > 100.0:
+		return {}
+	if float(d.get("battery_heat", 0.0)) > 100.0:
 		return {}
 
 	var req_pos: Array[String] = ["level", "exp_to_next", "max_hp", "hp", "max_battery", "base_attack", "cryo_pulse_level"]
@@ -194,6 +238,8 @@ static func validate(raw: Dictionary, valid_rooms: Dictionary, known_weapons: Di
 						return {}
 
 	if d.has("triggered_hazards") and not (d["triggered_hazards"] is Dictionary):
+		return {}
+	if d.has("world_state") and not WorldState.validate_serialized(d["world_state"], valid_rooms):
 		return {}
 
 	return d
