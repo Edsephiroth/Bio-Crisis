@@ -113,7 +113,7 @@ unique_name_in_owner = true
 custom_minimum_size = Vector2(102, 32)
 layout_mode = 2
 theme_override_font_sizes/font_size = 11
-text = "STATUS / TUNE"
+text = "STATUS / BANCADA"
 
 [node name="TabExtras" type="Button" parent="RootVBox/TopHeader/TabsHBox"]
 unique_name_in_owner = true

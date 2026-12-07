@@ -104,12 +104,18 @@ func _arr_to_rect2(arr: Array) -> Rect2:
 
 
 func load_room(room_id: String, spawn_name: String = "padrao", custom_world_pos: Vector2 = Vector2(-1.0, -1.0)) -> void:
+	if not RoomDatabase.has_room(room_id):
+		push_error("ChildrenFirstHall.load_room: unknown room_id '%s'" % room_id)
+		return
+	var next_room: Dictionary = RoomDatabase.get_room(room_id)
+	if next_room.is_empty():
+		return
 	_room_generation += 1
 	pending_burst_shots.clear()
 	impact_effects.clear()
 	if player != null and is_instance_valid(player):
 		player.cancel_pending_actions("room_change")
-	current_room = RoomDatabase.get_room(room_id)
+	current_room = next_room
 	GameState.current_room_id = room_id
 
 	var sz_arr: Array = current_room.get("tamanho_logico", [768, 753]) as Array
@@ -1067,11 +1073,13 @@ func shoot_hazard(hz: Dictionary, _from_anim: bool = false, flinch_shot: bool = 
 		var ammo_col_h: Color = ammo_info_h.get("color", Color(1.0, 0.92, 0.55, 1.0)) as Color
 		_spawn_miss_impact(shot_dir, hpos, maxf(max_r * 1.45, hdist + 90.0), ammo_col_h, flinch_shot)
 		GameState.record_weapon_fire(weapon)
+		GameState.focus_charge = 25.0 if weapon.perks.has("quickdraw") else 10.0
 		GameState.start_weapon_cooldown(weapon)
 		return
 
 	# Consume 1 bullet and resolve physical interception along the line to the hazard
 	GameState.consume_mag_ammo(1)
+	GameState.focus_charge = 25.0 if weapon.perks.has("quickdraw") else 10.0
 	GameState.start_weapon_cooldown(weapon)
 	AudioManager.play_weapon_sfx(weapon.id, false)
 
@@ -1096,7 +1104,9 @@ func shoot_hazard(hz: Dictionary, _from_anim: bool = false, flinch_shot: bool = 
 			can_pierce_h, pierce_extra_h, p_first, p_step, p_min, body_r, hz_r, null
 		)
 		if not line_hits.is_empty():
-			var base_h_dmg: float = float(GameState.get_total_attack()) * float(ammo_info_ok.get("dmg_mult", 1.0)) * CombatResolver.compute_pe2_attenuation(hdist, max_r)
+			var flinch_mult_h: float = GameState.get_balance("flinch_shot", "dmg_mult", 0.70) if flinch_shot else 1.0
+			var heat_mult_h: float = 1.22 if weapon.perks.has("heat") else 1.0
+			var raw_weapon_base: float = float(GameState.get_total_attack()) * 1.45 * float(ammo_info_ok.get("dmg_mult", 1.0)) * heat_mult_h * flinch_mult_h
 			var farthest_h_pos: Vector2 = hpos
 			for lh in line_hits:
 				var h_idx: int = int(lh["hit_index"])
@@ -1105,9 +1115,14 @@ func shoot_hazard(hz: Dictionary, _from_anim: bool = false, flinch_shot: bool = 
 				if str(lh["kind"]) == "enemy":
 					var hit_en: EnemyBase = lh["enemy"] as EnemyBase
 					if is_instance_valid(hit_en) and hit_en.hp > 0:
-						var en_dmg_hit: int = maxi(1, int(round(base_h_dmg * float(lh["dmg_mult"]))))
-						var tag_h: String = " [PERFUROU]" if h_idx > 0 else ""
-						hit_en.take_damage(en_dmg_hit, false, "body", false, h_idx == 0, tag_h, float(lh["proj"]) <= max_r)
+						# C4-B02 / T4-05: compute attenuation, back-attack & flinch on the ACTUAL intercepted body
+						var en_dist: float = GameState.get_perspective_distance(player.global_position, hit_en.global_position, player.y_scale_movimento)
+						var en_in_r: bool = en_dist <= max_r
+						var en_falloff: float = CombatResolver.compute_pe2_attenuation(en_dist, max_r)
+						var en_back: bool = shot_dir.dot(hit_en.get_facing_vector()) > 0.38
+						var en_dmg_hit: int = maxi(1, int(round(raw_weapon_base * en_falloff * (1.35 if en_back else 1.0) * float(lh["dmg_mult"]))))
+						var tag_h: String = " [PERFUROU]" if h_idx > 0 else (" [DESVIO]" if flinch_shot else (" [COSTAS +35%]" if en_back else ""))
+						hit_en.take_damage(en_dmg_hit, false, "body", false, h_idx == 0 and en_in_r, tag_h, en_in_r)
 				else:
 					var hit_hz: Dictionary = lh["hazard"] as Dictionary
 					_detonate_hazard(hit_hz, weapon.id, h_idx > 0, false)
@@ -1629,6 +1644,13 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false, flinc
 			var can_pierce: bool = ammo_pierce_line or has_overpen
 			var pierce_extra: int = 3 if (ammo_pierce_line and has_overpen) else (2 if has_overpen else 1)
 
+			var flinch_dmg_mult_seq: float = GameState.get_balance("flinch_shot", "dmg_mult", 0.70) if flinch_shot else 1.0
+			var heat_mult_seq: float = 1.22 if weapon.perks.has("heat") else 1.0
+			var projectile_base: float = (float(GameState.get_total_attack()) * 1.45 * ammo_dmg_mult * heat_mult_seq * flinch_dmg_mult_seq) / float(num_bullets)
+			var crit_base: float = (0.35 if GameState.level >= 5 else 0.16) + ammo_crit_bonus + (0.22 if weapon.perks.has("critup") else 0.0) + (0.15 if weapon.fire_pattern == "precision" else 0.0)
+			if crit_chance >= 1.0:
+				crit_base = 1.0
+
 			var burst_norm: float = 1.0 / sqrt(float(maxi(1, num_bullets)))
 			var eff_stag_prob: float = ammo_stagger_chance * burst_norm * (1.0 if in_range else out_stag_mult)
 			for b_i in range(num_bullets):
@@ -1638,7 +1660,12 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false, flinc
 				var bullet_data: Dictionary = {
 					"delay": float(b_i) * interval,
 					"target": target,
+					"shot_dir": shot_dir,
 					"damage": b_dmg,
+					"projectile_base": projectile_base,
+					"crit_base": crit_base,
+					"focus_ready": focus_ready,
+					"armor_pierce": bool(ammo_info.get("armor_pierce", false)),
 					"is_crit": is_c,
 					"hit_part": hit_part,
 					"perks": weapon.perks,
@@ -1683,39 +1710,46 @@ func _execute_single_queued_bullet(shot: Dictionary) -> void:
 		var expected_wid: String = str(shot.get("weapon_id", ""))
 		if eq_w == null or (expected_wid != "" and eq_w.id != expected_wid) or eq_w.mag_current <= 0:
 			return
+
+	# C4-B05 (Ed's decision #3): if original target died or was freed mid-burst, NEVER auto-redirect to
+	# another enemy; keep firing along the original saved shot_dir!
 	var target_var: Variant = shot.get("target")
-	if not is_instance_valid(target_var):
-		return
-	var target: EnemyBase = target_var as EnemyBase
-	if target == null or target.hp <= 0:
-		# PE2 Autofire: automatically switch queued burst bullets to nearest remaining enemy if primary died mid-burst!
-		target = get_nearest_enemy_in_range(true)
-		if target == null:
+	var target: EnemyBase = (target_var as EnemyBase) if is_instance_valid(target_var) else null
+	var target_alive: bool = target != null and target.hp > 0
+	var saved_dir: Vector2 = shot.get("shot_dir", Vector2.ZERO) as Vector2
+	var sdir: Vector2 = Vector2.ZERO
+	if target_alive:
+		if not _has_line_of_sight(player.global_position, target.global_position):
 			return
-	if not _has_line_of_sight(player.global_position, target.global_position):
+		sdir = (target.global_position - player.global_position).normalized()
+	elif saved_dir.length_squared() > 0.001:
+		sdir = saved_dir.normalized()
+	else:
 		return
+	if sdir.length_squared() < 0.001:
+		sdir = player.facing_dir if player.facing_dir.length_squared() > 0.001 else Vector2.RIGHT
+
 	if bool(shot.get("consume_ammo", false)):
 		GameState.consume_mag_ammo(1)
 	var jit: float = float(shot.get("jitter", 5.0))
 	var offset := Vector2(randf_range(-jit, jit), randf_range(-jit, jit))
-	var sdir: Vector2 = (target.global_position - player.global_position).normalized()
 	var rec_push: float = float(shot.get("recoil_push", 0.0))
 	if rec_push > 0.0:
 		player.apply_recoil(sdir, rec_push, float(shot.get("recoil_rec", 0.04)))
 	AudioManager.play_weapon_sfx(str(shot.get("weapon_id", "m93r")), false)
+	var cur_r: float = float(shot.get("max_r", GameState.get_current_range_px()))
+	var ref_pos: Vector2 = target.global_position if target_alive else (player.global_position + sdir * cur_r)
 	# BC-018: per-bullet accuracy roll (each bullet in a burst rolls independently; misses hit wall/floor physically)
 	var b_hit: float = float(shot.get("hit_chance", 1.0))
 	if b_hit <= 0.0 or randf() > b_hit:
-		var b_max_r: float = float(shot.get("max_r", GameState.get_current_range_px()))
-		var b_dist: float = player.global_position.distance_to(target.global_position)
+		var b_dist: float = player.global_position.distance_to(ref_pos)
 		_spawn_miss_impact(
-			sdir, target.global_position, maxf(b_max_r * 1.45, b_dist + 90.0),
+			sdir, ref_pos, maxf(cur_r * 1.45, b_dist + 90.0),
 			shot.get("color", Color(1.0, 0.92, 0.55, 1.0)) as Color,
 			bool(shot.get("flinch_shot", false))
 		)
 		return
 	EventBus.screen_shake_requested.emit(2.6, 0.08)
-	var cur_r: float = float(shot.get("max_r", GameState.get_current_range_px()))
 	var can_pierce: bool = bool(shot.get("pierce_line", false))
 	var max_extra: int = maxi(1, int(shot.get("pierce_max_extra", 1)))
 	var p_first: float = GameState.get_balance("ballistics", "pierce_falloff_first", 0.72)
@@ -1723,30 +1757,49 @@ func _execute_single_queued_bullet(shot: Dictionary) -> void:
 	var p_min: float = GameState.get_balance("ballistics", "pierce_falloff_min", 0.25)
 	var body_r: float = GameState.get_balance("ballistics", "body_intercept_radius_px", 22.0)
 	var hz_r: float = GameState.get_balance("ballistics", "hazard_intercept_radius_px", 22.0)
-	var target_raw_dist: float = player.global_position.distance_to(target.global_position)
+	var target_raw_dist: float = player.global_position.distance_to(ref_pos)
 	var trace_max_dist: float = maxf(cur_r + 60.0, target_raw_dist + (70.0 if can_pierce else 16.0))
 
 	var line_hits: Array[Dictionary] = CombatResolver.trace_bullet_line(
 		collision_img, player.global_position, sdir, trace_max_dist,
 		get_tree().get_nodes_in_group("enemies"), active_hazards,
-		can_pierce, max_extra, p_first, p_step, p_min, body_r, hz_r, target
+		can_pierce, max_extra, p_first, p_step, p_min, body_r, hz_r, target if target_alive else null
 	)
+	# C4-B01: strict ballistics — if ray hits nothing (e.g. target died mid-burst & line is clear),
+	# round flies along sdir into wall/floor instead of forcing a hit.
 	if line_hits.is_empty():
-		line_hits.append({
-			"kind": "enemy",
-			"enemy": target,
-			"proj": target_raw_dist,
-			"pos": target.global_position,
-			"hit_index": 0,
-			"dmg_mult": 1.0,
+		var wall_ray: Dictionary = CombatResolver.raycast_wall_impact(collision_img, player.global_position, sdir, cur_r + 48.0)
+		var end_p: Vector2 = (wall_ray["pos"] as Vector2) + Vector2(0, -18 if bool(wall_ray["hit_wall"]) else -2)
+		tracer_lines.append({
+			"from": player.global_position + Vector2(0, -24),
+			"to": end_p,
+			"color": shot.get("color", Color(1.0, 0.92, 0.55, 1.0)) as Color,
+			"width": float(shot.get("width", 2.4)),
+			"ttl": 0.12,
 		})
+		impact_effects.append({
+			"surface": "wall" if bool(wall_ray["hit_wall"]) else "floor",
+			"pos": end_p,
+			"ttl": 0.36,
+			"max_ttl": 0.36,
+			"chips": [],
+			"flinch": false,
+		})
+		fx_layer.queue_redraw()
+		return
 
 	var force_stag: bool = bool(shot.get("force_stagger", false))
 	var push_back: float = float(shot.get("push_back", 0.0))
 	var base_dmg: float = float(shot["damage"])
-	var is_crit: bool = bool(shot["is_crit"])
+	var has_proj_base: bool = shot.has("projectile_base")
+	var proj_base: float = float(shot.get("projectile_base", 0.0))
+	var crit_base: float = float(shot.get("crit_base", 0.16))
+	var focus_ready_s: bool = bool(shot.get("focus_ready", false))
+	var armor_pierce_s: bool = bool(shot.get("armor_pierce", false))
+	var is_flinch_s: bool = bool(shot.get("flinch_shot", false))
+	var is_crit_legacy: bool = bool(shot["is_crit"])
 	var weapon_id_s: String = str(shot.get("weapon_id", "m93r"))
-	var farthest_pos: Vector2 = target.global_position
+	var farthest_pos: Vector2 = ref_pos
 
 	for entry in line_hits:
 		var h_idx: int = int(entry["hit_index"])
@@ -1759,15 +1812,41 @@ func _execute_single_queued_bullet(shot: Dictionary) -> void:
 		var hit_en: EnemyBase = entry["enemy"] as EnemyBase
 		if hit_en == null or not is_instance_valid(hit_en) or hit_en.hp <= 0:
 			continue
-		var hit_in_r: bool = bool(shot.get("in_range", true)) if (h_idx == 0 and hit_en == target) else (float(entry["proj"]) <= cur_r)
 		var dmg_mult: float = float(entry["dmg_mult"])
-		var final_dmg: int = maxi(1, int(round(base_dmg * dmg_mult)))
-		var part_str: String = str(shot["hit_part"]) if h_idx == 0 else "body"
-		var tag_str: String = str(shot.get("bonus_tag", "")) if h_idx == 0 else " [PERFUROU]"
-		var stag_now: bool = force_stag if h_idx == 0 else hit_in_r
-		hit_en.take_damage(final_dmg, is_crit, part_str, false, stag_now, tag_str, hit_in_r)
+		var hit_in_r: bool = true
+		var final_dmg: int = 1
+		var hit_crit: bool = is_crit_legacy
+		var part_str: String = str(shot["hit_part"]) if (h_idx == 0 and hit_en == target) else "body"
+		var tag_str: String = ""
+		var stag_now: bool = force_stag if h_idx == 0 else true
+		if has_proj_base:
+			# C4-B03: compute distance attenuation, back-attack & crit on the ACTUAL body hit
+			var en_dist: float = GameState.get_perspective_distance(player.global_position, hit_en.global_position, player.y_scale_movimento)
+			hit_in_r = en_dist <= cur_r
+			var en_falloff: float = CombatResolver.compute_pe2_attenuation(en_dist, cur_r)
+			var en_back: bool = sdir.dot(hit_en.get_facing_vector()) > 0.38
+			var en_crit_p: float = crit_base + (0.20 if hit_en.scanned_marked else 0.0) + (0.55 if (focus_ready_s and hit_in_r) else 0.0)
+			hit_crit = (hit_in_r or armor_pierce_s) and (randf() < en_crit_p)
+			final_dmg = maxi(1, int(round(proj_base * en_falloff * (1.35 if en_back else 1.0) * (1.45 if hit_crit else 1.0) * dmg_mult)))
+			if h_idx > 0:
+				tag_str = " [PERFUROU]"
+			else:
+				if is_flinch_s:
+					tag_str += " [DESVIO]"
+				if en_back:
+					tag_str += " [COSTAS +35%]"
+				elif en_dist <= 68.0:
+					tag_str += " [QUEIMA-ROUPA]"
+			stag_now = (en_back and hit_in_r) or (force_stag if h_idx == 0 else hit_in_r)
+		else:
+			hit_in_r = bool(shot.get("in_range", true)) if (h_idx == 0 and hit_en == target) else (float(entry["proj"]) <= cur_r)
+			final_dmg = maxi(1, int(round(base_dmg * dmg_mult)))
+			tag_str = str(shot.get("bonus_tag", "")) if h_idx == 0 else " [PERFUROU]"
+			stag_now = force_stag if h_idx == 0 else hit_in_r
+
+		hit_en.take_damage(final_dmg, hit_crit, part_str, false, stag_now, tag_str, hit_in_r)
 		if is_instance_valid(hit_en) and hit_en.hp > 0:
-			if h_idx == 0 and hit_in_r and push_back > 0.0 and force_stag:
+			if h_idx == 0 and hit_in_r and push_back > 0.0 and stag_now:
 				hit_en.apply_stun_knockdown(0.75, sdir * push_back, "RECUOU!" if push_back >= 130.0 else "", false)
 			if bool(shot.get("burn", false)):
 				hit_en.apply_burn(5.0)
@@ -1788,16 +1867,25 @@ func cast_cryo_self() -> void:
 	var bat_cost: float = GameState.get_balance("cryo_belt", "cryo_self_battery_cost", 35.0)
 	var heat_cost: float = GameState.get_balance("cryo_belt", "cryo_self_heat_cost", 52.0)
 	var pause_sec: float = GameState.get_balance("cryo_belt", "cryo_self_pause_sec", 22.0)
+	var min_residual: float = GameState.get_balance("cryo_belt", "cryo_self_min_residual_pct", 5.0)
 	if not GameState.can_use_tech_module(bat_cost):
 		return
 	GameState.consume_battery_and_add_heat(bat_cost, heat_cost, player.global_position)
 	AudioManager.play_sfx("heal", -2.5, 0.08)
 	var red: float = GameState.get_cryo_self_reduction()
-	GameState.infection = maxf(0.0, GameState.infection - red)
+	var prev_inf: float = GameState.infection
+	if prev_inf > 0.0:
+		# Ed's decision #1 (§6.1): CRIO-AUTO contains Manna down to residual floor; full 0% purge requires Purge Station + Purge Cartridge!
+		var floor_pct: float = minf(prev_inf, min_residual)
+		GameState.infection = maxf(floor_pct, prev_inf - red)
+	var actual_red: float = maxf(0.0, prev_inf - GameState.infection)
 	GameState.infection_pause_timer = maxf(GameState.infection_pause_timer, pause_sec)
 	GameState.purify_statuses(player.global_position)
-	EventBus.floating_text_requested.emit("CRIO-CONTENÇÃO (-%d%% MANNA / %ds)" % [int(round(red)), int(round(pause_sec))], player.global_position + Vector2(0, -64), Color(0.45, 0.95, 1.0))
-	EventBus.toast_message.emit("Pulso Criogênico Interno (Nv.%d): multiplicação congelada por %ds (-%d%% carga)!" % [GameState.cryo_pulse_level, int(round(pause_sec)), int(round(red))], Color(0.45, 0.95, 1.0))
+	if prev_inf > 0.0 and actual_red < 0.5:
+		EventBus.floating_text_requested.emit("CONTENÇÃO MÍNIMA (%ds) — USE ESTAÇÃO DE PURGA" % int(round(pause_sec)), player.global_position + Vector2(0, -64), Color(0.45, 0.95, 1.0))
+	else:
+		EventBus.floating_text_requested.emit("CRIO-CONTENÇÃO (-%d%% MANNA / %ds)" % [int(round(actual_red)), int(round(pause_sec))], player.global_position + Vector2(0, -64), Color(0.45, 0.95, 1.0))
+	EventBus.toast_message.emit("Pulso Criogênico Interno (Nv.%d): multiplicação congelada por %ds (-%d%% carga; purga total apenas na Estação)!" % [GameState.cryo_pulse_level, int(round(pause_sec)), int(round(actual_red))], Color(0.45, 0.95, 1.0))
 
 
 func cast_cryo_shock() -> void:

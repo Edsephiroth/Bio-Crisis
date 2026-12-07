@@ -57,7 +57,8 @@
    "label": "Voltar ao Salao de Gala",
    "target_room": "gala_hall",
    "target_spawn": "vindo_do_corredor",
-   "requires_keycard": false
+   "requires_keycard": false,
+   "dir": "down"
   },
   {
    "id": "corridor_to_main_hall",
@@ -70,7 +71,8 @@
    "label": "Abrir Porta do Hall Principal",
    "target_room": "main_hall",
    "target_spawn": "vindo_do_corredor",
-   "requires_keycard": true
+   "requires_keycard": true,
+   "dir": "up"
   }
  ],
  "itens": [

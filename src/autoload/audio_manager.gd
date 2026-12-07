@@ -85,6 +85,23 @@ func stop_bgm() -> void:
 		bgm_player.stop()
 
 
+func stop_all() -> void:
+	if bgm_player != null:
+		bgm_player.stop()
+		bgm_player.stream = null
+	for p in sfx_pool:
+		if p != null:
+			p.stop()
+			p.stream = null
+
+
+func _exit_tree() -> void:
+	stop_all()
+	sfx_streams.clear()
+	bgm_ambient = null
+	bgm_combat = null
+
+
 func _on_bgm_finished() -> void:
 	if not is_muted and bgm_player != null and bgm_player.stream != null:
 		bgm_player.play()

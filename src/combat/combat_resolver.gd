@@ -9,14 +9,71 @@ extends RefCounted
 static func is_point_blocked(collision_img: Image, pos: Vector2) -> bool:
 	if collision_img == null:
 		return false
-	var ix: int = int(pos.x)
-	var iy: int = int(pos.y)
+	var ix: int = int(floor(pos.x))
+	var iy: int = int(floor(pos.y))
 	if ix < 0 or iy < 0 or ix >= collision_img.get_width() or iy >= collision_img.get_height():
 		return true
 	return collision_img.get_pixel(ix, iy).a >= 0.5
 
 
-## BC-007 / BC-019: ray-marches the room's alpha collision mask at 2px step so thin walls cannot slip between samples.
+static func _is_cell_blocked(collision_img: Image, ix: int, iy: int) -> bool:
+	if ix < 0 or iy < 0 or ix >= collision_img.get_width() or iy >= collision_img.get_height():
+		return true
+	return collision_img.get_pixel(ix, iy).a >= 0.5
+
+
+## Exact supercover 2D DDA traversal (Amanatides-Woo) between start_pos and end_pos.
+## Visits every integer pixel cell touched by the segment, including both corner-adjacent cells
+## on exact diagonal crossings, so even 1px axis-aligned or diagonal walls cannot leak.
+static func _dda_first_blocked(collision_img: Image, start_pos: Vector2, end_pos: Vector2) -> Dictionary:
+	if collision_img == null:
+		return {"hit": false, "pos": end_pos}
+	var ix: int = int(floor(start_pos.x))
+	var iy: int = int(floor(start_pos.y))
+	var end_x: int = int(floor(end_pos.x))
+	var end_y: int = int(floor(end_pos.y))
+	if _is_cell_blocked(collision_img, ix, iy):
+		return {"hit": true, "pos": Vector2(float(ix) + 0.5, float(iy) + 0.5)}
+	if ix == end_x and iy == end_y:
+		return {"hit": false, "pos": end_pos}
+
+	var dx: float = end_pos.x - start_pos.x
+	var dy: float = end_pos.y - start_pos.y
+	var step_x: int = 1 if dx > 0.0 else (-1 if dx < 0.0 else 0)
+	var step_y: int = 1 if dy > 0.0 else (-1 if dy < 0.0 else 0)
+	var t_delta_x: float = absf(1.0 / dx) if absf(dx) > 1e-6 else INF
+	var t_delta_y: float = absf(1.0 / dy) if absf(dy) > 1e-6 else INF
+	var next_bx: float = float(ix + 1) if step_x > 0 else float(ix)
+	var next_by: float = float(iy + 1) if step_y > 0 else float(iy)
+	var t_max_x: float = ((next_bx - start_pos.x) / dx) if step_x != 0 else INF
+	var t_max_y: float = ((next_by - start_pos.y) / dy) if step_y != 0 else INF
+
+	var max_steps: int = absi(end_x - ix) + absi(end_y - iy) + 4
+	for _s in range(max_steps):
+		if ix == end_x and iy == end_y:
+			break
+		if absf(t_max_x - t_max_y) <= 1e-6:
+			# Supercover corner crossing: check both adjacent orthogonal cells before diagonal step
+			if _is_cell_blocked(collision_img, ix + step_x, iy):
+				return {"hit": true, "pos": Vector2(float(ix + step_x) + 0.5, float(iy) + 0.5)}
+			if _is_cell_blocked(collision_img, ix, iy + step_y):
+				return {"hit": true, "pos": Vector2(float(ix) + 0.5, float(iy + step_y) + 0.5)}
+			ix += step_x
+			iy += step_y
+			t_max_x += t_delta_x
+			t_max_y += t_delta_y
+		elif t_max_x < t_max_y:
+			ix += step_x
+			t_max_x += t_delta_x
+		else:
+			iy += step_y
+			t_max_y += t_delta_y
+		if _is_cell_blocked(collision_img, ix, iy):
+			return {"hit": true, "pos": Vector2(float(ix) + 0.5, float(iy) + 0.5)}
+	return {"hit": false, "pos": end_pos}
+
+
+## C4-B06 / BC-007 / BC-019: exact supercover DDA visibility check.
 ## Skips a small 4px margin at each endpoint so characters hugging a wall aren't self-occluded.
 static func has_line_of_sight(collision_img: Image, from_pos: Vector2, to_pos: Vector2) -> bool:
 	if collision_img == null:
@@ -26,26 +83,18 @@ static func has_line_of_sight(collision_img: Image, from_pos: Vector2, to_pos: V
 	if total_dist <= 8.0:
 		return true
 	var dir_v: Vector2 = delta_v / total_dist
-	var step_px: float = 2.0
-	var d: float = 4.0
-	var limit: float = total_dist - 4.0
-	while d < limit:
-		if is_point_blocked(collision_img, from_pos + dir_v * d):
-			return false
-		d += step_px
-	return true
+	var p0: Vector2 = from_pos + dir_v * 4.0
+	var p1: Vector2 = to_pos - dir_v * 4.0
+	return not bool(_dda_first_blocked(collision_img, p0, p1)["hit"])
 
 
 static func raycast_wall_impact(collision_img: Image, from_pos: Vector2, dir: Vector2, max_dist: float) -> Dictionary:
 	var n_dir: Vector2 = dir.normalized() if dir.length_squared() > 0.001 else Vector2.RIGHT
-	if collision_img != null:
-		var d: float = 6.0
-		while d <= max_dist:
-			var pt: Vector2 = from_pos + n_dir * d
-			if is_point_blocked(collision_img, pt):
-				return {"hit_wall": true, "pos": pt}
-			d += 2.0
-	return {"hit_wall": false, "pos": from_pos + n_dir * max_dist}
+	var end_p: Vector2 = from_pos + n_dir * max_dist
+	if collision_img == null or max_dist <= 6.0:
+		return {"hit_wall": false, "pos": end_p}
+	var res: Dictionary = _dda_first_blocked(collision_img, from_pos + n_dir * 6.0, end_p)
+	return {"hit_wall": bool(res["hit"]), "pos": res["pos"] as Vector2}
 
 
 static func perspective_distance(a: Vector2, b: Vector2, y_scale: float = 0.8) -> float:

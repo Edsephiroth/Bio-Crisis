@@ -751,7 +751,7 @@ func tune_armor(target_idx: int, donor_idx: int, use_super_tool: bool = false) -
 	AudioManager.play_sfx("level_up", -3.0, 0.05)
 	EventBus.player_stats_changed.emit()
 	var perk_str: String = (" | Perks: " + ", ".join(transferred_perks)) if not transferred_perks.is_empty() else ""
-	return "ARMOR TUNE! %s +%d DEF, +%d TECH, +%d HP%s" % [target.display_name, def_gain, tech_gain, hp_gain, perk_str]
+	return "ARMADURA AJUSTADA! %s +%d DEF, +%d TECH, +%d HP%s" % [target.display_name, def_gain, tech_gain, hp_gain, perk_str]
 
 
 func apply_status(status_id: String, duration: float, world_pos: Vector2) -> void:

@@ -46,8 +46,15 @@ const ITEM_REWARDS: Dictionary = {
 }
 
 
+static func has_room(room_id: String) -> bool:
+	return ROOM_META.has(room_id)
+
+
 static func get_room(room_id: String) -> Dictionary:
-	var safe_id: String = room_id if ROOM_META.has(room_id) else "gala_hall"
+	if not ROOM_META.has(room_id):
+		push_error("RoomDatabase: unknown room_id '%s'" % room_id)
+		return {}
+	var safe_id: String = room_id
 	var json_path: String = "res://assets/rooms/dados/%s.json" % safe_id
 	var data: Dictionary = {}
 	if FileAccess.file_exists(json_path):

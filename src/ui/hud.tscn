@@ -101,7 +101,7 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 theme_override_font_sizes/font_size = 11
-text = "ATB READY!"
+text = "PRONTO!"
 horizontal_alignment = 1
 vertical_alignment = 1
 
@@ -264,7 +264,7 @@ grow_horizontal = 0
 grow_vertical = 0
 theme_override_font_sizes/font_size = 14
 text = "TÁTICO
-ATB PRONTO"
+CINTO PRONTO"
 
 [node name="TacticalPanel" type="PanelContainer" parent="."]
 unique_name_in_owner = true

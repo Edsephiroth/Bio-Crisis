@@ -74,11 +74,22 @@ func _initialize() -> void:
 	await _test_r35_m870_atlas_and_top_door(gs, lvl)
 	await _test_r36_mp5_atlas_and_burst_sync(gs, lvl)
 	await _test_r37_physical_interception_pierce_falloff_and_hazards(gs, lvl)
+	await _test_r38_bloco1_hygiene_memory_and_ballistics(gs, lvl)
 	await _test_bc009_r23_multitouch_focus_and_canceled(gs, lvl)
 	await _test_bc006_r22_end_run_idempotent(gs, eb, lvl)
 
 	_cleanup_test_saves(gs)
 	gs.save_path_override = ""
+
+	# T4-08: explicit scene, audio & static atlas cache teardown before quit to isolate real leaks
+	lvl.queue_free()
+	var am: Node = root.get_node_or_null("AudioManager")
+	if am != null and am.has_method("stop_all"):
+		am.call("stop_all")
+	await process_frame
+	await process_frame
+	var atlas_cls_end: Script = load("res://src/utils/character_atlas.gd") as Script
+	atlas_cls_end.call("clear_cache")
 
 	print("=== SUITE RESULT: %d passed, %d failed ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -90,8 +101,20 @@ func _test_t00_real_save_untouched(gs: Node) -> void:
 
 
 func _test_bc001_fps_independent_heal(gs: Node) -> void:
+	# Ed's decision #2 (§6.2): default Safe Room does NOT auto-heal HP (hp_regen_per_sec == 0.0)
+	gs.reset_run()
+	gs.load_balance_config()
+	gs.in_safe_room = true
+	gs.max_hp = 500
+	gs.hp = 100
+	for _k in range(600):
+		gs.tick_realtime(1.0 / 60.0, false)
+	_check(gs.hp == 100, "BC-001/Ed#2: default Safe Room does NOT auto-heal HP (hp=%d)" % gs.hp)
+
+	# Verify fractional accumulator stays FPS-independent if hp_regen_per_sec is configured > 0
 	for fps in [30, 60, 120]:
 		gs.reset_run()
+		gs.balance_config["safe_room"]["hp_regen_per_sec"] = 18.0
 		gs.in_safe_room = true
 		gs.max_hp = 500
 		gs.hp = 100
@@ -99,10 +122,11 @@ func _test_bc001_fps_independent_heal(gs: Node) -> void:
 		for _i in range(fps * 10):
 			gs.tick_realtime(dt, false)
 		var gained: int = gs.hp - 100
-		_check(abs(gained - 180) <= 1, "BC-001: 10s safe room heal at %d FPS = %d HP (expected 180 +-1)" % [fps, gained])
+		_check(abs(gained - 180) <= 1, "BC-001: 10s configured regen at %d FPS = %d HP (expected 180 +-1)" % [fps, gained])
 
 	# Leaving safe room or hitting max_hp clears remainder (verified via observable behavior, no private field)
 	gs.reset_run()
+	gs.balance_config["safe_room"]["hp_regen_per_sec"] = 18.0
 	gs.in_safe_room = true
 	gs.max_hp = 500
 	gs.hp = 499
@@ -115,6 +139,7 @@ func _test_bc001_fps_independent_heal(gs: Node) -> void:
 	gs.in_safe_room = true
 	gs.tick_realtime(0.01, false) # only 0.18 HP -> must NOT spill old 0.90 into +1 HP
 	_check(gs.hp == 400, "BC-001: fractional remainder cleared upon leaving safe room")
+	gs.load_balance_config()
 
 
 func _test_bc003_r20_r21_save_service(gs: Node) -> void:
@@ -1192,6 +1217,203 @@ func _test_r37_physical_interception_pierce_falloff_and_hazards(gs: Node, lvl: N
 	gs.load_balance_config()
 	e0.queue_free()
 	e_back.queue_free()
+	lvl.active_hazards.clear()
+	await process_frame
+
+
+func _test_r38_bloco1_hygiene_memory_and_ballistics(gs: Node, lvl: Node) -> void:
+	# 1. C4-M02 (Ed's decision #1): CRIO-AUTO contains Manna down to 5% residual floor; full 0% purge requires Purge Station + Cartridge
+	gs.reset_run()
+	gs.is_dialogue_open = false
+	gs.is_menu_open = false
+	gs.infection = 14.0
+	gs.battery = 100.0
+	gs.battery_heat = 0.0
+	lvl.cast_cryo_self()
+	_check(is_equal_approx(gs.infection, 5.0) and gs.infection_pause_timer >= 20.0,
+		"R-38/C4-M02: CRIO-AUTO stops at 5%% residual floor (got %.2f%%) and pauses proliferation" % gs.infection)
+	gs.battery = 100.0
+	gs.battery_heat = 0.0
+	lvl.cast_cryo_self()
+	_check(is_equal_approx(gs.infection, 5.0),
+		"R-38/C4-M02: repeated CRIO-AUTO never zeroes Manna without Purge Station (got %.2f%%)" % gs.infection)
+	gs.hp = 200
+	gs.in_safe_room = true
+	gs.purge_cartridges = 1
+	var purged_ok: bool = gs.use_purge_station()
+	_check(purged_ok and is_zero_approx(gs.infection) and gs.hp == 200,
+		"R-38/C4-M02: Purge Station + Cartridge purges Manna to 0%% without healing HP")
+
+	# 2. C4-A01 / T4-04: On-demand weapon atlas loading keeps <= 2 Elisabeth weapon atlases cached (active + 1 warm)
+	var atlas_cls: Script = load("res://src/utils/character_atlas.gd") as Script
+	atlas_cls.call("clear_cache")
+	var player: Node = lvl.player
+	gs.equip_weapon(0)
+	player.apply_active_character()
+	for widx in [0, 1, 2, 3, 1, 2]:
+		gs.equip_weapon(widx)
+	var cached: Array = atlas_cls.call("get_cached_ids") as Array
+	var elis_weapon_count: int = 0
+	for cid in cached:
+		var s: String = str(cid)
+		if s.begins_with("elisabeth_"):
+			elis_weapon_count += 1
+	var est_mb: float = float(atlas_cls.call("get_estimated_vram_bytes")) / (1024.0 * 1024.0)
+	_check(elis_weapon_count <= 2 and est_mb < 105.0,
+		"R-38/C4-A01: on-demand weapon cache keeps <=2 weapon atlases (%d cached, est %.1f MiB)" % [elis_weapon_count, est_mb])
+
+	# 3. C4-B09 / C4-B06: Supercover DDA blocks 1px vertical AND 1px 45-degree diagonal walls consistently
+	var cr_cls: Script = load("res://src/combat/combat_resolver.gd") as Script
+	var img_1px := Image.create(120, 120, false, Image.FORMAT_RGBA8)
+	img_1px.fill(Color(0, 0, 0, 0))
+	for y in range(0, 120):
+		img_1px.set_pixel(60, y, Color(1, 1, 1, 1))
+	var los_1px: bool = bool(cr_cls.call("has_line_of_sight", img_1px, Vector2(20, 60), Vector2(100, 60)))
+	var ray_1px: Dictionary = cr_cls.call("raycast_wall_impact", img_1px, Vector2(20, 60), Vector2.RIGHT, 80.0)
+	_check((not los_1px) and bool(ray_1px["hit_wall"]), "R-38/C4-B09: supercover DDA catches 1px vertical wall in both LOS & raycast")
+
+	var img_diag := Image.create(120, 120, false, Image.FORMAT_RGBA8)
+	img_diag.fill(Color(0, 0, 0, 0))
+	# 1px anti-diagonal wall: x + y == 100 (blocks ray from (20,20) to (80,80) along +45 deg!)
+	for i in range(1, 100):
+		img_diag.set_pixel(i, 100 - i, Color(1, 1, 1, 1))
+	var los_diag: bool = bool(cr_cls.call("has_line_of_sight", img_diag, Vector2(20, 20), Vector2(80, 80)))
+	var ray_diag: Dictionary = cr_cls.call("raycast_wall_impact", img_diag, Vector2(20, 20), Vector2(1, 1).normalized(), 90.0)
+	_check((not los_diag) and bool(ray_diag["hit_wall"]), "R-38/C4-B09: supercover DDA catches 1px diagonal wall without corner tunneling")
+
+	# 4. C4-B05 (Ed's decision #3): mid-burst target death keeps original shot_dir (never auto-redirects to side enemy!)
+	lvl.collision_img = null
+	lvl.active_hazards.clear()
+	lvl.impact_effects.clear()
+	for old_en in lvl.get_tree().get_nodes_in_group("enemies"):
+		old_en.queue_free()
+	await process_frame
+	player.global_position = Vector2(300.0, 420.0)
+	player.velocity = Vector2.ZERO
+	player.recoil_velocity = Vector2.ZERO
+	player.action_anim = ""
+	var enemy_scene: PackedScene = load("res://src/entities/enemies/deformed_common.tscn") as PackedScene
+	var e_dead: Node = enemy_scene.instantiate()
+	var e_side: Node = enemy_scene.instantiate()
+	lvl.add_child(e_dead); lvl.add_child(e_side)
+	e_dead.set_physics_process(false); e_side.set_physics_process(false)
+	e_dead.global_position = Vector2(360.0, 420.0)
+	e_dead.hp = 0 # died mid-burst!
+	e_side.global_position = Vector2(300.0, 495.0) # perpendicular DOWN, off the RIGHT ray
+	e_side.max_hp = 300; e_side.hp = 300
+	var imp_before: int = lvl.impact_effects.size()
+	lvl._execute_single_queued_bullet({
+		"target": e_dead, "shot_dir": Vector2.RIGHT, "damage": 30, "is_crit": false, "hit_part": "body",
+		"perks": PackedStringArray([]), "weapon_id": "mp5a5", "in_range": true,
+		"force_stagger": false, "pierce_line": false, "pierce_max_extra": 0, "max_r": 215.0, "room_gen": lvl._room_generation,
+	})
+	_check(e_side.hp == 300 and lvl.impact_effects.size() > imp_before,
+		"R-38/C4-B05: mid-burst target death keeps shot_dir (side enemy untouched, round hits wall/floor)")
+
+	# 5. C4-B02 & C4-B03: per-body back-attack/flinch calculation on actual interceptor (no inherited target bonus)
+	e_dead.queue_free(); e_side.queue_free()
+	await process_frame
+	player.global_position = Vector2(300.0, 420.0)
+	player.velocity = Vector2.ZERO
+	player.recoil_velocity = Vector2.ZERO
+	var e_front: Node = enemy_scene.instantiate()
+	var e_far: Node = enemy_scene.instantiate()
+	lvl.add_child(e_front); lvl.add_child(e_far)
+	e_front.set_physics_process(false); e_far.set_physics_process(false)
+	e_front.max_hp = 400; e_front.hp = 400
+	e_far.max_hp = 400; e_far.hp = 400
+	e_front.global_position = Vector2(350.0, 420.0)
+	e_front.dir8 = 2 # LEFT: facing Elisabeth (NOT back-attack!)
+	e_far.global_position = Vector2(410.0, 420.0)
+	e_far.dir8 = 3 # RIGHT: turned away (back-attack on e_far only)
+	# Normal bullet aimed at e_far intercepted by e_front (using projectile_base):
+	lvl._execute_single_queued_bullet({
+		"target": e_far, "shot_dir": Vector2.RIGHT, "damage": 99, "projectile_base": 20.0,
+		"crit_base": 0.0, "focus_ready": false, "armor_pierce": false, "is_crit": false,
+		"hit_part": "head", "perks": PackedStringArray([]), "weapon_id": "tactical_9mm",
+		"in_range": true, "force_stagger": false, "pierce_line": false, "pierce_max_extra": 0,
+		"max_r": 230.0, "room_gen": lvl._room_generation,
+	})
+	# Point-blank (50px <= 68px) attenuation = 1.25, NOT back-attack (1.0): 20 * 1.25 = 25 (NOT 99 and NOT 25*1.35=34!)
+	var front_dmg: int = 400 - e_front.hp
+	_check(front_dmg == 25 and e_far.hp == 400,
+		"R-38/C4-B03: intercepted e_front computes its own distance/facing damage (%d, expected 25, e_far=%d)" % [front_dmg, e_far.hp])
+
+	# C4-B02: shoot_hazard intercepted by e_front applies flinch 0.70 dmg_mult and resets focus_charge
+	var hz_b02: Dictionary = {"id": "r38_hz", "kind": "gas_cylinder", "label": "Gás", "pos": Vector2(410.0, 420.0), "radius": 115.0, "enemy_dmg": 120, "player_dmg": 80, "triggered": false}
+	lvl.active_hazards.clear()
+	lvl.active_hazards.append(hz_b02)
+	gs.equip_weapon(1) # tactical_9mm
+	gs.weapon_cooldown = 0.0
+	player.action_anim = ""
+	gs.focus_charge = 100.0
+	gs.balance_config["accuracy"]["in_range_pistol"] = 1.0
+	e_front.hp = 400
+	lvl.shoot_hazard(hz_b02, true, false)
+	var dmg_normal_hz: int = 400 - e_front.hp
+	var focus_after_hz: float = gs.focus_charge
+	e_front.hp = 400
+	gs.weapon_cooldown = 0.0
+	gs.balance_config["flinch_shot"]["hit_chance_mult"] = 10.0
+	lvl.shoot_hazard(hz_b02, true, true)
+	var dmg_flinch_hz: int = 400 - e_front.hp
+	_check(dmg_flinch_hz > 0 and dmg_flinch_hz < dmg_normal_hz and focus_after_hz < 50.0,
+		"R-38/C4-B02/T4-10: flinch hazard-intercept applies 0.70 mult (%d < %d) and resets focus (%.0f)" % [dmg_flinch_hz, dmg_normal_hz, focus_after_hz])
+
+	# 6. T4-03 (A-02): Automated scan confirms zero banned legacy UI strings in UI scripts/scenes/room JSONs
+	var banned: Array[String] = ["S-TUNE", "ARMOR TUNE", "STATUS / TUNE", "SuperTool", "PE Light", "ATB READY", "ATB PRONTO", "45 BP"]
+	var scan_paths: Array[String] = [
+		"res://src/ui/inventory_menu.gd",
+		"res://src/ui/inventory_menu.tscn",
+		"res://src/ui/hud.gd",
+		"res://src/ui/hud.tscn",
+		"res://src/autoload/game_state.gd",
+		"res://assets/rooms/dados/main_hall.json",
+	]
+	var legacy_hits: Array[String] = []
+	for sp in scan_paths:
+		var fa := FileAccess.open(sp, FileAccess.READ)
+		if fa != null:
+			var txt: String = fa.get_as_text()
+			fa.close()
+			for term in banned:
+				if txt.find(term) >= 0:
+					legacy_hits.append("%s:%s" % [sp, term])
+	_check(legacy_hits.is_empty(), "R-38/T4-03: zero legacy UI strings remain (%s)" % str(legacy_hits))
+
+	# 7. T4-06 & §4.1: All doors in all 3 rooms declare explicit 'dir'; invalid room_id rejected cleanly
+	var rdb_cls: Script = load("res://src/data/room_database.gd") as Script
+	var all_dirs_explicit: bool = true
+	var valid_dirs: Array[String] = ["up", "down", "left", "right"]
+	for rid in ["gala_hall", "corridor", "main_hall"]:
+		var rdata: Dictionary = rdb_cls.call("get_room", rid) as Dictionary
+		for dr_v in (rdata.get("portas", []) as Array):
+			var dr: Dictionary = dr_v as Dictionary
+			if not valid_dirs.has(str(dr.get("dir", ""))):
+				all_dirs_explicit = false
+	_check(all_dirs_explicit, "R-38/T4-06: all doors across gala_hall/corridor/main_hall declare explicit 'dir'")
+	var prev_rid: String = gs.current_room_id
+	_check(not bool(rdb_cls.call("has_room", "invalid_xyz")), "R-38/§4.1: RoomDatabase.has_room rejects unknown room_id")
+	lvl.load_room("invalid_xyz")
+	_check(gs.current_room_id == prev_rid, "R-38/§4.1: load_room refuses invalid room_id without mutating GameState.current_room_id")
+
+	# 8. C4-B10 / T4-07: M870 shoot movement-cancel stays locked before frame 18 and cancels at/after frame 18
+	gs.equip_weapon(2) # m870
+	player.action_anim = "shoot"
+	player.action_anim_elapsed = 0.0
+	player.action_anim_speed = 1.0
+	player.ranged_shot_fired = true
+	player.pending_ranged_payload = {}
+	gs.virtual_move_vector = Vector2.RIGHT
+	player._physics_process(0.50) # frame 11 < cancel(18)
+	var locked_before_cancel: bool = (player.action_anim == "shoot")
+	player._physics_process(0.36) # total 0.86s -> frame 18 >= cancel(18) -> cancels!
+	var cancelled_at_18: bool = (player.action_anim == "")
+	gs.virtual_move_vector = Vector2.ZERO
+	_check(locked_before_cancel and cancelled_at_18, "R-38/C4-B10: M870 locks move before cancel frame 18 and cancels at frame 18")
+
+	gs.load_balance_config()
+	e_front.queue_free(); e_far.queue_free()
 	lvl.active_hazards.clear()
 	await process_frame
 

@@ -6,22 +6,94 @@ extends RefCounted
 ## avoiding mirrored duplicate rows (uses flip_h) to minimize VRAM footprint.
 
 static var _cache: Dictionary = {}
+static var _last_used: Dictionary = {}
+static var _lru_tick: int = 0
 
 var character_id: String = ""
 var side_faces_right: bool = false
 var pages: Array[Texture2D] = []
-## anim_name -> { fps: float, tipo: String, anchor: Vector2, frames: Array[AtlasTexture] }
+var page_sizes: Array[Vector2i] = []
+## anim_name -> { fps: float, tipo: String, anchor: Vector2, frames: Array[AtlasTexture], events: Dictionary }
 var animations: Dictionary = {}
 
 
 static func get_atlas(char_id: String) -> CharacterAtlas:
+	_lru_tick += 1
 	if _cache.has(char_id):
+		_last_used[char_id] = _lru_tick
 		return _cache[char_id] as CharacterAtlas
 	var atlas := CharacterAtlas.new()
 	if atlas.load_from_folder("res://assets/atlases/%s" % char_id, char_id):
 		_cache[char_id] = atlas
+		_last_used[char_id] = _lru_tick
 		return atlas
 	return null
+
+
+static func clear_cache() -> void:
+	_cache.clear()
+	_last_used.clear()
+	_lru_tick = 0
+
+
+static func evict_atlas(char_id: String) -> bool:
+	_last_used.erase(char_id)
+	return _cache.erase(char_id)
+
+
+## Evicts cached atlases whose ID starts with prefix and is not in keep_ids.
+static func evict_matching_except(prefix: String, keep_ids: Array[String]) -> int:
+	var to_remove: Array[String] = []
+	for k_var in _cache.keys():
+		var k: String = str(k_var)
+		if k.begins_with(prefix) and not keep_ids.has(k):
+			to_remove.append(k)
+	for k in to_remove:
+		_cache.erase(k)
+		_last_used.erase(k)
+	return to_remove.size()
+
+
+## Evicts least-recently-used atlases not in keep_ids until cache size <= max_cached.
+static func evict_unused(keep_ids: Array[String], max_cached: int = 4) -> int:
+	if _cache.size() <= max_cached:
+		return 0
+	var candidates: Array[String] = []
+	for k_var in _cache.keys():
+		var k: String = str(k_var)
+		if not keep_ids.has(k):
+			candidates.append(k)
+	candidates.sort_custom(func(a: String, b: String) -> bool:
+		return int(_last_used.get(a, 0)) < int(_last_used.get(b, 0))
+	)
+	var removed: int = 0
+	for k in candidates:
+		if _cache.size() <= max_cached:
+			break
+		_cache.erase(k)
+		_last_used.erase(k)
+		removed += 1
+	return removed
+
+
+static func get_cached_ids() -> Array[String]:
+	var out: Array[String] = []
+	for k_var in _cache.keys():
+		out.append(str(k_var))
+	out.sort()
+	return out
+
+
+## Estimates uncompressed RGBA8 VRAM bytes for all currently cached atlases.
+static func get_estimated_vram_bytes() -> int:
+	var total: int = 0
+	for a_var in _cache.values():
+		var a: CharacterAtlas = a_var as CharacterAtlas
+		if a == null:
+			continue
+		for sz in a.page_sizes:
+			total += sz.x * sz.y * 4
+	return total
 
 
 func load_from_folder(folder_path: String, char_id: String) -> bool:
@@ -43,18 +115,27 @@ func load_from_folder(folder_path: String, char_id: String) -> bool:
 
 	# Load PNG pages referenced by the JSON
 	pages.clear()
+	page_sizes.clear()
 	var paginas_raw: Array = data.get("paginas", []) as Array
 	for p_entry in paginas_raw:
 		var filename: String = ""
+		var sz_v := Vector2i.ZERO
 		if p_entry is Dictionary:
-			filename = str((p_entry as Dictionary).get("arquivo", ""))
+			var pd: Dictionary = p_entry as Dictionary
+			filename = str(pd.get("arquivo", ""))
+			var tam: Array = pd.get("tamanho", []) as Array
+			if tam.size() >= 2:
+				sz_v = Vector2i(int(tam[0]), int(tam[1]))
 		elif p_entry is String:
 			filename = str(p_entry)
 		if filename == "":
 			continue
 		var tex_path: String = "%s/%s" % [folder_path, filename]
 		var tex: Texture2D = load(tex_path) as Texture2D
+		if sz_v == Vector2i.ZERO and tex != null:
+			sz_v = Vector2i(tex.get_width(), tex.get_height())
 		pages.append(tex)
+		page_sizes.append(sz_v)
 
 	# Build AtlasTexture arrays per animation
 	animations.clear()

@@ -49,7 +49,8 @@
    "label": "Voltar ao Corredor Leste",
    "target_room": "corridor",
    "target_spawn": "vindo_do_hall",
-   "requires_keycard": false
+   "requires_keycard": false,
+   "dir": "down"
   },
   {
    "id": "evac_door",
@@ -61,7 +62,8 @@
    ],
    "label": "Portas de Evacuacao (seladas)",
    "target_room": null,
-   "sealed": true
+   "sealed": true,
+   "dir": "up"
   }
  ],
  "itens": [
@@ -72,7 +74,7 @@
     66.1,
     634.5
    ],
-   "label": "Pegar Medkit + PE Light",
+   "label": "Pegar Medkit + Célula de Bateria",
    "raio": 32.5
   }
  ],

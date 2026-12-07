@@ -57,7 +57,8 @@
    "label": "Entrar no Corredor Leste",
    "target_room": "corridor",
    "target_spawn": "vindo_do_salao",
-   "requires_keycard": false
+   "requires_keycard": false,
+   "dir": "up"
   },
   {
    "id": "gala_south_exit",
@@ -72,7 +73,8 @@
    "locked": true,
    "locked_message": "Esta porta esta trancada.",
    "unlock_flag": "gala_south_door_unlocked",
-   "nota": "Cadeado e barra de ferro na arte. A saida de verdade fica para mais adiante no enredo."
+   "nota": "Cadeado e barra de ferro na arte. A saida de verdade fica para mais adiante no enredo.",
+   "dir": "down"
   }
  ],
  "itens": [

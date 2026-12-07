@@ -228,13 +228,61 @@ func _on_player_hit_flinch() -> void:
 		play_action_anim("damage", 1.85)
 
 
+const WEAPON_ATLAS_IDS: Dictionary = {
+	"kitchen_knife": "elisabeth_knife",
+	"tactical_9mm": "elisabeth_9mm",
+	"m870": "elisabeth_m870",
+	"mp5a5": "elisabeth_mp5",
+}
+var _active_atlas_id: String = "elisabeth"
+var _current_weapon_atlas_id: String = ""
+var _warm_weapon_atlas_id: String = ""
+
+
+func _sync_weapon_atlas(weapon_id: String) -> void:
+	if _active_atlas_id != "elisabeth":
+		knife_atlas = null
+		pistol_atlas = null
+		shotgun_atlas = null
+		smg_atlas = null
+		_current_weapon_atlas_id = ""
+		_warm_weapon_atlas_id = ""
+		return
+	var target_aid: String = str(WEAPON_ATLAS_IDS.get(weapon_id, ""))
+	if target_aid != "" and target_aid != _current_weapon_atlas_id:
+		if _current_weapon_atlas_id != "":
+			_warm_weapon_atlas_id = _current_weapon_atlas_id
+		_current_weapon_atlas_id = target_aid
+	elif target_aid == "":
+		_current_weapon_atlas_id = ""
+
+	# Keep base atlas + active weapon atlas + at most 1 warm previous weapon atlas (T4-04 VRAM budget)
+	var keep: Array[String] = ["elisabeth"]
+	if _current_weapon_atlas_id != "":
+		keep.append(_current_weapon_atlas_id)
+	if _warm_weapon_atlas_id != "" and not keep.has(_warm_weapon_atlas_id):
+		keep.append(_warm_weapon_atlas_id)
+	CharacterAtlas.evict_matching_except("elisabeth_", keep)
+
+	knife_atlas = CharacterAtlas.get_atlas("elisabeth_knife") if keep.has("elisabeth_knife") else null
+	pistol_atlas = CharacterAtlas.get_atlas("elisabeth_9mm") if keep.has("elisabeth_9mm") else null
+	shotgun_atlas = CharacterAtlas.get_atlas("elisabeth_m870") if keep.has("elisabeth_m870") else null
+	smg_atlas = CharacterAtlas.get_atlas("elisabeth_mp5") if keep.has("elisabeth_mp5") else null
+
+
 func has_ranged_anim_for(weapon_id: String) -> bool:
-	return (weapon_id == "tactical_9mm" and pistol_atlas != null) or (weapon_id == "m870" and shotgun_atlas != null) or (weapon_id == "mp5a5" and smg_atlas != null)
+	if _active_atlas_id != "elisabeth":
+		return false
+	if weapon_id == "tactical_9mm" or weapon_id == "m870" or weapon_id == "mp5a5":
+		_sync_weapon_atlas(weapon_id)
+		return (weapon_id == "tactical_9mm" and pistol_atlas != null) or (weapon_id == "m870" and shotgun_atlas != null) or (weapon_id == "mp5a5" and smg_atlas != null)
+	return false
 
 
 func _on_player_stats_changed() -> void:
 	var cur_w: WeaponData = GameState.get_equipped_weapon()
 	var cur_w_id: String = cur_w.id if cur_w != null else ""
+	_sync_weapon_atlas(cur_w_id)
 	if _last_equipped_weapon_id != "" and cur_w_id != _last_equipped_weapon_id:
 		_last_equipped_weapon_id = cur_w_id
 		# BC-002 / R-02: trocar de arma cancela disparo, golpe ou rajada da arma anterior
@@ -280,11 +328,10 @@ func _on_player_stats_changed() -> void:
 func apply_active_character() -> void:
 	var ch: Dictionary = GameState.get_active_character()
 	var atlas_id: String = str(ch.get("atlas_id", "elisabeth"))
+	_active_atlas_id = atlas_id
+	_current_weapon_atlas_id = ""
+	_warm_weapon_atlas_id = ""
 	atlas = CharacterAtlas.get_atlas(atlas_id)
-	knife_atlas = CharacterAtlas.get_atlas("elisabeth_knife") if atlas_id == "elisabeth" else null
-	pistol_atlas = CharacterAtlas.get_atlas("elisabeth_9mm") if atlas_id == "elisabeth" else null
-	shotgun_atlas = CharacterAtlas.get_atlas("elisabeth_m870") if atlas_id == "elisabeth" else null
-	smg_atlas = CharacterAtlas.get_atlas("elisabeth_mp5") if atlas_id == "elisabeth" else null
 	char_scale = float(ch.get("scale", 0.48))
 	fallback_scale = float(ch.get("fallback_scale", 0.76))
 	var fb_path: String = str(ch.get("fallback_walk", ""))
@@ -296,6 +343,7 @@ func apply_active_character() -> void:
 	ranged_shot_fired = false
 	var w0: WeaponData = GameState.get_equipped_weapon()
 	_last_equipped_weapon_id = w0.id if w0 != null else ""
+	_sync_weapon_atlas(_last_equipped_weapon_id)
 	_render_pose("idle", dir8, 0.0, true)
 
 
