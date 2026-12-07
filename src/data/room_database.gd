@@ -50,6 +50,15 @@ static func has_room(room_id: String) -> bool:
 	return ROOM_META.has(room_id)
 
 
+static func is_ma_no_spawn_room(room_data: Dictionary) -> bool:
+	if room_data.is_empty():
+		return false
+	if room_data.has("allow_auto_spawn") and not bool(room_data["allow_auto_spawn"]):
+		return true
+	var ma_mode: String = str(room_data.get("ma_mode", "none"))
+	return ma_mode != "" and ma_mode != "none" and not bool(room_data.get("allow_auto_spawn", false))
+
+
 static func get_room(room_id: String) -> Dictionary:
 	if not ROOM_META.has(room_id):
 		push_error("RoomDatabase: unknown room_id '%s'" % room_id)

@@ -76,6 +76,7 @@ func _initialize() -> void:
 	await _test_r37_physical_interception_pierce_falloff_and_hazards(gs, lvl)
 	await _test_r38_bloco1_hygiene_memory_and_ballistics(gs, lvl)
 	await _test_r39_bloco2_world_state_persistence_and_save_v4(gs, lvl)
+	await _test_r40_bloco3_ma_rooms_and_survivor_npcs(gs, lvl)
 	await _test_bc009_r23_multitouch_focus_and_canceled(gs, lvl)
 	await _test_bc006_r22_end_run_idempotent(gs, eb, lvl)
 
@@ -1630,6 +1631,255 @@ func _test_r39_bloco2_world_state_persistence_and_save_v4(gs: Node, lvl: Node) -
 		lvl._process(0.05)
 	_check(not sr.has_point(sr_enemy.global_position) and int(sr_enemy.state) == int(sr_enemy.AIState.IDLE) and gs.hp == hp_before_sr and is_equal_approx(gs.infection, 25.0) and lvl.enemy_projectiles.is_empty(),
 		"R-39/C4-P13: Safe Room AI barrier ejects enemy to IDLE, dissipates projectiles, protects HP & pauses Manna")
+
+
+func _test_r40_bloco3_ma_rooms_and_survivor_npcs(gs: Node, lvl: Node) -> void:
+	# --- C4-P10: Ma room with allow_auto_spawn=false stays strictly empty across migration & revisits ---
+	gs.reset_run()
+	gs.seen_dialogues["intro_gala"] = true
+	gs.seen_dialogues["enter_corridor"] = true
+	gs.world_state.register_room_ma_policy("corridor", "anticipatory", false)
+	var ma_mig_blocked: bool = gs.world_state.migrate_enemy_to_room("cf_gala_exec_03", "corridor", Vector2(200, 300), "main_hall", "ma_block_test")
+	lvl.load_room("corridor", "vindo_do_salao", Vector2(-1, -1), true)
+	await process_frame
+	gs.is_dialogue_open = false
+	gs.is_menu_open = false
+	var ma_enemies_1: int = get_nodes_in_group("enemies").size()
+	gs.set_story_flag("corridor_keycard_obtained")
+	gs.tick_realtime(120.0, false)
+	lvl.load_room("gala_hall", "padrao")
+	await process_frame
+	lvl.load_room("corridor", "vindo_do_salao")
+	await process_frame
+	var ma_enemies_2: int = get_nodes_in_group("enemies").size()
+	_check(not ma_mig_blocked and ma_enemies_1 == 0 and ma_enemies_2 == 0 and gs.world_state.get_room_ma_mode("corridor") == "anticipatory",
+		"R-40/C4-P10: Ma room refuses off-screen migration & stays strictly empty across revisits (e1=%d, e2=%d)" % [ma_enemies_1, ma_enemies_2])
+
+	# --- C4-P11 + Ed #1: Physical friendly fire (non-pierce stops on NPC; pierce penetrates with falloff; hazard hurts NPC) ---
+	gs.reset_run()
+	gs.seen_dialogues["intro_gala"] = true
+	lvl.load_room("gala_hall", "padrao", Vector2(-1, -1), true)
+	await process_frame
+	gs.is_dialogue_open = false
+	gs.is_menu_open = false
+	for old_e in get_nodes_in_group("enemies"):
+		old_e.remove_from_group("enemies")
+		old_e.queue_free()
+	await process_frame
+
+	var player: Node = lvl.player
+	player.global_position = Vector2(240, 460)
+	player.velocity = Vector2.ZERO
+	player.recoil_velocity = Vector2.ZERO
+
+	gs.world_state.register_npc({
+		"id": "cf_survivor_proto_01",
+		"display_name": "Sobrevivente Proto",
+		"atlas_id": "felix",
+		"room_id": "gala_hall",
+		"pos": [320.0, 460.0],
+		"max_hp": 140,
+		"hp": 140,
+	})
+	var npc_rec: Dictionary = gs.world_state.get_npc("cf_survivor_proto_01")
+	var npc_node: Node = lvl._spawn_npc_from_record(npc_rec)
+	npc_node.set_physics_process(false)
+	npc_node.global_position = Vector2(320, 460)
+
+	var en_back: Node = lvl.ENEMY_SCENE.instantiate()
+	en_back.global_position = Vector2(400, 460)
+	en_back.max_hp = 400
+	en_back.hp = 400
+	en_back.set_physics_process(false)
+	lvl.entities_root.add_child(en_back)
+	await process_frame
+	en_back.hp = 400
+	player.global_position = Vector2(240, 460)
+	npc_node.global_position = Vector2(320, 460)
+
+	# Non-piercing shot aimed at en_back -> physically intercepted by npc_node (friendly fire!)
+	lvl._execute_single_queued_bullet({
+		"target": en_back,
+		"shot_dir": Vector2.RIGHT,
+		"damage": 30,
+		"is_crit": false,
+		"hit_part": "body",
+		"perks": PackedStringArray(),
+		"weapon_id": "tactical_9mm",
+		"consume_ammo": false,
+		"color": Color.YELLOW,
+		"width": 2.4,
+		"jitter": 0.0,
+		"recoil_push": 0.0,
+		"recoil_rec": 0.0,
+		"apply_perks": false,
+		"force_stagger": false,
+		"in_range": true,
+		"bonus_tag": "",
+		"burn": false,
+		"pierce_line": false,
+		"pierce_max_extra": 0,
+		"hit_chance": 1.0,
+		"flinch_shot": false,
+		"max_r": 260.0,
+		"room_gen": lvl._room_generation,
+		"push_back": 0.0,
+	})
+	var npc_hp_after_ff: int = int(npc_node.hp)
+	var en_hp_after_ff: int = int(en_back.hp)
+	_check(npc_hp_after_ff == 110 and en_hp_after_ff == 400 and str(npc_node.mission_state) == "injured",
+		"R-40/Ed#1: non-piercing shot aimed at enemy hits blocking NPC (friendly fire: npc=%d, en=%d, state=%s)" % [npc_hp_after_ff, en_hp_after_ff, str(npc_node.mission_state)])
+
+	# Piercing shot hits NPC (100% = 30) AND penetrates to enemy behind (72% = 22)!
+	lvl._execute_single_queued_bullet({
+		"target": en_back,
+		"shot_dir": Vector2.RIGHT,
+		"damage": 30,
+		"is_crit": false,
+		"hit_part": "body",
+		"perks": PackedStringArray(["overpen"]),
+		"weapon_id": "m4a1",
+		"consume_ammo": false,
+		"color": Color.CYAN,
+		"width": 2.4,
+		"jitter": 0.0,
+		"recoil_push": 0.0,
+		"recoil_rec": 0.0,
+		"apply_perks": false,
+		"force_stagger": false,
+		"in_range": true,
+		"bonus_tag": "",
+		"burn": false,
+		"pierce_line": true,
+		"pierce_max_extra": 2,
+		"hit_chance": 1.0,
+		"flinch_shot": false,
+		"max_r": 300.0,
+		"room_gen": lvl._room_generation,
+		"push_back": 0.0,
+	})
+	_check(int(npc_node.hp) == 80 and int(en_back.hp) == 378,
+		"R-40/Ed#1: piercing shot hits NPC (100%%) & pierces to enemy behind with falloff (npc=%d, en=%d)" % [int(npc_node.hp), int(en_back.hp)])
+
+	# Environmental hazard blast damages nearby NPC
+	var hz_npc: Dictionary = {"id": "test_npc_hz", "kind": "gas_cylinder", "pos": Vector2(335, 460), "radius": 90.0, "enemy_dmg": 100, "player_dmg": 40, "triggered": false}
+	lvl._detonate_hazard(hz_npc, "tactical_9mm", false, false)
+	_check(int(npc_node.hp) == 46, "R-40/Ed#1: environmental hazard blast damages nearby SurvivorNPC (hp=%d)" % int(npc_node.hp))
+
+	# --- C4-P11 + Ed #2: D-00 contamination + Veggie Extract stabilization + Medkit heal ---
+	npc_node.take_friendly_or_hostile_damage(10, "enemy", 20.0)
+	_check(str(npc_node.bio_grade) == "D-00" and str(npc_node.mission_state) == "contaminated" and not bool(npc_node.stabilized),
+		"R-40/C4-P11: enemy Manna hit contaminates NPC to D-00 (grade=%s, state=%s)" % [str(npc_node.bio_grade), str(npc_node.mission_state)])
+
+	var veg_before: int = gs.veggie_extracts
+	var stab_ok: bool = gs.use_veggie_extract_on_npc("cf_survivor_proto_01", npc_node.global_position)
+	npc_node.sync_from_world_state()
+	_check(stab_ok and gs.veggie_extracts == veg_before - 1 and bool(npc_node.stabilized) and str(npc_node.bio_grade) == "D-00",
+		"R-40/Ed#2: Veggie Extract stabilizes D-00 NPC while preserving bio_grade=D-00 (hp=%d)" % int(npc_node.hp))
+
+	var med_before: int = gs.medkits
+	var med_ok: bool = gs.use_medkit_on_npc("cf_survivor_proto_01", npc_node.global_position)
+	npc_node.sync_from_world_state()
+	_check(med_ok and gs.medkits == med_before - 1 and int(npc_node.hp) == 140,
+		"R-40/Ed#2: Medkit heals wounded SurvivorNPC to full HP (%d/140)" % int(npc_node.hp))
+
+	# Stabilized D-00 NPC NEVER turns into D-01 even after 120s off-screen!
+	gs.world_state.npcs["cf_survivor_proto_01"]["room_id"] = "corridor"
+	gs.tick_realtime(120.0, false)
+	var turned_stab: Array[String] = gs.world_state.evaluate_npc_progressions("gala_hall")
+	_check(turned_stab.is_empty() and str(gs.world_state.get_npc("cf_survivor_proto_01").get("mission_state", "")) != "turned_d01",
+		"R-40/Ed#2: stabilized D-00 NPC does NOT turn into D-01 after 120s off-screen")
+
+	# --- C4-P11: Unstabilized D-00 turns into persistent D-01 off-screen & NPC death NEVER causes Elisabeth Game Over ---
+	gs.world_state.register_npc({
+		"id": "cf_survivor_proto_02",
+		"display_name": "Bêbado Proto",
+		"atlas_id": "felix",
+		"room_id": "corridor",
+		"pos": [220.0, 420.0],
+		"max_hp": 120,
+		"hp": 90,
+		"mission_state": "contaminated",
+		"bio_grade": "D-00",
+		"infection": 35.0,
+		"stabilized": false,
+	})
+	gs.current_room_id = "gala_hall"
+	gs.in_safe_room = false
+	gs.tick_realtime(100.0, false)
+	var turned_ids: Array[String] = gs.world_state.evaluate_npc_progressions("gala_hall")
+	var turned_repeat: Array[String] = gs.world_state.evaluate_npc_progressions("gala_hall")
+	var rec_02: Dictionary = gs.world_state.get_npc("cf_survivor_proto_02")
+	_check(turned_ids.size() == 1 and turned_repeat.is_empty() and str(rec_02.get("mission_state", "")) == "turned_d01" and str(rec_02.get("bio_grade", "")) == "D-01" and gs.world_state.has_enemy("turned_cf_survivor_proto_02") and not gs.is_game_over,
+		"R-40/C4-P11: unstabilized D-00 turns once off-screen into D-01 enemy without Elisabeth Game Over")
+
+	# Killing a SurvivorNPC marks permanent dead state & NEVER triggers Elisabeth's Game Over!
+	npc_node.take_friendly_or_hostile_damage(999, "friendly_fire", 0.0)
+	_check(int(npc_node.hp) == 0 and str(gs.world_state.get_npc("cf_survivor_proto_01").get("mission_state", "")) == "dead" and not gs.is_game_over,
+		"R-40/C4-P11: NPC death persists permanently as 'dead' and NEVER triggers Elisabeth Game Over")
+
+	# --- C4-P11: Survival flee reflex & Safe Room shelter ---
+	gs.world_state.register_npc({
+		"id": "cf_survivor_proto_03",
+		"display_name": "Agatha Proto",
+		"atlas_id": "agatha",
+		"room_id": "gala_hall",
+		"pos": [340.0, 460.0],
+		"max_hp": 140,
+		"hp": 140,
+	})
+	var npc_flee: Node = lvl._spawn_npc_from_record(gs.world_state.get_npc("cf_survivor_proto_03"))
+	npc_flee.global_position = Vector2(340, 460)
+	en_back.global_position = Vector2(400, 460) # 60px to the right -> NPC should flee left/south
+	var x_before_flee: float = npc_flee.global_position.x
+	for _f in range(5):
+		npc_flee._physics_process(0.05)
+	var fled_ok: bool = bool(npc_flee.in_danger) and int(npc_flee.behavior) == int(npc_flee.NPCBehavior.FLEE_THREAT) and npc_flee.global_position.x < x_before_flee
+	npc_flee.global_position = lvl.safe_room_rect.get_center()
+	npc_flee._physics_process(0.05)
+	var sheltered_ok: bool = bool(npc_flee.escorted_to_safe) and int(npc_flee.behavior) == int(npc_flee.NPCBehavior.SAFE_SHELTER)
+	_check(fled_ok and sheltered_ok, "R-40/C4-P11: SurvivorNPC flees nearby enemy threat and enters SAFE_SHELTER in Safe Room")
+
+	# --- Save v4 Round-Trip & Strict Validation for NPCs & Ma Policies ---
+	_check(gs.save_game(player.global_position), "R-40/Save v4: save with NPCs & Ma policies succeeds")
+	gs.reset_run()
+	_check(gs.load_game(), "R-40/Save v4: load restores NPCs & Ma policies")
+	var loaded_01: Dictionary = gs.world_state.get_npc("cf_survivor_proto_01")
+	var loaded_02: Dictionary = gs.world_state.get_npc("cf_survivor_proto_02")
+	var loaded_03: Dictionary = gs.world_state.get_npc("cf_survivor_proto_03")
+	_check(str(loaded_01.get("mission_state", "")) == "dead" and str(loaded_02.get("mission_state", "")) == "turned_d01" and bool(loaded_03.get("escorted_to_safe", false)),
+		"R-40/Save v4: NPC outcomes (dead / turned_d01 / sheltered) persist cleanly across Save v4 reload")
+
+	# Malformed NPC & Ma policy v4 payloads rejected BEFORE reset_run
+	var paths4: Dictionary = gs.get_save_paths()
+	var pri4: String = str(paths4["primary"])
+	gs.bp = 7654
+	var bad_b3_cases: Array[Dictionary] = [
+		{"label": "invalid npc mission_state", "ws": {"npcs": {"n1": {"id": "n1", "room_id": "gala_hall", "mission_state": "flying", "bio_grade": "none", "hp": 100, "max_hp": 140}}}},
+		{"label": "invalid npc bio_grade", "ws": {"npcs": {"n1": {"id": "n1", "room_id": "gala_hall", "mission_state": "safe", "bio_grade": "D-99", "hp": 100, "max_hp": 140}}}},
+		{"label": "dead npc with hp > 0", "ws": {"npcs": {"n1": {"id": "n1", "room_id": "gala_hall", "mission_state": "dead", "bio_grade": "none", "hp": 50, "max_hp": 140}}}},
+		{"label": "invalid ma_mode", "ws": {"ma_policies": {"gala_hall": {"ma_mode": "chaos_mode", "allow_auto_spawn": false}}}},
+	]
+	for bc3 in bad_b3_cases:
+		_cleanup_test_saves(gs)
+		var bad3: Dictionary = {
+			"version": 4,
+			"room_id": "gala_hall",
+			"hp": 300,
+			"max_hp": 445,
+			"level": 1,
+			"world_state": bc3["ws"],
+		}
+		var fb3 := FileAccess.open(pri4, FileAccess.WRITE)
+		fb3.store_string(JSON.stringify(bad3))
+		fb3.close()
+		_check(not gs.load_game() and gs.bp == 7654, "R-40/C4-P09: malformed Bloco 3 save (%s) rejected before reset_run" % str(bc3["label"]))
+	_cleanup_test_saves(gs)
+
+	en_back.queue_free()
+	npc_node.queue_free()
+	npc_flee.queue_free()
+	await process_frame
 
 
 func _test_bc009_r23_multitouch_focus_and_canceled(gs: Node, lvl: Node) -> void:

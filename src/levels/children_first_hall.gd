@@ -111,12 +111,14 @@ func load_room(room_id: String, spawn_name: String = "padrao", custom_world_pos:
 	var next_room: Dictionary = RoomDatabase.get_room(room_id)
 	if next_room.is_empty():
 		return
-	# Bloco 2: snapshot live enemies of the room we are leaving BEFORE freeing nodes,
-	# then evaluate off-screen biological evolutions (never inside the room Elisabeth was in).
+	# Bloco 2 & 3: snapshot live enemies & NPCs of the room we are leaving BEFORE freeing nodes,
+	# then evaluate off-screen biological evolutions & D-00 progressions (never inside active room).
 	if not skip_snapshot and _loaded_room_id != "":
 		GameState.world_state.snapshot_live_enemies_in_tree(get_tree(), _loaded_room_id)
+		GameState.world_state.snapshot_live_npcs_in_tree(get_tree(), _loaded_room_id)
 		if _loaded_room_id != room_id:
 			GameState.world_state.evaluate_evolutions(_loaded_room_id)
+			GameState.world_state.evaluate_npc_progressions(_loaded_room_id)
 	_room_generation += 1
 	pending_burst_shots.clear()
 	impact_effects.clear()
@@ -178,6 +180,8 @@ func load_room(room_id: String, spawn_name: String = "padrao", custom_world_pos:
 	skylight_dust = null
 	for node in get_tree().get_nodes_in_group("enemies"):
 		node.queue_free()
+	for npc_node in get_tree().get_nodes_in_group("npcs"):
+		npc_node.queue_free()
 
 	tracer_lines.clear()
 	floating_texts.clear()
@@ -227,6 +231,7 @@ func load_room(room_id: String, spawn_name: String = "padrao", custom_world_pos:
 
 	_configure_camera()
 	_spawn_room_enemies(room_id)
+	_spawn_room_npcs(room_id)
 	_spawn_room_hazards(room_id)
 
 	queue_redraw()
@@ -498,12 +503,44 @@ func _trigger_dialogue_by_id(dialogue_id: String) -> void:
 
 func _spawn_room_enemies(room_id: String) -> void:
 	GameState.world_state.seed_room_from_data(room_id, current_room)
+	# C4-P10: Ma room with allow_auto_spawn=false stays strictly free of unplanned spawns
+	if not GameState.world_state.can_room_auto_spawn(room_id):
+		return
 	var alive_recs: Array[Dictionary] = GameState.world_state.get_alive_enemies_for_room(room_id)
 	for rec in alive_recs:
 		var eid: String = str(rec.get("id", ""))
 		if eid == "" or GameState.is_enemy_defeated(eid):
 			continue
 		_spawn_enemy_from_record(rec)
+
+
+func _spawn_room_npcs(room_id: String) -> void:
+	GameState.world_state.seed_room_npcs_from_data(room_id, current_room)
+	var active_npcs: Array[Dictionary] = GameState.world_state.get_active_npcs_for_room(room_id)
+	for rec in active_npcs:
+		_spawn_npc_from_record(rec)
+
+
+func _spawn_npc_from_record(rec: Dictionary) -> SurvivorNPC:
+	var npc := SurvivorNPC.new()
+	var pos := Vector2(float(rec.get("pos_x", 0.0)), float(rec.get("pos_y", 0.0)))
+	if _is_point_blocked_by_mask(pos):
+		pos = Vector2(float(rec.get("spawn_x", pos.x)), float(rec.get("spawn_y", pos.y)))
+	npc.global_position = pos
+	npc.npc_id = str(rec.get("id", ""))
+	npc.display_name = str(rec.get("display_name", "Sobrevivente"))
+	npc.atlas_id = str(rec.get("atlas_id", "felix"))
+	npc.max_hp = maxi(1, int(rec.get("max_hp", 140)))
+	npc.restored_hp = clampi(int(rec.get("hp", npc.max_hp)), 0, npc.max_hp)
+	npc.mission_state = str(rec.get("mission_state", "safe"))
+	npc.bio_grade = str(rec.get("bio_grade", "none"))
+	npc.infection = float(rec.get("infection", 0.0))
+	npc.stabilized = bool(rec.get("stabilized", false))
+	npc.escorted_to_safe = bool(rec.get("escorted_to_safe", false))
+	npc.move_speed = float(rec.get("move_speed", 68.0))
+	npc.y_scale_movimento = player.y_scale_movimento if player != null else 0.8
+	entities_root.add_child(npc)
+	return npc
 
 
 func _spawn_enemy_from_record(rec: Dictionary) -> void:
@@ -705,6 +742,20 @@ func _process(delta: float) -> void:
 			if hit_wall or hit_safe_room or float(pr["ttl"]) <= 0.0:
 				enemy_projectiles.remove_at(i)
 				continue
+			var hit_npc: bool = false
+			for npc_n in get_tree().get_nodes_in_group("npcs"):
+				if npc_n is Node2D and npc_n.has_method("take_friendly_or_hostile_damage"):
+					var npos: Vector2 = (npc_n as Node2D).global_position
+					if safe_room_rect.has_area() and safe_room_rect.has_point(npos):
+						continue
+					if ppos.distance_to(npos + Vector2(0, -18)) <= 20.0:
+						var proj_inoc_npc: float = GameState.get_balance("manna", "hit_inoculation_projectile", 10.0)
+						npc_n.call("take_friendly_or_hostile_damage", int(pr["damage"]), "enemy", proj_inoc_npc)
+						enemy_projectiles.remove_at(i)
+						hit_npc = true
+						break
+			if hit_npc:
+				continue
 			if ppos.distance_to(player.global_position + Vector2(0, -18)) <= 20.0:
 				if GameState.in_safe_room:
 					enemy_projectiles.remove_at(i)
@@ -813,6 +864,38 @@ func _update_nearby_interactable() -> void:
 				best_dist = d_center
 				found = {"type": "door", "data": dd}
 
+	# Survivor NPCs (stabilize D-00 with Veggie Extract, heal with Medkit, or escort follow/wait)
+	for npc_v in get_tree().get_nodes_in_group("npcs"):
+		var npc: SurvivorNPC = npc_v as SurvivorNPC
+		if npc == null or not is_instance_valid(npc) or npc.hp <= 0:
+			continue
+		var nd: float = player.global_position.distance_to(npc.global_position)
+		if nd <= 48.0 and nd < best_dist:
+			var nlbl: String = ""
+			var nact: String = "toggle_follow"
+			if npc.bio_grade == "D-00" and not npc.stabilized and GameState.veggie_extracts > 0:
+				nlbl = "Estabilizar %s (Extrato Vegetal)" % npc.display_name
+				nact = "veggie_extract"
+			elif npc.hp < npc.max_hp and GameState.medkits > 0:
+				nlbl = "Curar %s (Medkit)" % npc.display_name
+				nact = "medkit"
+			elif not npc.escorted_to_safe:
+				nlbl = ("Aguardar aqui (%s)" if npc.follow_player else "Chamar %s (Seguir)") % npc.display_name
+				nact = "toggle_follow"
+			else:
+				continue
+			best_dist = nd
+			found = {
+				"type": "npc",
+				"data": {
+					"id": "npc_%s_%s" % [npc.npc_id, nact],
+					"npc_id": npc.npc_id,
+					"npc_node": npc,
+					"action": nact,
+					"label": nlbl,
+				},
+			}
+
 	var prev_id: String = str(nearby_interactable.get("data", {}).get("id", ""))
 	var new_id: String = str(found.get("data", {}).get("id", ""))
 	nearby_interactable = found
@@ -836,6 +919,24 @@ func trigger_interact() -> void:
 
 	var itype: String = str(nearby_interactable["type"])
 	var data: Dictionary = nearby_interactable["data"] as Dictionary
+
+	if itype == "npc":
+		var npc_var: Variant = data.get("npc_node")
+		var npc: SurvivorNPC = (npc_var as SurvivorNPC) if is_instance_valid(npc_var) else null
+		if npc == null or npc.hp <= 0:
+			return
+		var nact: String = str(data.get("action", "toggle_follow"))
+		if nact == "veggie_extract":
+			if GameState.use_veggie_extract_on_npc(npc.npc_id, npc.global_position):
+				npc.sync_from_world_state()
+		elif nact == "medkit":
+			if GameState.use_medkit_on_npc(npc.npc_id, npc.global_position):
+				npc.sync_from_world_state()
+		else:
+			npc.set_follow_player(not npc.follow_player)
+		nearby_interactable = {}
+		EventBus.interaction_prompt_changed.emit(false, "")
+		return
 
 	if itype == "pickup":
 		var pid: String = str(data["id"])
@@ -1152,7 +1253,8 @@ func shoot_hazard(hz: Dictionary, _from_anim: bool = false, flinch_shot: bool = 
 		var line_hits: Array[Dictionary] = CombatResolver.trace_bullet_line(
 			collision_img, player.global_position, shot_dir, trace_dist,
 			get_tree().get_nodes_in_group("enemies"), active_hazards,
-			can_pierce_h, pierce_extra_h, p_first, p_step, p_min, body_r, hz_r, null
+			can_pierce_h, pierce_extra_h, p_first, p_step, p_min, body_r, hz_r, null,
+			get_tree().get_nodes_in_group("npcs")
 		)
 		if not line_hits.is_empty():
 			var flinch_mult_h: float = GameState.get_balance("flinch_shot", "dmg_mult", 0.70) if flinch_shot else 1.0
@@ -1163,7 +1265,8 @@ func shoot_hazard(hz: Dictionary, _from_anim: bool = false, flinch_shot: bool = 
 				var h_idx: int = int(lh["hit_index"])
 				var lpos: Vector2 = lh["pos"] as Vector2
 				farthest_h_pos = lpos
-				if str(lh["kind"]) == "enemy":
+				var lkind: String = str(lh["kind"])
+				if lkind == "enemy":
 					var hit_en: EnemyBase = lh["enemy"] as EnemyBase
 					if is_instance_valid(hit_en) and hit_en.hp > 0:
 						# C4-B02 / T4-05: compute attenuation, back-attack & flinch on the ACTUAL intercepted body
@@ -1174,6 +1277,13 @@ func shoot_hazard(hz: Dictionary, _from_anim: bool = false, flinch_shot: bool = 
 						var en_dmg_hit: int = maxi(1, int(round(raw_weapon_base * en_falloff * (1.35 if en_back else 1.0) * float(lh["dmg_mult"]))))
 						var tag_h: String = " [PERFUROU]" if h_idx > 0 else (" [DESVIO]" if flinch_shot else (" [COSTAS +35%]" if en_back else ""))
 						hit_en.take_damage(en_dmg_hit, false, "body", false, h_idx == 0 and en_in_r, tag_h, en_in_r)
+				elif lkind == "ally":
+					var hit_al: Node = lh["ally"] as Node
+					if is_instance_valid(hit_al) and hit_al.has_method("take_friendly_or_hostile_damage"):
+						var al_dist: float = GameState.get_perspective_distance(player.global_position, (hit_al as Node2D).global_position, player.y_scale_movimento)
+						var al_falloff: float = CombatResolver.compute_pe2_attenuation(al_dist, max_r)
+						var al_dmg: int = maxi(1, int(round(raw_weapon_base * al_falloff * float(lh["dmg_mult"]))))
+						hit_al.call("take_friendly_or_hostile_damage", al_dmg, "friendly_fire", 0.0)
 				else:
 					var hit_hz: Dictionary = lh["hazard"] as Dictionary
 					_detonate_hazard(hit_hz, weapon.id, h_idx > 0, false)
@@ -1255,6 +1365,14 @@ func _detonate_hazard(hz: Dictionary, _weapon_id: String, via_pierce: bool = fal
 				var stun_s: float = float(hz.get("stun_sec", 2.8))
 				en.apply_stun_knockdown(stun_s, push_dir * 95.0, "ELETROCUTADO!")
 			en.take_damage(en_dmg, true, "body", false, true, " [AMBIENTAL]")
+
+	# Bloco 3 / Ed #1: Environmental hazards also damage allied SurvivorNPCs inside blast radius
+	for npc_n in get_tree().get_nodes_in_group("npcs"):
+		if npc_n is Node2D and npc_n.has_method("take_friendly_or_hostile_damage"):
+			var nd_hz: float = GameState.get_perspective_distance(hpos, (npc_n as Node2D).global_position, player.y_scale_movimento)
+			if nd_hz <= rad:
+				var npc_hz_dmg: int = maxi(1, int(round(float(pl_dmg) * 0.85)))
+				npc_n.call("take_friendly_or_hostile_damage", npc_hz_dmg, "hazard", 0.0)
 
 	# Dual-Risk: Elisabeth ALSO takes heavy damage if standing inside the blast radius (unless invulnerable)!
 	var pl_dist: float = GameState.get_perspective_distance(hpos, player.global_position, player.y_scale_movimento)
@@ -1630,7 +1748,8 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false, flinc
 				collision_img, player.global_position, target, shot_dir,
 				player.y_scale_movimento, max_r, dist, in_range, fam, ammo_color,
 				get_tree().get_nodes_in_group("enemies"), active_hazards,
-				sg_pierce, sg_extra, p_first_sg, p_step_sg, p_min_sg
+				sg_pierce, sg_extra, p_first_sg, p_step_sg, p_min_sg,
+				get_tree().get_nodes_in_group("npcs")
 			)
 			for tr in (sp_res["tracers"] as Array):
 				tracer_lines.append(tr as Dictionary)
@@ -1659,6 +1778,13 @@ func execute_weapon_attack_on(target: EnemyBase, _from_anim: bool = false, flinc
 						if ammo_burn:
 							en.apply_burn(5.0)
 						en.apply_weapon_perks(weapon.perks)
+			var allies_hit_sg: Dictionary = sp_res.get("allies_hit", {}) as Dictionary
+			for al_key in allies_hit_sg.keys():
+				var al_node: Node = al_key as Node
+				if is_instance_valid(al_node) and al_node.has_method("take_friendly_or_hostile_damage"):
+					var al_w: float = float(allies_hit_sg[al_key])
+					var al_sg_dmg: int = maxi(1, int(round(float(dmg_per_pellet) * al_w)))
+					al_node.call("take_friendly_or_hostile_damage", al_sg_dmg, "friendly_fire", 0.0)
 			for hz_hit_v in (sp_res.get("hazards_hit", []) as Array):
 				if hz_hit_v is Dictionary:
 					_detonate_hazard(hz_hit_v as Dictionary, weapon.id, sg_pierce, false)
@@ -1814,7 +1940,8 @@ func _execute_single_queued_bullet(shot: Dictionary) -> void:
 	var line_hits: Array[Dictionary] = CombatResolver.trace_bullet_line(
 		collision_img, player.global_position, sdir, trace_max_dist,
 		get_tree().get_nodes_in_group("enemies"), active_hazards,
-		can_pierce, max_extra, p_first, p_step, p_min, body_r, hz_r, target if target_alive else null
+		can_pierce, max_extra, p_first, p_step, p_min, body_r, hz_r, target if target_alive else null,
+		get_tree().get_nodes_in_group("npcs")
 	)
 	# C4-B01: strict ballistics — if ray hits nothing (e.g. target died mid-burst & line is clear),
 	# round flies along sdir into wall/floor instead of forcing a hit.
@@ -1856,9 +1983,23 @@ func _execute_single_queued_bullet(shot: Dictionary) -> void:
 		var h_idx: int = int(entry["hit_index"])
 		var epos: Vector2 = entry["pos"] as Vector2
 		farthest_pos = epos
-		if str(entry["kind"]) == "hazard":
+		var ekind: String = str(entry["kind"])
+		if ekind == "hazard":
 			var hit_hz: Dictionary = entry["hazard"] as Dictionary
 			_detonate_hazard(hit_hz, weapon_id_s, h_idx > 0, false)
+			continue
+		if ekind == "ally":
+			var hit_al: Node = entry["ally"] as Node
+			if hit_al != null and is_instance_valid(hit_al) and hit_al.has_method("take_friendly_or_hostile_damage"):
+				var al_mult: float = float(entry["dmg_mult"])
+				var al_dmg_s: int = 1
+				if has_proj_base:
+					var al_dist: float = GameState.get_perspective_distance(player.global_position, (hit_al as Node2D).global_position, player.y_scale_movimento)
+					var al_att: float = CombatResolver.compute_pe2_attenuation(al_dist, cur_r)
+					al_dmg_s = maxi(1, int(round(proj_base * al_att * al_mult)))
+				else:
+					al_dmg_s = maxi(1, int(round(base_dmg * al_mult)))
+				hit_al.call("take_friendly_or_hostile_damage", al_dmg_s, "friendly_fire", 0.0)
 			continue
 		var hit_en: EnemyBase = entry["enemy"] as EnemyBase
 		if hit_en == null or not is_instance_valid(hit_en) or hit_en.hp <= 0:

@@ -262,13 +262,15 @@ static func resolve_shotgun_spread(
 	pierce_max_extra: int = 0,
 	pierce_falloff_first: float = 0.72,
 	pierce_falloff_step: float = 0.85,
-	pierce_falloff_min: float = 0.25
+	pierce_falloff_min: float = 0.25,
+	allies: Array = []
 ) -> Dictionary:
 	var spread_scale: float = lerpf(1.25, 0.75, fam)
 	var angles: Array[float] = [-0.28 * spread_scale, -0.14 * spread_scale, 0.0, 0.14 * spread_scale, 0.28 * spread_scale]
 	var tracer_len: float = maxf(max_r + 18.0, minf(dist + 12.0, max_r * 1.85))
 	var tracers: Array[Dictionary] = []
 	var enemies_hit: Dictionary = {}
+	var allies_hit: Dictionary = {}
 	var hazards_hit: Array[Dictionary] = []
 	var max_hits_per_pellet: int = (1 + maxi(1, pierce_max_extra)) if pierce_line else 1
 
@@ -286,6 +288,19 @@ static func resolve_shotgun_spread(
 			var pdist: float = perspective_distance(player_pos, en.global_position, y_scale)
 			if pdist <= max_r + 36.0 and absf(pdir.angle_to(rel.normalized())) <= 0.20 and has_line_of_sight(collision_img, player_pos, en.global_position):
 				ray_candidates.append({"kind": "enemy", "enemy": en, "proj": proj, "pos": en.global_position})
+		for anode in allies:
+			if anode == null or not is_instance_valid(anode) or not (anode is Node2D):
+				continue
+			if int(anode.get("hp")) <= 0:
+				continue
+			var apos: Vector2 = (anode as Node2D).global_position
+			var arel: Vector2 = apos - player_pos
+			var aproj: float = arel.dot(pdir)
+			if aproj <= 4.0:
+				continue
+			var apdist: float = perspective_distance(player_pos, apos, y_scale)
+			if apdist <= max_r + 36.0 and absf(pdir.angle_to(arel.normalized())) <= 0.18 and has_line_of_sight(collision_img, player_pos, apos):
+				ray_candidates.append({"kind": "ally", "ally": anode, "proj": aproj, "pos": apos})
 		for hz_v in hazards:
 			if not (hz_v is Dictionary):
 				continue
@@ -313,9 +328,13 @@ static func resolve_shotgun_spread(
 			if hit_idx > 0 and not has_line_of_sight(collision_img, prev_pos, cpos):
 				break
 			var weight: float = 1.0 if hit_idx == 0 else maxf(pierce_falloff_min, pierce_falloff_first * pow(pierce_falloff_step, float(hit_idx - 1)))
-			if str(rc["kind"]) == "enemy":
+			var rkind: String = str(rc["kind"])
+			if rkind == "enemy":
 				var hit_en: EnemyBase = rc["enemy"] as EnemyBase
 				enemies_hit[hit_en] = float(enemies_hit.get(hit_en, 0.0)) + weight
+			elif rkind == "ally":
+				var hit_al: Node = rc["ally"] as Node
+				allies_hit[hit_al] = float(allies_hit.get(hit_al, 0.0)) + weight
 			else:
 				var hit_hz: Dictionary = rc["hazard"] as Dictionary
 				if not hazards_hit.has(hit_hz):
@@ -332,15 +351,15 @@ static func resolve_shotgun_spread(
 			"ttl": 0.18,
 		})
 
-	if enemies_hit.is_empty() and hazards_hit.is_empty() and target != null and is_instance_valid(target) and has_line_of_sight(collision_img, player_pos, target.global_position):
+	if enemies_hit.is_empty() and allies_hit.is_empty() and hazards_hit.is_empty() and target != null and is_instance_valid(target) and has_line_of_sight(collision_img, player_pos, target.global_position):
 		enemies_hit[target] = 3.0 if in_range else 2.0
-	return {"tracers": tracers, "enemies_hit": enemies_hit, "hazards_hit": hazards_hit}
+	return {"tracers": tracers, "enemies_hit": enemies_hit, "allies_hit": allies_hit, "hazards_hit": hazards_hit}
 
 
 ## Physical bullet raycast along sdir from player_pos:
-## - Respects laws of physics: any live enemy or ground-level untriggered hazard standing physically
-##   in the line of fire intercepts the shot first (100% normal damage).
-## - Without pierce: stops at the first physical impact (enemy or hazard).
+## - Respects laws of physics: any live enemy, allied NPC (friendly fire), or ground-level untriggered
+##   hazard standing physically in the line of fire intercepts the shot first (100% normal damage).
+## - Without pierce: stops at the first physical impact (enemy, ally, or hazard).
 ## - With pierce (AP ammo or 'overpen' perk): penetrates up to 1 + pierce_max_extra bodies/hazards
 ##   along the ray, reducing damage progressively on each subsequent hit (1.0 -> 0.72 -> 0.612 -> ...),
 ##   and halting if a wall blocks LOS between consecutive impacts.
@@ -358,7 +377,8 @@ static func trace_bullet_line(
 	pierce_falloff_min: float = 0.25,
 	body_radius: float = 22.0,
 	hazard_radius: float = 22.0,
-	intended_target: EnemyBase = null
+	intended_target: EnemyBase = null,
+	allies: Array = []
 ) -> Array[Dictionary]:
 	var n_dir: Vector2 = sdir.normalized() if sdir.length_squared() > 0.001 else Vector2.RIGHT
 	var candidates: Array[Dictionary] = []
@@ -380,6 +400,25 @@ static func trace_bullet_line(
 					"enemy": en,
 					"proj": proj,
 					"pos": en.global_position,
+				})
+
+	for anode in allies:
+		if anode == null or not is_instance_valid(anode) or not (anode is Node2D):
+			continue
+		if int(anode.get("hp")) <= 0:
+			continue
+		var apos: Vector2 = (anode as Node2D).global_position
+		var arel: Vector2 = apos - player_pos
+		var aproj: float = arel.dot(n_dir)
+		if aproj <= 4.0 or aproj > max_dist:
+			continue
+		if absf(arel.cross(n_dir)) <= body_radius:
+			if has_line_of_sight(collision_img, player_pos, apos):
+				candidates.append({
+					"kind": "ally",
+					"ally": anode,
+					"proj": aproj,
+					"pos": apos,
 				})
 
 	for hz_v in hazards:

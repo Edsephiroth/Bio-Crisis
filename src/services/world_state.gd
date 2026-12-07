@@ -41,10 +41,16 @@ const EVOLUTION_RULES: Array[Dictionary] = [
 	},
 ]
 
+const VALID_NPC_STATES: Array[String] = ["safe", "injured", "contaminated", "dead", "turned_d01"]
+const VALID_NPC_BIO_GRADES: Array[String] = ["none", "D-00", "D-01"]
+const VALID_MA_MODES: Array[String] = ["none", "contemplative", "anticipatory", "post_traumatic", "false_safety"]
+
 var world_eligible_sec: float = 0.0
 var story_flags: Dictionary = {}
 var unlocked_documents: Dictionary = {}
 var enemies: Dictionary = {}
+var npcs: Dictionary = {}
+var ma_policies: Dictionary = {}
 
 
 static func resolve_canonical_id(raw_id: String) -> String:
@@ -65,6 +71,8 @@ func reset() -> void:
 	story_flags = {}
 	unlocked_documents = {}
 	enemies = {}
+	npcs = {}
+	ma_policies = {}
 	seed_all_rooms()
 
 
@@ -76,9 +84,39 @@ func seed_all_rooms() -> void:
 			seed_room_from_data(rid, rdata)
 
 
+## Registers explicit Ma room policy (C4-P10): rooms with allow_auto_spawn=false stay strictly free
+## of automatic spawns or off-screen enemy migrations across revisits and world clock progression.
+func register_room_ma_policy(room_id: String, ma_mode: String = "anticipatory", allow_auto_spawn: bool = false) -> void:
+	if room_id == "":
+		return
+	var safe_mode: String = ma_mode if VALID_MA_MODES.has(ma_mode) else "none"
+	ma_policies[room_id] = {
+		"ma_mode": safe_mode,
+		"allow_auto_spawn": allow_auto_spawn,
+	}
+
+
+func can_room_auto_spawn(room_id: String) -> bool:
+	if not ma_policies.has(room_id):
+		return true
+	var pol: Dictionary = ma_policies[room_id] as Dictionary
+	return bool(pol.get("allow_auto_spawn", true))
+
+
+func get_room_ma_mode(room_id: String) -> String:
+	if not ma_policies.has(room_id):
+		return "none"
+	return str((ma_policies[room_id] as Dictionary).get("ma_mode", "none"))
+
+
 ## Seeds stable individual records from room JSON without overwriting any already-tracked entity.
 ## Uses explicit "id" fields so reordering the JSON array never changes entity identity (C4-P03).
 func seed_room_from_data(room_id: String, room_data: Dictionary) -> void:
+	if not ma_policies.has(room_id):
+		var no_spawn: bool = RoomDatabase.is_ma_no_spawn_room(room_data)
+		var m_mode: String = str(room_data.get("ma_mode", "none"))
+		register_room_ma_policy(room_id, m_mode, not no_spawn)
+	seed_room_npcs_from_data(room_id, room_data)
 	var enemies_arr: Array = room_data.get("inimigos", []) as Array
 	for idx in range(enemies_arr.size()):
 		var entry: Variant = enemies_arr[idx]
@@ -317,6 +355,19 @@ func tick_eligible_clock(delta: float, active_room_id: String) -> void:
 		# Only accumulate off-screen complementary time when Elisabeth is NOT inside that enemy's room
 		if str(rec.get("room_id", "")) != active_room_id:
 			rec["eligible_elapsed_sec"] = float(rec.get("eligible_elapsed_sec", 0.0)) + delta
+	# Also tick off-screen unstabilized D-00 contaminated NPCs (never ticks if stabilized, sheltered, dead, or turned)
+	for nid_v in npcs.keys():
+		var nrec: Dictionary = npcs[nid_v] as Dictionary
+		var mst: String = str(nrec.get("mission_state", "safe"))
+		if mst == "dead" or mst == "turned_d01":
+			continue
+		if str(nrec.get("bio_grade", "none")) != "D-00":
+			continue
+		if bool(nrec.get("stabilized", false)) or bool(nrec.get("escorted_to_safe", false)):
+			continue
+		if str(nrec.get("room_id", "")) != active_room_id:
+			nrec["eligible_elapsed_sec"] = float(nrec.get("eligible_elapsed_sec", 0.0)) + delta
+			nrec["infection"] = clampf(float(nrec.get("infection", 0.0)) + 0.187 * delta, 0.0, 100.0)
 
 
 ## Evaluates hybrid evolution rules (narrative milestone + optional complementary eligible time + individual rule).
@@ -383,12 +434,14 @@ func evaluate_evolutions(excluded_active_room_id: String, rules_override: Array 
 
 
 ## Migrates a single surviving individual to another room without ever duplicating it (C4-P08).
-## Refuses if dead, invalid destination, already applied event_id, or source/target is the active room.
+## Refuses if dead, invalid destination, Ma no-spawn room (C4-P10), already applied event_id, or active room.
 func migrate_enemy_to_room(entity_id: String, target_room_id: String, target_pos: Vector2, active_room_id: String, event_id: String = "") -> bool:
 	var cid: String = resolve_canonical_id(entity_id)
 	if not enemies.has(cid):
 		return false
 	if not RoomDatabase.has_room(target_room_id):
+		return false
+	if not can_room_auto_spawn(target_room_id):
 		return false
 	var rec: Dictionary = enemies[cid] as Dictionary
 	if not bool(rec.get("alive", true)):
@@ -407,6 +460,272 @@ func migrate_enemy_to_room(entity_id: String, target_room_id: String, target_pos
 		applied.append(event_id)
 		rec["applied_event_ids"] = applied
 	return true
+
+
+# --- BLOCO 3: PERSISTENT SURVIVOR NPCs (C4-P11, Cora §5.1, Ed's Friendly Fire & Stabilization) ---
+
+func register_npc(npc_def: Dictionary) -> void:
+	var nid: String = str(npc_def.get("id", "")).strip_edges()
+	if nid == "" or npcs.has(nid):
+		return
+	var rid: String = str(npc_def.get("room_id", "gala_hall"))
+	var mhp: int = maxi(1, int(npc_def.get("max_hp", 140)))
+	var init_state: String = str(npc_def.get("mission_state", "safe"))
+	if not VALID_NPC_STATES.has(init_state):
+		init_state = "safe"
+	var init_grade: String = str(npc_def.get("bio_grade", "none"))
+	if not VALID_NPC_BIO_GRADES.has(init_grade):
+		init_grade = "none"
+	var pos_x: float = float(npc_def.get("pos_x", 0.0))
+	var pos_y: float = float(npc_def.get("pos_y", 0.0))
+	if npc_def.get("pos") is Array and (npc_def["pos"] as Array).size() >= 2:
+		var parr: Array = npc_def["pos"] as Array
+		pos_x = float(parr[0])
+		pos_y = float(parr[1])
+	var init_hp: int = 0 if (init_state == "dead" or init_state == "turned_d01") else clampi(int(npc_def.get("hp", mhp)), 1, mhp)
+	npcs[nid] = {
+		"id": nid,
+		"display_name": str(npc_def.get("display_name", "Sobrevivente")),
+		"atlas_id": str(npc_def.get("atlas_id", "felix")),
+		"room_id": rid,
+		"home_room_id": str(npc_def.get("home_room_id", rid)),
+		"mission_state": init_state,
+		"bio_grade": init_grade,
+		"hp": init_hp,
+		"max_hp": mhp,
+		"infection": clampf(float(npc_def.get("infection", 0.0)), 0.0, 100.0),
+		"stabilized": bool(npc_def.get("stabilized", false)),
+		"escorted_to_safe": bool(npc_def.get("escorted_to_safe", false)),
+		"pos_x": pos_x,
+		"pos_y": pos_y,
+		"spawn_x": float(npc_def.get("spawn_x", pos_x)),
+		"spawn_y": float(npc_def.get("spawn_y", pos_y)),
+		"move_speed": float(npc_def.get("move_speed", 68.0)),
+		"clue_flag": str(npc_def.get("clue_flag", "")),
+		"eligible_elapsed_sec": maxf(0.0, float(npc_def.get("eligible_elapsed_sec", 0.0))),
+		"applied_event_ids": [],
+		"converted_enemy_id": str(npc_def.get("converted_enemy_id", "")),
+	}
+
+
+func seed_room_npcs_from_data(room_id: String, room_data: Dictionary) -> void:
+	var raw_npcs: Variant = room_data.get("sobreviventes", [])
+	if not (raw_npcs is Array):
+		return
+	for entry in (raw_npcs as Array):
+		if entry is Dictionary:
+			var nd: Dictionary = (entry as Dictionary).duplicate(true)
+			if not nd.has("room_id"):
+				nd["room_id"] = room_id
+			register_npc(nd)
+
+
+func get_npc(npc_id: String) -> Dictionary:
+	if npcs.has(npc_id):
+		return npcs[npc_id] as Dictionary
+	return {}
+
+
+## Returns NPCs currently present in room_id that are still alive (safe/injured/contaminated).
+## Dead or turned_d01 NPCs do not respawn as living survivors.
+func get_active_npcs_for_room(room_id: String) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var keys: Array = npcs.keys()
+	keys.sort()
+	for k_v in keys:
+		var rec: Dictionary = npcs[k_v] as Dictionary
+		var mst: String = str(rec.get("mission_state", "safe"))
+		if mst == "dead" or mst == "turned_d01":
+			continue
+		if str(rec.get("room_id", "")) == room_id:
+			result.append(rec)
+	return result
+
+
+func snapshot_npc_node(node: Node, room_id: String) -> void:
+	if node == null or not is_instance_valid(node) or not (node is Node2D):
+		return
+	var nid: String = str(node.get("npc_id"))
+	if nid == "" or not npcs.has(nid):
+		return
+	var rec: Dictionary = npcs[nid] as Dictionary
+	var mst: String = str(rec.get("mission_state", "safe"))
+	if mst == "dead" or mst == "turned_d01":
+		return
+	var cur_hp: int = int(node.get("hp"))
+	if cur_hp <= 0:
+		rec["hp"] = 0
+		rec["mission_state"] = "dead"
+		return
+	var n2d: Node2D = node as Node2D
+	rec["room_id"] = room_id
+	rec["hp"] = clampi(cur_hp, 1, int(rec.get("max_hp", 140)))
+	rec["pos_x"] = n2d.global_position.x
+	rec["pos_y"] = n2d.global_position.y
+	rec["escorted_to_safe"] = bool(node.get("escorted_to_safe"))
+
+
+func snapshot_live_npcs_in_tree(tree: SceneTree, room_id: String) -> void:
+	if tree == null or room_id == "":
+		return
+	for node in tree.get_nodes_in_group("npcs"):
+		snapshot_npc_node(node, room_id)
+
+
+## Applies friendly-fire, hazard, or enemy damage (and optional Manna inoculation) to a persistent NPC.
+## Never triggers Elisabeth's Game Over (C4-P11).
+func apply_npc_damage(npc_id: String, dmg: int, inoculate_manna: float = 0.0) -> Dictionary:
+	if not npcs.has(npc_id):
+		return {"ok": false}
+	var rec: Dictionary = npcs[npc_id] as Dictionary
+	var mst: String = str(rec.get("mission_state", "safe"))
+	if mst == "dead" or mst == "turned_d01":
+		return {"ok": false, "mission_state": mst}
+	var mhp: int = maxi(1, int(rec.get("max_hp", 140)))
+	var new_hp: int = clampi(int(rec.get("hp", mhp)) - maxi(0, dmg), 0, mhp)
+	rec["hp"] = new_hp
+	if inoculate_manna > 0.0 and new_hp > 0:
+		var mult: float = 0.35 if bool(rec.get("stabilized", false)) else 1.0
+		rec["infection"] = clampf(float(rec.get("infection", 0.0)) + inoculate_manna * mult, 0.0, 100.0)
+		rec["bio_grade"] = "D-00"
+		rec["stabilized"] = false
+		rec["mission_state"] = "contaminated"
+	elif new_hp <= 0:
+		rec["mission_state"] = "dead"
+	elif mst != "contaminated" and new_hp < mhp:
+		rec["mission_state"] = "injured"
+	return {
+		"ok": true,
+		"hp": int(rec["hp"]),
+		"max_hp": mhp,
+		"mission_state": str(rec["mission_state"]),
+		"bio_grade": str(rec["bio_grade"]),
+		"infection": float(rec["infection"]),
+	}
+
+
+## Elisabeth uses a Medkit on a living injured survivor (Ed's Decision #2).
+func treat_npc_with_medkit(npc_id: String, heal_amount: int = 100) -> Dictionary:
+	if not npcs.has(npc_id):
+		return {"ok": false, "reason": "unknown_npc"}
+	var rec: Dictionary = npcs[npc_id] as Dictionary
+	var mst: String = str(rec.get("mission_state", "safe"))
+	if mst == "dead" or mst == "turned_d01":
+		return {"ok": false, "reason": "not_alive"}
+	var mhp: int = maxi(1, int(rec.get("max_hp", 140)))
+	var cur_hp: int = int(rec.get("hp", mhp))
+	if cur_hp >= mhp:
+		return {"ok": false, "reason": "already_full_hp"}
+	var healed: int = mini(mhp - cur_hp, maxi(1, heal_amount))
+	rec["hp"] = cur_hp + healed
+	if str(rec.get("bio_grade", "none")) == "none" and int(rec["hp"]) >= mhp:
+		rec["mission_state"] = "safe"
+	return {"ok": true, "healed": healed, "hp": int(rec["hp"]), "mission_state": str(rec["mission_state"])}
+
+
+## Elisabeth uses a VitaTable Veggie Extract to stabilize a D-00 contaminated survivor (Ed's Decision #2).
+## Freezes D-00 -> D-01 progression and grants mild HP relief while preserving biological truth (bio_grade="D-00").
+func treat_npc_with_veggie_extract(npc_id: String, relief_hp: int = 35) -> Dictionary:
+	if not npcs.has(npc_id):
+		return {"ok": false, "reason": "unknown_npc"}
+	var rec: Dictionary = npcs[npc_id] as Dictionary
+	var mst: String = str(rec.get("mission_state", "safe"))
+	if mst == "dead" or mst == "turned_d01":
+		return {"ok": false, "reason": "not_alive"}
+	if str(rec.get("bio_grade", "none")) != "D-00" or bool(rec.get("stabilized", false)):
+		return {"ok": false, "reason": "not_unstabilized_d00"}
+	var mhp: int = maxi(1, int(rec.get("max_hp", 140)))
+	var cur_hp: int = int(rec.get("hp", mhp))
+	var healed: int = mini(mhp - cur_hp, maxi(0, relief_hp))
+	rec["hp"] = cur_hp + healed
+	rec["stabilized"] = true
+	rec["mission_state"] = "safe" if int(rec["hp"]) >= mhp else "injured"
+	return {"ok": true, "healed": healed, "hp": int(rec["hp"]), "mission_state": str(rec["mission_state"]), "bio_grade": "D-00"}
+
+
+## Converts an unstabilized D-00 survivor into a persistent D-01 enemy record once (off-screen, C4-P11).
+func convert_npc_to_d01(npc_id: String, excluded_active_room_id: String = "", event_id: String = "") -> String:
+	if not npcs.has(npc_id):
+		return ""
+	var rec: Dictionary = npcs[npc_id] as Dictionary
+	var mst: String = str(rec.get("mission_state", "safe"))
+	if mst == "dead" or mst == "turned_d01":
+		return ""
+	if str(rec.get("bio_grade", "none")) != "D-00":
+		return ""
+	if bool(rec.get("stabilized", false)) or bool(rec.get("escorted_to_safe", false)):
+		return ""
+	var room_id: String = str(rec.get("room_id", "gala_hall"))
+	if excluded_active_room_id != "" and room_id == excluded_active_room_id:
+		return ""
+	if str(rec.get("converted_enemy_id", "")) != "":
+		return ""
+	var new_eid: String = "turned_%s" % npc_id
+	rec["mission_state"] = "turned_d01"
+	rec["bio_grade"] = "D-01"
+	rec["hp"] = 0
+	rec["converted_enemy_id"] = new_eid
+	if event_id != "":
+		var app: Array = rec.get("applied_event_ids", []) as Array
+		if not app.has(event_id):
+			app.append(event_id)
+			rec["applied_event_ids"] = app
+	if not enemies.has(new_eid):
+		var px: float = float(rec.get("pos_x", 0.0))
+		var py: float = float(rec.get("pos_y", 0.0))
+		enemies[new_eid] = {
+			"id": new_eid,
+			"alive": true,
+			"is_boss": false,
+			"grade": "D-01",
+			"archetype_id": "executiva_d01",
+			"display_name": "%s (Deformado D-01)" % str(rec.get("display_name", "Sobrevivente")),
+			"room_id": room_id,
+			"home_room_id": room_id,
+			"hp": 105,
+			"max_hp": 105,
+			"pos_x": px,
+			"pos_y": py,
+			"spawn_x": px,
+			"spawn_y": py,
+			"move_speed": 78.0,
+			"attack_damage": 38,
+			"detection_range": 360.0,
+			"exp_reward": 5,
+			"bp_reward": 20,
+			"sensory_profile": "standard",
+			"can_spit": false,
+			"evolution_eligible": false,
+			"eligible_elapsed_sec": 0.0,
+			"applied_event_ids": [event_id] if event_id != "" else [],
+			"reward_granted": false,
+			"is_visual_placeholder": true,
+		}
+	return new_eid
+
+
+## Evaluates off-screen biological progression for unstabilized D-00 survivors on room transition.
+func evaluate_npc_progressions(excluded_active_room_id: String, min_elapsed_sec: float = 90.0) -> Array[String]:
+	var turned_ids: Array[String] = []
+	for nid_v in npcs.keys():
+		var nid: String = str(nid_v)
+		var rec: Dictionary = npcs[nid] as Dictionary
+		var mst: String = str(rec.get("mission_state", "safe"))
+		if mst == "dead" or mst == "turned_d01":
+			continue
+		if str(rec.get("bio_grade", "none")) != "D-00":
+			continue
+		if bool(rec.get("stabilized", false)) or bool(rec.get("escorted_to_safe", false)):
+			continue
+		if str(rec.get("room_id", "")) == excluded_active_room_id:
+			continue
+		var inf: float = float(rec.get("infection", 0.0))
+		var elap: float = float(rec.get("eligible_elapsed_sec", 0.0))
+		if inf >= 100.0 or (inf > 0.0 and elap >= min_elapsed_sec):
+			var new_eid: String = convert_npc_to_d01(nid, excluded_active_room_id, "d00_progression_%s" % nid)
+			if new_eid != "":
+				turned_ids.append(new_eid)
+	return turned_ids
 
 
 func serialize() -> Dictionary:
@@ -445,11 +764,43 @@ func serialize() -> Dictionary:
 			"reward_granted": bool(rec.get("reward_granted", false)),
 			"is_visual_placeholder": bool(rec.get("is_visual_placeholder", false)),
 		}
+	var npcs_out: Dictionary = {}
+	for nid_v in npcs.keys():
+		var nid: String = str(nid_v)
+		var nrec: Dictionary = npcs[nid] as Dictionary
+		var nev_copy: Array = []
+		for nev in (nrec.get("applied_event_ids", []) as Array):
+			nev_copy.append(str(nev))
+		npcs_out[nid] = {
+			"id": nid,
+			"display_name": str(nrec.get("display_name", "Sobrevivente")),
+			"atlas_id": str(nrec.get("atlas_id", "felix")),
+			"room_id": str(nrec.get("room_id", "gala_hall")),
+			"home_room_id": str(nrec.get("home_room_id", nrec.get("room_id", "gala_hall"))),
+			"mission_state": str(nrec.get("mission_state", "safe")),
+			"bio_grade": str(nrec.get("bio_grade", "none")),
+			"hp": int(nrec.get("hp", 0)),
+			"max_hp": int(nrec.get("max_hp", 140)),
+			"infection": float(nrec.get("infection", 0.0)),
+			"stabilized": bool(nrec.get("stabilized", false)),
+			"escorted_to_safe": bool(nrec.get("escorted_to_safe", false)),
+			"pos_x": float(nrec.get("pos_x", 0.0)),
+			"pos_y": float(nrec.get("pos_y", 0.0)),
+			"spawn_x": float(nrec.get("spawn_x", nrec.get("pos_x", 0.0))),
+			"spawn_y": float(nrec.get("spawn_y", nrec.get("pos_y", 0.0))),
+			"move_speed": float(nrec.get("move_speed", 68.0)),
+			"clue_flag": str(nrec.get("clue_flag", "")),
+			"eligible_elapsed_sec": float(nrec.get("eligible_elapsed_sec", 0.0)),
+			"applied_event_ids": nev_copy,
+			"converted_enemy_id": str(nrec.get("converted_enemy_id", "")),
+		}
 	return {
 		"world_eligible_sec": world_eligible_sec,
 		"story_flags": story_flags.duplicate(),
 		"unlocked_documents": unlocked_documents.duplicate(),
 		"enemies": enemies_out,
+		"npcs": npcs_out,
+		"ma_policies": ma_policies.duplicate(true),
 	}
 
 
@@ -460,6 +811,13 @@ func deserialize(data: Dictionary, valid_rooms: Dictionary) -> void:
 		story_flags = (data["story_flags"] as Dictionary).duplicate()
 	if data.get("unlocked_documents") is Dictionary:
 		unlocked_documents = (data["unlocked_documents"] as Dictionary).duplicate()
+	if data.get("ma_policies") is Dictionary:
+		var raw_ma: Dictionary = data["ma_policies"] as Dictionary
+		for mk_v in raw_ma.keys():
+			var mrid: String = str(mk_v)
+			if valid_rooms.has(mrid) and raw_ma[mk_v] is Dictionary:
+				var pd: Dictionary = raw_ma[mk_v] as Dictionary
+				register_room_ma_policy(mrid, str(pd.get("ma_mode", "none")), bool(pd.get("allow_auto_spawn", true)))
 	if data.get("enemies") is Dictionary:
 		var raw_enemies: Dictionary = data["enemies"] as Dictionary
 		for raw_k in raw_enemies.keys():
@@ -493,9 +851,41 @@ func deserialize(data: Dictionary, valid_rooms: Dictionary) -> void:
 				var full_rec: Dictionary = rec_in.duplicate(true)
 				full_rec["id"] = eid
 				enemies[eid] = full_rec
+	if data.get("npcs") is Dictionary:
+		var raw_npcs: Dictionary = data["npcs"] as Dictionary
+		for nk_v in raw_npcs.keys():
+			var nid: String = str(nk_v).strip_edges()
+			if nid == "" or not (raw_npcs[nk_v] is Dictionary):
+				continue
+			var n_in: Dictionary = raw_npcs[nk_v] as Dictionary
+			var nroom: String = str(n_in.get("room_id", ""))
+			if nroom != "" and not valid_rooms.has(nroom):
+				continue
+			if not npcs.has(nid):
+				var ndef: Dictionary = n_in.duplicate(true)
+				ndef["id"] = nid
+				register_npc(ndef)
+			var nbase: Dictionary = npcs[nid] as Dictionary
+			for k in n_in.keys():
+				if k == "id":
+					continue
+				if k == "applied_event_ids" and n_in[k] is Array:
+					var nevs: Array = []
+					for nev in (n_in[k] as Array):
+						nevs.append(str(nev))
+					nbase["applied_event_ids"] = nevs
+				else:
+					nbase[k] = n_in[k]
+			nbase["id"] = nid
+			nbase["max_hp"] = maxi(1, int(nbase.get("max_hp", 140)))
+			var mst: String = str(nbase.get("mission_state", "safe"))
+			if mst == "dead" or mst == "turned_d01":
+				nbase["hp"] = 0
+			else:
+				nbase["hp"] = clampi(int(nbase.get("hp", nbase["max_hp"])), 1, int(nbase["max_hp"]))
 
 
-## Strict schema validation used by SaveService BEFORE reset_run() (C4-P09).
+## Strict schema validation used by SaveService BEFORE reset_run() (C4-P09, C4-P10, C4-P11).
 static func validate_serialized(ws_var: Variant, valid_rooms: Dictionary) -> bool:
 	if not (ws_var is Dictionary):
 		return false
@@ -517,6 +907,19 @@ static func validate_serialized(ws_var: Variant, valid_rooms: Dictionary) -> boo
 			return false
 		for dk in (ws["unlocked_documents"] as Dictionary).keys():
 			if typeof(dk) != TYPE_STRING or typeof((ws["unlocked_documents"] as Dictionary)[dk]) != TYPE_BOOL:
+				return false
+	if ws.has("ma_policies"):
+		if not (ws["ma_policies"] is Dictionary):
+			return false
+		var mp: Dictionary = ws["ma_policies"] as Dictionary
+		for mrid_v in mp.keys():
+			var mrid: String = str(mrid_v)
+			if not valid_rooms.has(mrid) or not (mp[mrid_v] is Dictionary):
+				return false
+			var md: Dictionary = mp[mrid_v] as Dictionary
+			if md.has("ma_mode") and not VALID_MA_MODES.has(str(md["ma_mode"])):
+				return false
+			if md.has("allow_auto_spawn") and typeof(md["allow_auto_spawn"]) != TYPE_BOOL:
 				return false
 	if ws.has("enemies"):
 		if not (ws["enemies"] is Dictionary):
@@ -572,5 +975,65 @@ static func validate_serialized(ws_var: Variant, valid_rooms: Dictionary) -> boo
 					return false
 				for ev in (rec["applied_event_ids"] as Array):
 					if typeof(ev) != TYPE_STRING:
+						return false
+	if ws.has("npcs"):
+		if not (ws["npcs"] is Dictionary):
+			return false
+		var seen_nids: Dictionary = {}
+		var npc_dict: Dictionary = ws["npcs"] as Dictionary
+		for nk in npc_dict.keys():
+			var nid: String = str(nk).strip_edges()
+			if nid == "" or seen_nids.has(nid):
+				return false
+			seen_nids[nid] = true
+			if not (npc_dict[nk] is Dictionary):
+				return false
+			var nrec: Dictionary = npc_dict[nk] as Dictionary
+			if nrec.has("id") and str(nrec["id"]) != nid:
+				return false
+			if nrec.has("room_id"):
+				var nrid: String = str(nrec["room_id"])
+				if nrid == "" or not valid_rooms.has(nrid):
+					return false
+			var mst: String = str(nrec.get("mission_state", "safe"))
+			if not VALID_NPC_STATES.has(mst):
+				return false
+			if nrec.has("bio_grade") and not VALID_NPC_BIO_GRADES.has(str(nrec["bio_grade"])):
+				return false
+			if nrec.has("max_hp"):
+				var nmh: Variant = nrec["max_hp"]
+				if not (typeof(nmh) == TYPE_INT or typeof(nmh) == TYPE_FLOAT) or is_nan(float(nmh)) or is_inf(float(nmh)) or int(nmh) <= 0:
+					return false
+			if nrec.has("hp"):
+				var nhv: Variant = nrec["hp"]
+				if not (typeof(nhv) == TYPE_INT or typeof(nhv) == TYPE_FLOAT) or is_nan(float(nhv)) or is_inf(float(nhv)) or int(nhv) < 0:
+					return false
+				if nrec.has("max_hp") and int(nhv) > int(nrec["max_hp"]):
+					return false
+				var n_alive: bool = (mst != "dead" and mst != "turned_d01")
+				if n_alive and int(nhv) <= 0:
+					return false
+				if not n_alive and int(nhv) != 0:
+					return false
+			if nrec.has("infection"):
+				var ninf: Variant = nrec["infection"]
+				if not (typeof(ninf) == TYPE_INT or typeof(ninf) == TYPE_FLOAT) or is_nan(float(ninf)) or is_inf(float(ninf)):
+					return false
+				if float(ninf) < 0.0 or float(ninf) > 100.0:
+					return false
+			for fk_n in ["pos_x", "pos_y", "eligible_elapsed_sec", "move_speed"]:
+				if nrec.has(fk_n):
+					var nv2: Variant = nrec[fk_n]
+					if not (typeof(nv2) == TYPE_INT or typeof(nv2) == TYPE_FLOAT) or is_nan(float(nv2)) or is_inf(float(nv2)):
+						return false
+					if fk_n == "eligible_elapsed_sec" and float(nv2) < 0.0:
+						return false
+					if fk_n == "move_speed" and float(nv2) <= 0.0:
+						return false
+			if nrec.has("applied_event_ids"):
+				if not (nrec["applied_event_ids"] is Array):
+					return false
+				for nev in (nrec["applied_event_ids"] as Array):
+					if typeof(nev) != TYPE_STRING:
 						return false
 	return true

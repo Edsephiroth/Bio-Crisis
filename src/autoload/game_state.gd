@@ -843,6 +843,43 @@ func use_medkit() -> bool:
 	return true
 
 
+func use_medkit_on_npc(npc_id: String, world_pos: Vector2 = Vector2.ZERO) -> bool:
+	if medkits <= 0:
+		EventBus.toast_message.emit("Sem Medkits disponíveis!", Color(1.0, 0.45, 0.45))
+		return false
+	var res: Dictionary = world_state.treat_npc_with_medkit(npc_id, 100)
+	if not bool(res.get("ok", false)):
+		return false
+	medkits -= 1
+	AudioManager.play_sfx("heal", -2.5, 0.03)
+	var rec: Dictionary = world_state.get_npc(npc_id)
+	var nname: String = str(rec.get("display_name", "Sobrevivente"))
+	if world_pos != Vector2.ZERO:
+		EventBus.floating_text_requested.emit("+%d HP (MEDKIT)" % int(res.get("healed", 0)), world_pos + Vector2(0, -56), Color(0.35, 1.0, 0.62))
+	EventBus.toast_message.emit("Medkit aplicado em %s (+%d HP)." % [nname, int(res.get("healed", 0))], Color(0.35, 1.0, 0.62))
+	EventBus.player_stats_changed.emit()
+	return true
+
+
+func use_veggie_extract_on_npc(npc_id: String, world_pos: Vector2 = Vector2.ZERO) -> bool:
+	if veggie_extracts <= 0:
+		EventBus.toast_message.emit("Sem Extrato Vegetal VitaTable disponível!", Color(1.0, 0.45, 0.45))
+		return false
+	var relief: int = int(round(get_balance("manna", "veggie_hp_relief", 35.0)))
+	var res: Dictionary = world_state.treat_npc_with_veggie_extract(npc_id, relief)
+	if not bool(res.get("ok", false)):
+		return false
+	veggie_extracts -= 1
+	AudioManager.play_sfx("heal", -3.0, 0.05)
+	var rec: Dictionary = world_state.get_npc(npc_id)
+	var nname: String = str(rec.get("display_name", "Sobrevivente"))
+	if world_pos != Vector2.ZERO:
+		EventBus.floating_text_requested.emit("D-00 ESTABILIZADO!", world_pos + Vector2(0, -58), Color(0.45, 1.0, 0.65))
+	EventBus.toast_message.emit("Extrato Vegetal aplicado em %s: contaminação D-00 estabilizada!" % nname, Color(0.45, 1.0, 0.65))
+	EventBus.player_stats_changed.emit()
+	return true
+
+
 func use_battery_cell() -> bool:
 	if battery_cells <= 0 or (battery >= max_battery and battery_heat <= 0.0 and battery_overheat_timer <= 0.0):
 		return false
@@ -1422,6 +1459,7 @@ func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
 
 	if is_inside_tree():
 		world_state.snapshot_live_enemies_in_tree(get_tree(), current_room_id)
+		world_state.snapshot_live_npcs_in_tree(get_tree(), current_room_id)
 
 	var room_data: Dictionary = RoomDatabase.get_room(current_room_id)
 	var payload: Dictionary = {
