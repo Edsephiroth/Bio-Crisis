@@ -1,7 +1,10 @@
-# BIO CRISIS: DARK METROPOLIS — Bíblia Oficial de Alinhamento (v3.2)
+# BIO CRISIS: DARK METROPOLIS — Bíblia Oficial de Alinhamento (v3.3)
 
 > [!IMPORTANT]
-> **Documento Mestre de Alinhamento da Equipe:** Este documento consolida **todas** as decisões autorais, narrativas e de gameplay aprovadas pelo **Ed** para que **Cora (Arte)**, **Tifa (Auditoria & Specs)** e **Jill (Implementação Godot 4.3)** falem exatamente a mesma linguagem. Revisão `v3.2` alinhada a `L3` revisada, Auditoria 004 (Blocos 1–3), Abertura Experimental `v0.2` e **REV 1.1** (Safe Rooms, Save Points, Medkits `S/M/L`, Bancada `T08` e Protagonistas Isolados).
+> **Documento Mestre de Alinhamento da Equipe:** Este documento consolida **todas** as decisões autorais, narrativas e de gameplay aprovadas pelo **Ed** para que **Cora (Arte)**, **Tifa (Auditoria & Specs)** e **Jill (Implementação Godot 4.3)** falem exatamente a mesma linguagem. Revisão `v3.3` alinhada a `L3` revisada, Auditoria 004 (Blocos 1–3), **REV 1.1** (Bloco 4) e ao **Planejamento Narrativo e Gameplay `v0.3.1`** (distinguindo estritamente `[AUTOR]` / `[MANTIDO]` de `[PROPOSTA]` / `[ABERTO]`).
+
+> **Diretriz temática autoral (`[AUTOR]` — uso interno de direção narrativa; não necessariamente fala ou slogan exibido ao jogador):**  
+> **A W&P não deseja destruir a humanidade. Deseja tornar-se indispensável a ela.**
 
 ---
 
@@ -9,9 +12,9 @@
 
 * **Título:** *Bio Crisis: Dark Metropolis*
 * **Gênero:** Survival Horror de Ação Tática / RPG em 2D Pintado (Godot 4.3 + GDScript estritamente tipado, Desktop & Mobile Web/Android).
-* **Elenco Jogável (`L3` Revisada):** **Elisabeth Shelley** (protagonista principal, professora de inglês) e **Felix** (**único** outro personagem jogável, coprotagonista até a revelação final de suas intenções corporativas em `L2`). **Agatha**, **Lucia** e **Emilly** permanecem como **NPCs** no produto narrativo; o seletor de personagens no Salão de Gala é **ferramenta interna de teste**, não compromisso de elenco jogável final.
+* **Elenco Jogável (`L3` Revisada / `NC-20`):** **Elisabeth Shelley** (protagonista principal, professora de inglês) e **Felix** (**único** outro personagem jogável, coprotagonista até a revelação final de suas intenções corporativas em `L2`, mantendo a manipulação ativa complementada pela observação operacional do cinto e busca de ascensão entre os *Partners*). **Agatha**, **Lucia** e **Emilly** permanecem como **NPCs** no produto narrativo; o seletor de personagens no Salão de Gala é **ferramenta interna de teste**, não compromisso de elenco jogável final.
 * **Regra de Ouro da Protagonista:** Elisabeth é uma **mulher comum do início ao fim** — **zero poderes sobrenaturais, zero mutações jogáveis, zero *Parasite Energy*, zero rastros mágicos no Dash**. Todas as suas capacidades táticas vêm de **armas humanas, munições especiais e protótipos portáteis de engenharia** (o cinto tático).
-* **Diretriz Inviolável sobre Crianças (`AB-04/05`):** As crianças da ONG estão **fora da sede durante a crise** (o coral infantil *Seeds of Life* aparece apenas via transmissão pacífica). **Zero violência contra crianças** e zero combates envolvendo crianças no jogo.
+* **Diretriz Inviolável sobre Crianças (`AB-04/05` / `NC-03` / `NC-09`):** As crianças atuais da ONG estão **fora da sede durante toda a crise** (no *American Great Dome* — nome provisório; o coral infantil *Seeds of Life* aparece apenas via transmissão pacífica). **Zero violência contra crianças** e zero combates envolvendo crianças no jogo. A **mesma fotografia intacta** do coral *Seeds of Life* vista na recepção é reapresentada perto do encerramento, sem alterações macabras (`NC-09`).
 * **Movimentação Realista:** Andar (padrão) e correr (`Shift` / joystick >75%) em **8 direções**, com **esquiva física (`DASH`)** sem VFX sobrenaturais.
 * **Proficiência Invisível & Coice Realista:** Sem barras ou números na UI — Elisabeth começa inexperiente com armas pesadas (especialmente a *Shotgun M870*), sofrendo empurrão físico de coice e cone mais aberto. Conforme atira com cada classe, o sistema oculto (`weapon_familiarity`) estabiliza organicamente o coice, a dispersão, o fechamento do Foco Crítico e a velocidade de recarga.
 
@@ -20,28 +23,33 @@
 ## 2. Motor Narrativo & Lore Oficial
 
 ### 2.1 A Estrutura Corporativa (O Horror da Alimentação)
-O motor da história não é um vírus militar genérico, mas a **busca pelo monopólio global da alimentação**:
-1. **W&P (*Wanley & Partners*):** Conglomerado global gigante do setor alimentício. Pesquisa em segredo um "superalimento" capaz de acabar com a fome no mundo — na prática, para deter o monopólio absoluto da comida no planeta.
-2. **VitaTable *(Subsidiária Vegetal da W&P)*:** Responsável pela pesquisa oficial/controlada da bactéria em **vegetais**. Conseguiram estabilizar a bactéria em plantas com grande potencial nutritivo — porém os arquivos secretos da ONG revelarão **efeitos colaterais perturbadores** ligados à exposição controlada (gancho sombrio para continuação, sem representar violência contra crianças).
-3. **Aurelia Services *(Subsidiária de Serviços & Catering da W&P)*:** Mantenedora direta da ONG *Children First*. O líder ambicioso da **Aurelia** ordenou **testes clandestinos proibidos em carnes (proteína animal)** visando tomar o topo da W&P e o controle do monopólio global.
-4. **ONG *Children First* *(Fachada Humanitária)*:** Famosa por acolher órfãos e desassistidos, oferecendo moradia, estudo e carreira (muitas crianças crescem e se tornam funcionários e até executivos da ONG e da *Aurelia*). Na realidade, serve de fachada de relações públicas e campo de testes silenciosos da W&P.
+O motor da história não é um vírus militar genérico, mas a combinação controversa de **benefício humanitário real** com **propósito comercial prioritário de dominar os meios de alimentação**, instrumentalização sem consentimento e continuidade de pesquisas apesar de danos conhecidos (`NC-01`):
+1. **W&P (*Wanley & Partners*):** Conglomerado global gigante do setor alimentício; origem da **`Eden-9`**. Investe em tecnologia capaz de alterar a segurança alimentar mundial, buscando tornar-se indispensável pelo domínio dos meios de alimentação (a escala global dessa ambição permanece implícita neste jogo, dedutível por patentes, discursos e investimentos).
+2. **VitaTable *(Subsidiária Vegetal da W&P)*:** Responsável pela pesquisa oficial/controlada da bactéria em **vegetais** (`Ceres`) e produtos vegetais (*Extrato VitaTable*). Conseguiram estabilidade comercial em plantas, mas há efeitos colaterais secretos em acompanhamentos humanos e conflitos éticos reais entre pesquisadores (`NC-07`). **Não** atribuir `Ambrosia` à sua operação oficial.
+3. **Aurelia Services *(Subsidiária de Serviços & Catering da W&P)*:** Mantenedora direta da ONG *Children First*. Sua liderança está associada aos **testes clandestinos proibidos em carnes (`Ambrosia`)** e ao evento privado anterior relacionado a **`Manna`**; também concentra logística, segurança e resposta a incidentes.
+4. **ONG *Children First* *(Assistência Real + Laboratório Distribuído — `NC-02`)*:** Presta assistência genuína (moradia, estudo e carreira para órfãos e desassistidos — muitos crescem e se tornam funcionários ou veteranos da instituição) e constitui, **em seu conjunto**, ambiente de experimentação humana clandestina. **Não depende de um laboratório subterrâneo obrigatório** (`NC-14` `[ABERTO]` — subterrâneo suspenso como destino obrigatório).
 
-### 2.2 Os 4 Estágios Evolutivos da Bactéria
-A bactéria comestível criada pela W&P reproduz-se sob demanda controlada em **vegetais**, mas sofre **crescimento hipertrófico descontrolado em carnes (proteína animal)**, gerando deformações grotescas:
+### 2.2 Linhagem das Cepas & Duas Histórias de Exposição (`NC-04` / `NC-05` / `NC-06`)
+Não confundir **cepa**, **carga**, **grau (`D-00` a `D-X`)**, **arquétipo** e **histórico de exposição**: `D-00` a `D-X` são categorias de manifestação, não identificação de cepa nem fila obrigatória de transformações.
 
-| Estágio | Nome da Cepa | Divisão Responsável | Papel na História & Gameplay |
+| Ordem | Nome da Cepa | Divisão Histórica | Papel na História & Limite Narrativo |
 | :--- | :--- | :--- | :--- |
-| **1** | **`Eden-9`** | **W&P (Matriz)** | Primeira bactéria comestível descoberta; instável fora de laboratório. |
-| **2** | **`Ceres`** | **VitaTable (Vegetais)** | Estabilizada em vegetais. Servida na *Children First*. Causa **efeitos colaterais sutis e secretos** (gancho para continuação). |
-| **3** | **`Ambrosia`** | **Aurelia (Carnes — Proibido)** | Adaptação clandestina para proteína animal; gera hipertrofia muscular e deformações agressivas. |
-| **4** | **`Manna`** | **Cepa Final (Ápice)** | Mutação final que vazou no baile de gala. Seu ápice evolutivo é a **Entidade Celestial Alada com Olhos Dourados** (possível Chefe Final — a ironia sombria do "pão dos céus"). |
+| **1** | **`Eden-9`** | **W&P (Matriz)** | Primeira bactéria comestível descoberta; instável inicialmente fora de laboratório. |
+| **2** | **`Ceres`** | **VitaTable (Vegetais)** | Estabilizada comercialmente em vegetais, servida na *Children First*; possui efeitos secretos em acompanhamentos humanos prolongados. |
+| **3** | **`Ambrosia`** | **Aurelia (Carnes — Proibido)** | Transgressão clandestina das restrições sobre proteína animal; associada a hipertrofia muscular e deformações agressivas. |
+| **4** | **`Manna`** | **Cepa Mais Recente** *(evento privado Aurelia)* | Cepa mais recente que vazou a partir do evento privado anterior da *Aurelia* para a festa da *Children First*. **Seus limites máximos são desconhecidos inclusive para a própria W&P (`NC-06`).** *Não fixar a Entidade Alada como seu ápice comprovado (`NC-12` `[ABERTO]`).* |
 
-### 2.3 O Incidente do Baile de Gala & A Origem do Cinto na Claraboia
-* **O Vazamento (`AB-01/02`):** Um evento privado anterior da **Aurelia** precede a celebração (descoberto durante a exploração). Funcionários expostos nos testes clandestinos com carnes trabalharam no catering da festa da *Children First*, contaminando os pratos de carne servidos a convidados e funcionários (Daisy, Dylan e Tommy ingerem as carnes naturalmente).
-* **Por que Elisabeth e Emilly escaparam (`AB-03`):** Por motivos cotidianos — **Elisabeth** retirou dois sisos recentemente e está evitando certos alimentos; **Emilly** recusa por preferência alimentar — sem imunidade biológica especial.
-* **A Queda pela Claraboia (`L4` — Introdução do Cinto):** Um funcionário denunciante da *Aurelia* — já contaminado, mas que sabia dos crimes e tentava denunciar a empresa — usava um **cinto tático experimental com dispositivo criogênico/termogênico** para conter a própria infecção. Ele foi emboscado no terraço pelo **Mutante Alfa**, transformou-se em **Deformado `D-00`** e **despencou pela claraboia estilhaçada sobre o palco do Salão de Gala**.
-* **A Herança:** Na queda, o cinto desprendeu-se do corpo. Elisabeth recolhe a arma, a munição e o **Dispositivo Criogênico** integrado ao cinto para sobreviver.
-* **Elenco da Abertura & Regras Narrativas (`AB-06..09`):** **Daisy e Dylan** são irmãos funcionários da *Children First* (ocupação esportiva descartada; novas profissões em definição). **Dylan, Tommy e Marco** obedecem à regra autoral **1/1/1** (exatamente 1 sobrevivente, 1 morto e 1 Deformado conforme as escolhas/ações do jogador; parâmetros do resolvedor em deliberação).
+* **Duas histórias de exposição que coexistem (`NC-04`):**
+  1. **Exposição histórica às precursoras (`[AUTOR]`):** Veteranos adultos (antigos acolhidos) atravessaram anos de exposição controlada/prolongada às cepas precursoras; existem veteranos saudáveis, com complicações crônicas sob acompanhamento institucional (`NC-07`), transferidos, falecidos e deformados. **O Mutante Alfa é um adulto ex-acolhido pertencente a esta primeira história**: representa o **auge conhecido das pesquisas anteriores (`NC-05`)**, **nunca** atribuído a *Manna* no confronto do terraço e **nunca** sendo o primeiro chefe (`NC-11`).
+  2. **Contaminação recente por `Manna` (`[AUTOR]`):** Um banquete privado anterior da **Aurelia** precede a celebração da *Children First* (descoberto durante a exploração). Funcionários contaminados por *Manna* trabalharam no catering da festa, contaminando os pratos de carne servidos a convidados e funcionários (Daisy, Dylan e Tommy ingerem as carnes naturalmente).
+* **Horror estatístico & Ressignificação ambiental (`NC-08` / `NC-16`):** O cruzamento de fotografias públicas, fichas de acompanhamento clínico e registros administrativos distribuídos pela ONG revela o custo humano acumulado do programa — fazendo o jogador reler o que sempre esteve diante de seus olhos.
+
+### 2.3 Abertura, Origem do Cinto, Felix & Continuidade Espacial
+* **Por que Elisabeth e Emilly escaparam (`AB-03`):** Por motivos cotidianos — **Elisabeth** retirou dois sisos recentemente e evita certos alimentos; **Emilly** recusa por preferência alimentar — sem imunidade biológica especial.
+* **Origem do Cinto & A Queda pela Claraboia (`L4` / `NC-10` / `NC-18`):** O **cinto tático com dispositivo criogênico** foi concebido **antes de `Manna`** para contenção de experimentos secretos com cepas originais e contingências (`NC-10`). Um funcionário denunciante portava um desses cintos; emboscado no terraço pelo **Mutante Alfa** (já deformado), debilitado pela bactéria e sem conseguir conter eficazmente o quadro (`NC-18`), transformou-se em **Deformado `D-00`** e **despencou pela claraboia sobre o palco do Salão de Gala**. Na queda, Elisabeth recolhe a arma, a munição e o cinto — cuja eficácia depende da carga no momento do uso e evolui pelos aprimoramentos de gameplay (`NC-18`; profissão/circunstâncias exatas do denunciante permanecem em `[ABERTO]`).
+* **Felix (`L2` / `NC-15` / `NC-20`):** Mantém sua manipulação deliberada (`L2`); ao observar que o cinto tem utilidade operacional em Elisabeth contra a crise de *Manna*, conduz uma operação de contenção com a *Aurelia* visando ascensão ao círculo dos *Partners*. A crise alcança parte da cidade *(encenação do final no exterior em `[ABERTO]`)*.
+* **Continuidade espacial (`NC-13` / `NC-19` / `C4-P12`):** **Remover a porta sul do Salão de Gala (`T02`)** como acesso jogável direto ao exterior (`NC-13` `[AUTOR]`, a integrar na revisão espacial `v6` com restauração da parede sul). O retorno ao exterior segue o eixo institucional (`T02 ↔ T04 ↔ T03 ↔ T01 ↔ X02 ↔ X01`). O desbloqueio da saída principal será preferencialmente realizado pelo jogador via item-chave ou mecanismo elétrico (`NC-19` `[AUTOR]`, solução exata em `[ABERTO]`). O **Salão de Gala** é candidato prioritário à arena final (`NC-14` `[ABERTO]`).
+* **Elenco da Abertura & Regras Narrativas (`AB-06..09`):** **Daisy e Dylan** são irmãos funcionários da *Children First* (ocupação esportiva descartada; novas profissões em `[ABERTO]`). **Dylan, Tommy e Marco** obedecem à regra autoral **1/1/1** (exatamente 1 sobrevivente, 1 morto e 1 Deformado conforme as escolhas/ações do jogador; parâmetros do resolvedor em `[ABERTO]`).
 
 ---
 
@@ -125,7 +133,7 @@ flowchart LR
 | **2. Frigorífico & Câmaras Frias da *Aurelia*** | Onde ocorriam os testes proibidos com carnes (*Ambrosia*). | **Açougueiro/Carregador Hipertrofiado** (*Guarda Frontal*), **Carcaça Adaptada ao Frio** (*resistente ao Pulso Criogênico — exige `12G Firefly`*). |
 | **3. Ala Médica & Setor Pedagógico *Children First*** | Fachada humanitária, salas de aula (*Ma*) e registros secretos da *Cepa Ceres* (sem crianças no local). | **Segurança Mutado** (*Investida Lunge*), **Cão de Patrulha** (*Fotofóbico — para na Lanterna Flash*), documentos da *Cepa Ceres*. |
 | **4. Estufa Hidropônica da *VitaTable*** | Pesquisa vegetal invadida pela *Ambrosia*. | **Hospedeiro Simbiótico** (*Regeneração celular — só Fogo/Ácido trava*), **Casulo Esporulador** (*nuvem contaminante — exige `M4A1 5.56mm AP`*). |
-| **5. Câmara de Cultura Mãe (W&P / Cobertura)** | Coração da Cepa **Manna**. | Combinações dos biomas anteriores + **Possível Chefe Final: Entidade Celestial Alada com Olhos Dourados** (*Partes destrutíveis*). |
+| **5. Clímax / Confronto Derradeiro (`[ABERTO]`)** | *Salão de Gala (`T02`) é candidato prioritário (`NC-14`); subterrâneo suspenso como obrigatório.* | Combinações dos biomas anteriores + **Chefão derradeiro em `[ABERTO]`** (*arte da Entidade Celestial Alada continua candidata sem cepa, grau ou identidade fixados — `NC-12`*). |
 
 ---
 
@@ -133,9 +141,9 @@ flowchart LR
 
 * **Para Cora (Arte & Cenários):**
   * **Visual de Elisabeth:** mulher comum, sem auras mágicas; equipamentos são sempre físicos (cinto tático metálico/industrial, lanterna acoplada na arma, frascos de extrato vegetal *VitaTable*, cartuchos de purga cilíndricos).
-  * **Cenários:** seguir a ordem narrativa da abertura e a cadeia corporativa (**W&P / Aurelia / VitaTable / Children First**), respeitando orçamento de atlas e dois níveis de fidelidade (`A2`).
-  * **Chefes:** *Mutante Alfa* (terraço) e *Entidade Celestial Alada* (`docs/concepts/chefe_final_entidade_alada.png`, ápice da Cepa *Manna*).
+  * **Cenários:** seguir a ordem narrativa da abertura e a cadeia corporativa (**W&P / Aurelia / VitaTable / Children First**), respeitando orçamento de atlas e dois níveis de fidelidade (`A2`). Na revisão espacial `v6`, remover a porta sul de `T02` (`NC-13` / `C4-P12`).
+  * **Chefes:** *Mutante Alfa* (terraço em fase madura — auge conhecido das precursoras, `NC-05`/`NC-11`, nunca o primeiro chefe) e *Entidade Celestial Alada* (`docs/concepts/chefe_final_entidade_alada.png` — arte candidata em `[ABERTO]`, sem vinculação definitiva como ápice de *Manna*, `NC-12`).
 * **Para Tifa (Auditoria & Specs):**
-  * Toda nomenclatura de `Parasite Energy / PE / ATB / BP / Tool / SuperTool` está substituída na UI por **Bateria (`BAT`)**, **Calor (`HEAT / OVERHEAT`)**, **Pulso Criogênico**, **Choque Térmico**, **Carga Bacteriana (`MANNA %`)**, **Extrato Vegetal *VitaTable***, **Cartucho de Purga**, **Créditos de Emergência (`CR`)**, **Kit de Armeiro**, **Kit de Precisão** e **Modificação**.
+  * Toda nomenclatura de `Parasite Energy / PE / ATB / BP / Tool / SuperTool` está substituída na UI por **Bateria (`BAT`)**, **Calor (`HEAT / OVERHEAT`)**, **Pulso Criogênico**, **Choque Térmico**, **Carga Bacteriana (`MANNA %` — proposta `NC-21` de rótulo genérico em deliberação)**, **Extrato Vegetal *VitaTable***, **Cartucho de Purga**, **Créditos de Emergência (`CR`)**, **Kit de Armeiro**, **Kit de Precisão** e **Modificação**.
 * **Para Jill (Implementação Godot 4.3):**
   * Manter GDScript estritamente tipado, validar sempre em Godot 4.3 headless (`tests/run_all.gd`) antes de subir para `main`, manter o **Save v4** retrocompatível com saves `v2` e `v3` (com validação estrita antes de `reset_run()`) e manter cache LRU de atlas dentro do orçamento de memória.

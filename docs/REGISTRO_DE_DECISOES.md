@@ -70,7 +70,29 @@
 
 ---
 
-## Próxima Etapa — Rodada 2 (P1 Pendentes / `[PENDENTE]` / `[PROPOSTA]`)
-Aguardando especificações da **Tifa**, artes sequenciais da **Cora** e decisões autorais do **Ed**:
-* **Narrativa & Mundo (`[PENDENTE]`):** identidade e arena do **Primeiro Chefe** (pré-requisito da `T08`), profissões definitivas de Daisy/Dylan, gatilhos do Trio 1/1/1, fechamento da porta sul (`C4-P12`), reescrita dos diálogos antigos do prólogo (`BC-004`) e itens `L1`, `L5–L10`.
-* **Sistemas & Tuning (`[PROPOSTA]`):** validação em playtest dos percentuais `30% / 60% / 100%` dos Medkits `S/M/L`, loadout inicial específico do Felix em campanha, `M2`, `M6–M16`, `A3–A8`, `G3–G5`, `I1–I4`.
+## Planejamento Narrativo & Gameplay v0.3.1 (08/12/2026)
+
+> **Frase temática ratificada (`[AUTOR]` — direção narrativa interna; não necessariamente fala ou slogan ao jogador):**  
+> **A W&P não deseja destruir a humanidade. Deseja tornar-se indispensável a ela.**
+>
+> *Governança (§15 da pauta v0.3.1):* As referências **`NC-01..NC-21`** abaixo são identificadores locais da pauta consolidada; a **Tifa** atribui os IDs oficiais definitivos do Registro na auditoria seguinte, preservando integralmente o histórico anterior. Propostas (`[PROPOSTA]`) e reservas criativas (`[ABERTO]`) **não** são cânone nem autorização de implementação antecipada.
+
+| Ref. Local | Origem | Tema | Diretriz Consolidada | Status |
+| :--- | :---: | :--- | :--- | :---: |
+| **NC-01 / NC-02** | `[AUTOR]` | W&P & *Children First* como laboratório distribuído | W&P busca tornar-se indispensável pelo domínio dos meios de alimentação (propósito comercial prioritário coexistindo com benefício humanitário real; escala global implícita). *Children First* presta assistência genuína e opera, em seu conjunto, como ambiente de experimentação humana clandestina — sem depender de laboratório subterrâneo obrigatório. | **Aprovada (Direção)** |
+| **NC-03 / NC-09** | `[AUTOR/MANTIDO]` | Crianças fora da sede & Fotografia *Seeds of Life* | Crianças atuais permanecem fora da sede (no *American Great Dome* — provisório); zero violência/combate envolvendo crianças. A **mesma fotografia intacta** do coral *Seeds of Life* vista na recepção é reapresentada perto do encerramento. | **Aprovada (Direção)** |
+| **NC-04 / NC-05 / NC-06** | `[AUTOR]` | Duas histórias de exposição, **Alfa** & limites de **Manna** | Coexistem duas origens: (1) exposição histórica de veteranos adultos às cepas precursoras (`Eden-9/W&P`, `Ceres/VitaTable`, `Ambrosia/Aurelia` preservadas); (2) contaminação recente por `Manna` via banquete privado anterior da *Aurelia*. **Alfa** é um adulto ex-acolhido e representa o **auge conhecido das precursoras**, nunca atribuído a `Manna` no terraço e nunca o primeiro chefe (`NC-11`). `Manna` tem **limites desconhecidos inclusive para a W&P** (formulação antiga de `"Cepa Final (Ápice)"` / vínculo fixo à Entidade Alada corrigida na Bíblia `v3.3`). | **Aprovada (Direção)** |
+| **NC-07 / NC-08 / NC-16** | `[AUTOR]` | Veteranos, conflito ético, horror estatístico & ressignificação | Há veteranos com complicações crônicas e acompanhamento institucional, além de conflitos éticos entre pesquisadores. O cruzamento de álbuns, fichas clínicas e registros administrativos produz horror estatístico e backtracking cognitivo *(mecanismos concretos de UI em `[PROPOSTA]`)*. | **Aprovada (Direção)** |
+| **NC-10 / NC-18** | `[AUTOR]` | Origem e limitações iniciais do Cinto Criogênico | O cinto foi concebido **antes de `Manna`** para contenção de experimentos secretos com cepas originais e contingências; o denunciante portava um. Sua eficácia depende da carga no momento do uso e evolui por aprimoramentos; a derrota do denunciante envolve debilitamento biológico e possível diferença de habilidade *(profissão, fórmulas e encenação em `[ABERTO]`)*. | **Aprovada (Direção)** |
+| **NC-13 (`C4-P12`)** | `[AUTOR]` | Remoção da porta sul do Salão de Gala (`T02`) | Remover a porta sul de `T02` como acesso jogável direto ao exterior (retorno pelo eixo institucional `T02 ↔ T04 ↔ T03 ↔ T01 ↔ X02 ↔ X01`; referência correta `C4-P12`, eliminando `AB-10`). A integrar na revisão espacial `v6` com parede sul restaurada e migração limpa de saves. | **Aprovada (Aguardando v6)** |
+| **NC-15 / NC-20** | `[AUTOR/MANTIDO]` | Felix (`L2` + contenção operacional) | `L2` permanece válida (manipulação deliberada); Felix também observa a utilidade operacional do cinto em Elisabeth e conduz contenção da crise com a *Aurelia* visando os *Partners*. A crise alcança parte da cidade *(encenação final e segmentos jogáveis do Felix em `[ABERTO]`)*. | **Aprovada (Direção)** |
+| **NC-19** | `[AUTOR]` | Desbloqueio da saída principal da recepção | Preferencialmente realizado por intervenção do jogador (item-chave ou mecanismo elétrico). Solução exata, local e eventual relação com `T08` permanecem em `[ABERTO]`. | **Aprovada (Preferência)** |
+| **NC-12 / NC-14 / NC-17** | `[ABERTO]` | Destino final do Alfa, arena final & detalhes corporativos | 4 rotas abertas para o Alfa pós-terraço (final evoluído / secreto / precursor de entidade distinta / convergência posterior com Manna). Subterrâneo suspenso como obrigatório; Salão de Gala é candidato prioritário à arena final. Identidade civil/cepa exata do Alfa e sincronismo dos surtos permanecem abertos. | **Em deliberação** |
+| **NC-21** | `[PROPOSTA]` | Rótulo genérico de carga bacteriana no HUD | Recomendação de usar `Carga Bacteriana` ou `BIOLOAD` na UI em vez de atribuir toda exposição a `Manna` (coerente com cinto anterior a `Manna`). Sem alteração de código até ratificação do Ed. | **Em deliberação** |
+
+---
+
+## Próxima Etapa — Rodada 2 (P1 Pendentes / `[ABERTO]` / `[PROPOSTA]`)
+Aguardando revisão espacial **`v6`**, cartões de passagem e artes sequenciais da **Ordem 1** (`X01 → X02 → T01`, chegada civil), especificações/IDs oficiais da **Tifa** e decisões autorais do **Ed**:
+* **Narrativa & Mundo (`[ABERTO]`):** identidade e arena do **Primeiro Chefe** (pré-requisito da `T08`), rota final do Alfa e arena derradeira (`NC-12` / `NC-14`), mecanismo exato de desbloqueio da recepção (`NC-19`), profissões definitivas de Daisy/Dylan, gatilhos do Trio 1/1/1, convergência temporal dos veteranos, segmentos e arsenal do Felix (`F-N14`), ordem do exterior/`S03` (`F-N09`), reescrita dos diálogos antigos do prólogo (`BC-004`) e itens `L1`, `L5–L10`.
+* **Sistemas & Tuning (`[PROPOSTA]`):** rótulo `Carga Bacteriana` / `BIOLOAD` (`NC-21`), validação em playtest dos percentuais `30% / 60% / 100%` dos Medkits `S/M/L` e do cinto básico (`Critério 17`), `M2`, `M6–M16`, `A3–A8`, `G3–G5`, `I1–I4`.
