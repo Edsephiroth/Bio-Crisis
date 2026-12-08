@@ -119,5 +119,16 @@
     "pierce_falloff_first": 0.72,
     "pierce_falloff_step": 0.85,
     "pierce_falloff_min": 0.25
+  },
+  "medkits": {
+    "s_heal_pct": 0.30,
+    "m_heal_pct": 0.60,
+    "l_heal_pct": 1.00,
+    "campaign_random_drops_enabled": false,
+    "debug_random_drops_enabled": true
+  },
+  "save_point": {
+    "recent_damage_block_sec": 3.0,
+    "threat_radius_px": 220.0
   }
 }

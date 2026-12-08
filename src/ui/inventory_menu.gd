@@ -443,9 +443,10 @@ func _build_inventory_tab() -> void:
 					_refresh()
 				)
 			else:
+				var wb_ok: bool = GameState.is_workbench_available()
 				var use_st: bool = GameState.super_tools > 0
-				btn_sec.text = "MOD. PREC (Manter)" if use_st else "MOD (1 Kit Arm.)"
-				btn_sec.disabled = (GameState.tools <= 0 and GameState.super_tools <= 0)
+				btn_sec.text = ("MOD. PREC (Manter)" if use_st else "MOD (1 Kit Arm.)") if wb_ok else "BANCADA T08"
+				btn_sec.disabled = (not wb_ok) or (GameState.tools <= 0 and GameState.super_tools <= 0)
 				_style_button(btn_sec, Color(0.35, 0.25, 0.06, 0.9), Color(0.95, 0.75, 0.2, 0.9), Color(1.0, 0.9, 0.5), 1, 4)
 				btn_sec.pressed.connect(func() -> void:
 					var donor_idx: int = int(cur.get("index", -1))
@@ -455,9 +456,10 @@ func _build_inventory_tab() -> void:
 						_refresh()
 				)
 		elif inv_category == "armor" and not bool(cur.get("equipped", false)):
+			var wb_ok_a: bool = GameState.is_workbench_available()
 			var use_st_a: bool = GameState.super_tools > 0
-			btn_sec.text = "AJUSTE FINO (PREC.)" if use_st_a else "AJUSTE ARMADURA"
-			btn_sec.disabled = (GameState.tools <= 0 and GameState.super_tools <= 0)
+			btn_sec.text = ("AJUSTE FINO (PREC.)" if use_st_a else "AJUSTE ARMADURA") if wb_ok_a else "BANCADA T08"
+			btn_sec.disabled = (not wb_ok_a) or (GameState.tools <= 0 and GameState.super_tools <= 0)
 			_style_button(btn_sec, Color(0.35, 0.25, 0.06, 0.9), Color(0.95, 0.75, 0.2, 0.9), Color(1.0, 0.9, 0.5), 1, 4)
 			btn_sec.pressed.connect(func() -> void:
 				var donor_idx_a: int = int(cur.get("index", -1))
@@ -597,17 +599,27 @@ func _get_inventory_rows() -> Array[Dictionary]:
 			"desc": "Composto vegetal da subsidiária VitaTable (W&P). Desacelera em -65% a multiplicação da Cepa Manna por 90s e alivia +35 HP.",
 			"stats": "Manna Atual: %d%% | Desacelera -65%% (90s)" % int(ceil(GameState.infection)),
 		})
+		var has_purge_st: bool = GameState.in_safe_room and GameState.active_purge_station_id != ""
 		rows.append({
 			"kind": "purge_cartridge", "name": "Cartucho de Purga Celular", "type": "PURGA", "qty": GameState.purge_cartridges, "bp": 180,
 			"icon": "res://assets/icons/Pe1_icon_inv_card.png",
-			"desc": "Recurso raro usado na Estação de Descontaminação das Safe Rooms: erradica 100% da bactéria Manna (0%) e limpa todos os status!",
-			"stats": "Safe Room: %s | Manna Atual: %d%%" % [("DISPONÍVEL" if GameState.in_safe_room else "VÁ À SAFE ROOM"), int(ceil(GameState.infection))],
+			"desc": "Recurso raro usado em uma Estação de Descontaminação ativa: erradica 100% da bactéria Manna (0%) e limpa todos os status!",
+			"stats": "Estação de Purga: %s | Manna Atual: %d%%" % [("DISPONÍVEL" if has_purge_st else "REQUER ESTAÇÃO ATIVA"), int(ceil(GameState.infection))],
 		})
-		rows.append({
-			"kind": "medkit", "name": "Medkit (Trauma Físico)", "type": "MEDICINE", "qty": GameState.medkits, "bp": 50,
-			"icon": "res://assets/icons/Pe1_icon_inv_med.png",
-			"desc": "Curativo e analgésico de emergência. Restaura +160 HP físico (não elimina contaminação Manna).", "stats": "Heal HP: +160 HP",
-		})
+		for mt in [
+			["medkit_s", "s", "Medkit S (30% HP)", 40, "Kit compacto de trauma físico. Restaura 30% do HP máximo (não reduz Manna)."],
+			["medkit_m", "m", "Medkit M (60% HP)", 85, "Kit cirúrgico de campo. Restaura 60% do HP máximo (não reduz Manna)."],
+			["medkit_l", "l", "Medkit L (100% HP)", 160, "Kit médico completo de emergência. Restaura 100% do HP máximo (não reduz Manna)."],
+		]:
+			var tier_id: String = str(mt[1])
+			var heal_px: int = GameState.get_medkit_heal_amount(tier_id, GameState.max_hp)
+			rows.append({
+				"kind": str(mt[0]), "tier": tier_id, "name": str(mt[2]), "type": "MEDICINE",
+				"qty": GameState.get_medkit_tier_count(tier_id), "bp": int(mt[3]),
+				"icon": "res://assets/icons/Pe1_icon_inv_med.png",
+				"desc": str(mt[4]),
+				"stats": "Cura Física: +%d HP (não reduz contaminação Manna)" % heal_px,
+			})
 		rows.append({
 			"kind": "battery_cell", "name": "Célula de Bateria & Coolant", "type": "BATTERY", "qty": GameState.battery_cells, "bp": 75,
 			"icon": "res://assets/icons/Pe1_icon_inv_cure.png",
@@ -617,13 +629,13 @@ func _get_inventory_rows() -> Array[Dictionary]:
 		rows.append({
 			"kind": "tool", "name": "Kit de Armeiro (Modificação)", "type": "KIT", "qty": GameState.tools, "bp": 200,
 			"icon": "res://assets/icons/Pe1_icon_inv_tool.png",
-			"desc": "Kit usado nas abas GUN e ARMOR para transferir atributos e perks (consome o item doador).",
+			"desc": "Kit usado na Bancada T08 (abas GUN e ARMOR) para transferir atributos e perks (consome o item doador).",
 			"stats": "Modificação de Arma ou Armadura (Consome Doador)",
 		})
 		rows.append({
 			"kind": "super_tool", "name": "Kit de Precisão (Modificação)", "type": "PRECISÃO", "qty": GameState.super_tools, "bp": 500,
 			"icon": "res://assets/icons/Pe1_icon_inv_tool.png",
-			"desc": "Kit avançado: transfere atributos e perks para sua Arma ou Armadura SEM destruir o equipamento doador!",
+			"desc": "Kit avançado: transfere atributos e perks na Bancada T08 SEM destruir o equipamento doador!",
 			"stats": "Modificação de Precisão (Preserva Equipamento Doador)",
 		})
 		for ammo_id in ["9mm_pb", "9mm_hydra", "9mm_spartan", "12g_buckshot", "12g_firefly", "12g_rslug", "556_nato", "556_ap"]:
@@ -682,10 +694,16 @@ func _execute_inventory_primary(item: Dictionary) -> void:
 		if GameState.use_purge_station(pos2):
 			feedback_msg = "Purga Celular concluída! Contaminação Manna zerada (0%)."
 		else:
-			feedback_msg = "Vá até uma Safe Room com contaminação ativa para usar o Cartucho de Purga."
+			feedback_msg = "Requer uma Estação de Descontaminação ativa e contaminação Manna > 0%."
+	elif kind == "medkit_s" or kind == "medkit_m" or kind == "medkit_l":
+		var tier_u: String = str(item.get("tier", "s"))
+		if GameState.use_medkit_tier(tier_u):
+			feedback_msg = "Medkit %s utilizado (+%d HP físico)!" % [tier_u.to_upper(), GameState.get_medkit_heal_amount(tier_u, GameState.max_hp)]
+		else:
+			feedback_msg = "Sem Medkit %s disponível ou HP já está cheio." % tier_u.to_upper()
 	elif kind == "medkit":
 		if GameState.use_medkit():
-			feedback_msg = "Medkit utilizado (+160 HP físico)!"
+			feedback_msg = "Medkit utilizado!"
 		else:
 			feedback_msg = "Sem Medkits ou HP já está cheio."
 	elif kind == "battery_cell":
@@ -947,11 +965,12 @@ func _build_status_tune_tab() -> void:
 	bp_vb.add_theme_constant_override("separation", 6)
 	bp_panel.add_child(bp_vb)
 
+	var wb_available: bool = GameState.is_workbench_available()
 	var bp_hdr := HBoxContainer.new()
 	var btitle := Label.new()
 	btitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btitle.text = "BANCADA — EVOLUÇÃO DIRETA DA ARMA, COLETE E CINTO"
-	btitle.modulate = Color(0.45, 0.92, 1.0)
+	btitle.text = "BANCADA T08 — EVOLUÇÃO DIRETA DA ARMA, COLETE E CINTO" if wb_available else "BANCADA T08 — BLOQUEADA (Requer Central de Segurança T08)"
+	btitle.modulate = Color(0.45, 0.92, 1.0) if wb_available else Color(1.0, 0.58, 0.32)
 	btitle.add_theme_font_size_override("font_size", 11)
 	bp_hdr.add_child(btitle)
 
@@ -1003,7 +1022,7 @@ func _build_status_tune_tab() -> void:
 		btn.custom_minimum_size = Vector2(64, 28)
 		btn.add_theme_font_size_override("font_size", 10)
 		btn.text = "%d CR" % cost
-		btn.disabled = GameState.bp < cost
+		btn.disabled = (not wb_available) or (GameState.bp < cost)
 		_style_button(btn, Color(0.16, 0.18, 0.24, 0.95), Color(0.45, 0.48, 0.58, 0.9), Color.WHITE, 1, 4)
 		btn.pressed.connect(func() -> void:
 			feedback_msg = GameState.spend_bp_upgrade(uid)
@@ -1160,19 +1179,29 @@ func _build_settings_tab() -> void:
 			_refresh()
 	))
 
-	# Green SAVE TO MEMORY CARD button
+	# Relógio de Ponto / Terminal manual save button (REV 1.1: TS-02)
+	var can_reach_terminal: bool = GameState.in_safe_room or GameState.active_save_terminal_id != ""
 	var save_btn := Button.new()
 	save_btn.custom_minimum_size = Vector2(0, 42)
 	save_btn.add_theme_font_size_override("font_size", 12)
-	save_btn.text = "✓  SAVE TO MEMORY CARD" if GameState.in_safe_room else "✓  SAVE TO MEMORY CARD (Vá para a Safe Room)"
-	save_btn.disabled = not GameState.in_safe_room
+	save_btn.text = "✓  RELÓGIO DE PONTO — REGISTRAR" if can_reach_terminal else "✓  RELÓGIO DE PONTO (Aproxime-se de um Terminal ou Safe Room)"
+	save_btn.disabled = not can_reach_terminal
 	_style_button(save_btn, Color(0.03, 0.24, 0.16, 0.92), Color(0.12, 0.88, 0.55, 1.0), Color(0.45, 1.0, 0.78), 1, 5)
 	save_btn.pressed.connect(func() -> void:
 		var lvl: ChildrenFirstHall = _get_level()
-		var pos: Vector2 = lvl.player.global_position if lvl != null else Vector2(-1, -1)
-		if GameState.save_game(pos):
-			feedback_msg = "Progresso salvo no Memory Card!"
-			_refresh()
+		var pos: Vector2 = lvl.player.global_position if (lvl != null and lvl.player != null) else Vector2(-1, -1)
+		var c_img: Image = lvl.collision_img if lvl != null else null
+		var term_id: String = GameState.active_save_terminal_id if GameState.active_save_terminal_id != "" else ("safe_room_terminal" if GameState.in_safe_room else "")
+		var sres: Dictionary = GameState.save_game_at_terminal(term_id, pos, get_tree(), c_img)
+		if bool(sres.get("ok", false)):
+			feedback_msg = "Registro efetuado no Relógio de Ponto!"
+		else:
+			var rsn: String = str(sres.get("reason", ""))
+			if rsn == "immediate_danger" or rsn == "recent_damage":
+				feedback_msg = "Perigo imediato! Afaste ameaças antes de registrar."
+			else:
+				feedback_msg = "Não foi possível gravar o registro."
+		_refresh()
 	)
 	opt_vb.add_child(save_btn)
 

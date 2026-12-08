@@ -5,11 +5,17 @@ extends Node
 const SAVE_PATH: String = "user://bio_crisis_save_1.json"
 const SAVE_TMP_PATH: String = "user://bio_crisis_save_1.json.tmp"
 const SAVE_BAK_PATH: String = "user://bio_crisis_save_1.json.bak"
+const AUTOSAVE_PATH: String = "user://bio_crisis_autosave.json"
 const SAVE_MIN_VERSION: int = SaveService.MIN_VERSION
 const SAVE_CURRENT_VERSION: int = SaveService.CURRENT_VERSION
 
-## T-00: tests set this to an isolated user:// path so the player's real save is never touched.
+## T-00: tests set these to isolated user:// paths so the player's real saves are never touched.
 var save_path_override: String = ""
+var autosave_path_override: String = ""
+
+## REV 1.1: Explicit separation between prototype/debug mode (D-A5) and campaign contract.
+var campaign_mode: bool = false
+var debug_workbench_override: bool = true
 
 var level: int = 1
 var exp: int = 0
@@ -22,6 +28,10 @@ var base_attack: int = 25
 var bp: int = 0
 var play_time_seconds: float = 0.0
 
+## REV 1.1 (TS-01): Tiered Medkits S / M / L (30% / 60% / 100%); legacy `medkits` stays synced as total.
+var medkits_s: int = 2
+var medkits_m: int = 1
+var medkits_l: int = 0
 var medkits: int = 3
 var battery_cells: int = 2
 var veggie_extracts: int = 2
@@ -40,6 +50,7 @@ var _hud_sync_accum: float = 0.0
 var _safe_heal_accum: float = 0.0
 var last_end_reason: String = ""
 var dialogue_close_grace_timer: float = 0.0
+var last_damage_taken_sec: float = -999.0
 
 var ammo_by_caliber: Dictionary = {
 	"9mm": 120,
@@ -84,8 +95,14 @@ var _poison_accum: float = 0.0
 
 var selected_boss_part: String = "body" # "arms", "body", "core"
 
+## Derived runtime service/location state (NEVER serialized as remote-unlock flags — TS-02, TS-03, TS-05)
 var in_safe_room: bool = false
 var active_safe_room_rect: Rect2 = Rect2()
+var active_safe_room_id: String = ""
+var _autosaved_safe_room_id: String = ""
+var active_save_terminal_id: String = ""
+var active_purge_station_id: String = ""
+var active_workbench_station_id: String = ""
 var is_menu_open: bool = false
 var is_dialogue_open: bool = false
 var is_game_over: bool = false
@@ -95,6 +112,7 @@ var crt_enabled: bool = true
 var current_room_id: String = "gala_hall"
 var saved_player_pos: Vector2 = Vector2(-1, -1)
 var pending_load_from_save: bool = false
+var pending_load_slot: String = "manual" # "manual" or "autosave"
 var has_keycard: bool = false
 var gala_south_door_unlocked: bool = false
 var collected_pickups: Dictionary = {}
@@ -102,6 +120,9 @@ var defeated_enemy_keys: Dictionary = {}
 var triggered_hazards: Dictionary = {}
 var seen_dialogues: Dictionary = {}
 var world_state: WorldState = WorldState.new()
+
+## REV 1.1 (SR-07 / A16 / A27): Alpha Mutant at Children First is NEVER the First Boss that unlocks T08.
+const FIRST_BOSS_EXCLUDED_IDS: Array[String] = ["cf_main_hall_alpha_01", "main_hall_boss", "alpha_mutant"]
 
 var virtual_move_vector: Vector2 = Vector2.ZERO
 
@@ -113,6 +134,8 @@ var bestiary_kills: Dictionary = {}
 ## Hidden organic weapon familiarity (0.0 = inexperienced -> 1.0 = steady handling). Never shown as a bar/number.
 var weapon_familiarity: Dictionary = {}
 
+## REV 1.1 (TS-06 / L3): Historical index order preserved strictly for debug switcher & legacy migration.
+## In campaign mode, ONLY "elisabeth" and "felix" are playable (each with isolated individual state).
 const PLAYABLE_CHARACTERS: Array[Dictionary] = [
 	{
 		"id": "elisabeth",
@@ -128,7 +151,7 @@ const PLAYABLE_CHARACTERS: Array[Dictionary] = [
 		"id": "agatha",
 		"name": "Agatha",
 		"short_name": "AGATHA",
-		"role": "SURVIVOR",
+		"role": "SURVIVOR (DEBUG)",
 		"atlas_id": "agatha",
 		"scale": 0.48,
 	},
@@ -136,7 +159,7 @@ const PLAYABLE_CHARACTERS: Array[Dictionary] = [
 		"id": "felix",
 		"name": "Felix",
 		"short_name": "FELIX",
-		"role": "SURVIVOR",
+		"role": "COPROTAGONIST",
 		"atlas_id": "felix",
 		"scale": 0.49,
 	},
@@ -144,7 +167,7 @@ const PLAYABLE_CHARACTERS: Array[Dictionary] = [
 		"id": "lucia",
 		"name": "Lucia",
 		"short_name": "LUCIA",
-		"role": "SURVIVOR",
+		"role": "SURVIVOR (DEBUG)",
 		"atlas_id": "lucia",
 		"scale": 0.48,
 	},
@@ -152,12 +175,14 @@ const PLAYABLE_CHARACTERS: Array[Dictionary] = [
 		"id": "emilly",
 		"name": "Emilly",
 		"short_name": "EMILLY",
-		"role": "SURVIVOR",
+		"role": "SURVIVOR (DEBUG)",
 		"atlas_id": "emilly",
 		"scale": 0.48,
 	},
 ]
 var active_character_index: int = 0
+var active_character_id: String = "elisabeth"
+var character_profiles: Dictionary = {}
 
 const EXP_CHART: Dictionary = {
 	1: 3, 2: 8, 3: 19, 4: 28, 5: 45, 6: 70, 7: 105, 8: 150, 9: 210, 10: 290,
@@ -210,7 +235,13 @@ func get_balance_bool(section: String, key: String, fallback: bool) -> bool:
 	return fallback
 
 
-func reset_run() -> void:
+func reset_run(start_in_campaign_mode: bool = false) -> void:
+	campaign_mode = start_in_campaign_mode
+	debug_workbench_override = not start_in_campaign_mode
+	active_character_index = 0
+	active_character_id = "elisabeth"
+	character_profiles = {}
+
 	weapons = BioDatabase.create_starter_weapons()
 	armors = BioDatabase.create_starter_armors()
 	equipped_weapon_index = 1 if weapons.size() > 1 else 0
@@ -226,7 +257,15 @@ func reset_run() -> void:
 	base_attack = 25
 	bp = 0
 	play_time_seconds = 0.0
-	medkits = 3
+	if campaign_mode:
+		medkits_s = 0
+		medkits_m = 0
+		medkits_l = 0
+	else:
+		medkits_s = 2
+		medkits_m = 1
+		medkits_l = 0
+	_sync_legacy_medkit_total()
 	battery_cells = 2
 	veggie_extracts = 2
 	purge_cartridges = 2
@@ -240,6 +279,7 @@ func reset_run() -> void:
 	_manna_stage_announced = 0
 	_hud_sync_accum = 0.0
 	dialogue_close_grace_timer = 0.0
+	last_damage_taken_sec = -999.0
 	ammo_by_type = {
 		"9mm_pb": int(round(get_balance("prologue_ammo", "start_9mm_pb", 15.0))),
 		"9mm_hydra": int(round(get_balance("prologue_ammo", "start_9mm_hydra", 6.0))),
@@ -274,6 +314,11 @@ func reset_run() -> void:
 	selected_boss_part = "body"
 	in_safe_room = false
 	active_safe_room_rect = Rect2()
+	active_safe_room_id = ""
+	_autosaved_safe_room_id = ""
+	active_save_terminal_id = ""
+	active_purge_station_id = ""
+	active_workbench_station_id = ""
 	is_menu_open = false
 	is_dialogue_open = false
 	is_game_over = false
@@ -282,6 +327,7 @@ func reset_run() -> void:
 	is_victory = false
 	current_room_id = "gala_hall"
 	saved_player_pos = Vector2(-1, -1)
+	pending_load_slot = "manual"
 	has_keycard = false
 	gala_south_door_unlocked = false
 	collected_pickups = {}
@@ -448,15 +494,345 @@ func record_weapon_fire(weapon: WeaponData) -> void:
 	weapon_familiarity[key] = clampf(cur + step, 0.0, 1.0)
 
 
+func get_character_index_for_id(cid: String) -> int:
+	for i in range(PLAYABLE_CHARACTERS.size()):
+		if str(PLAYABLE_CHARACTERS[i].get("id", "")) == cid:
+			return i
+	return -1
+
+
 func get_active_character() -> Dictionary:
-	return PLAYABLE_CHARACTERS[active_character_index % PLAYABLE_CHARACTERS.size()]
+	var idx: int = get_character_index_for_id(active_character_id)
+	if idx >= 0:
+		active_character_index = idx
+		return PLAYABLE_CHARACTERS[idx]
+	var safe_idx: int = clampi(active_character_index, 0, PLAYABLE_CHARACTERS.size() - 1)
+	active_character_index = safe_idx
+	active_character_id = str(PLAYABLE_CHARACTERS[safe_idx].get("id", "elisabeth"))
+	return PLAYABLE_CHARACTERS[safe_idx]
 
 
 func cycle_playable_character() -> Dictionary:
+	# REV 1.1 (A25): Debug character switcher is strictly disabled in campaign mode.
+	if campaign_mode:
+		EventBus.toast_message.emit("Troca livre de personagem indisponível no modo campanha.", Color(1.0, 0.55, 0.35))
+		return get_active_character()
 	active_character_index = (active_character_index + 1) % PLAYABLE_CHARACTERS.size()
-	var ch: Dictionary = get_active_character()
+	var ch: Dictionary = PLAYABLE_CHARACTERS[active_character_index]
+	active_character_id = str(ch.get("id", "elisabeth"))
 	EventBus.player_stats_changed.emit()
 	return ch
+
+
+func _serialize_weapons_list(w_list: Array[WeaponData]) -> Array:
+	var out: Array = []
+	for w in w_list:
+		var perks_arr: Array = []
+		for pk in w.perks:
+			perks_arr.append(str(pk))
+		out.append({
+			"id": w.id,
+			"display_name": w.display_name,
+			"caliber": w.caliber,
+			"attack_bonus": w.attack_bonus,
+			"range_px": w.range_px,
+			"rate_of_fire": w.rate_of_fire,
+			"capacity": w.capacity,
+			"mag_current": w.mag_current,
+			"fire_pattern": w.fire_pattern,
+			"shot_interval": w.shot_interval,
+			"loaded_ammo_type": w.loaded_ammo_type,
+			"attachment_id": w.attachment_id,
+			"supports_attachment": w.supports_attachment,
+			"is_melee": w.is_melee,
+			"max_perks": w.max_perks,
+			"perks": perks_arr,
+			"icon_path": w.icon_path,
+			"description": w.description,
+		})
+	return out
+
+
+func _deserialize_weapons_list(raw_list: Array) -> Array[WeaponData]:
+	var catalog_by_id: Dictionary = BioDatabase.get_weapon_catalog_by_id()
+	var loaded_weapons: Array[WeaponData] = []
+	for wd in raw_list:
+		if wd is Dictionary:
+			var d: Dictionary = wd as Dictionary
+			var wid: String = str(d.get("id", "tactical_9mm"))
+			var tmpl: WeaponData = catalog_by_id.get(wid, null) as WeaponData
+			var w := WeaponData.new()
+			w.id = wid
+			w.display_name = str(d.get("display_name", tmpl.display_name if tmpl != null else "9mm Tática"))
+			w.caliber = str(d.get("caliber", tmpl.caliber if tmpl != null else "9mm"))
+			w.attack_bonus = int(d.get("attack_bonus", tmpl.attack_bonus if tmpl != null else 15))
+			w.range_px = float(d.get("range_px", tmpl.range_px if tmpl != null else 230.0))
+			w.rate_of_fire = int(d.get("rate_of_fire", tmpl.rate_of_fire if tmpl != null else 1))
+			w.capacity = int(d.get("capacity", tmpl.capacity if tmpl != null else 15))
+			w.mag_current = clampi(int(d.get("mag_current", w.capacity)), 0, w.capacity)
+			w.fire_pattern = str(d.get("fire_pattern", tmpl.fire_pattern if tmpl != null else "semi"))
+			w.shot_interval = float(d.get("shot_interval", tmpl.shot_interval if tmpl != null else 0.14))
+			w.loaded_ammo_type = str(d.get("loaded_ammo_type", tmpl.loaded_ammo_type if tmpl != null else "9mm_pb"))
+			w.attachment_id = str(d.get("attachment_id", tmpl.attachment_id if tmpl != null else "strobe_light"))
+			w.supports_attachment = bool(d.get("supports_attachment", tmpl.supports_attachment if tmpl != null else true))
+			w.is_melee = bool(d.get("is_melee", tmpl.is_melee if tmpl != null else false))
+			w.max_perks = int(d.get("max_perks", tmpl.max_perks if tmpl != null else 4))
+			if d.get("perks") is Array:
+				var pks := PackedStringArray()
+				for pv in (d["perks"] as Array):
+					pks.append(str(pv))
+				w.perks = pks
+			elif tmpl != null:
+				w.perks = tmpl.perks.duplicate()
+			w.icon_path = str(d.get("icon_path", tmpl.icon_path if tmpl != null else "res://assets/icons/Pe1_icon_inv_pistol.png"))
+			w.description = str(d.get("description", tmpl.description if tmpl != null else ""))
+			loaded_weapons.append(w)
+	return loaded_weapons
+
+
+func _serialize_armors_list(a_list: Array[ArmorData]) -> Array:
+	var out: Array = []
+	for a in a_list:
+		var aperks_arr: Array = []
+		for apk in a.perks:
+			aperks_arr.append(str(apk))
+		out.append({
+			"id": a.id,
+			"display_name": a.display_name,
+			"defense_bonus": a.defense_bonus,
+			"thermal_defense": a.thermal_defense,
+			"hp_bonus": a.hp_bonus,
+			"max_perks": a.max_perks,
+			"perks": aperks_arr,
+			"icon_path": a.icon_path,
+			"description": a.description,
+		})
+	return out
+
+
+func _deserialize_armors_list(raw_list: Array) -> Array[ArmorData]:
+	var armor_by_id: Dictionary = BioDatabase.get_armor_catalog_by_id()
+	var loaded_armors: Array[ArmorData] = []
+	for ad in raw_list:
+		if ad is Dictionary:
+			var d: Dictionary = ad as Dictionary
+			var aid: String = str(d.get("id", "gala_jacket"))
+			var tmpl_a: ArmorData = armor_by_id.get(aid, null) as ArmorData
+			var a := ArmorData.new()
+			a.id = aid
+			a.display_name = str(d.get("display_name", tmpl_a.display_name if tmpl_a != null else "Jaqueta de Gala"))
+			a.defense_bonus = int(d.get("defense_bonus", tmpl_a.defense_bonus if tmpl_a != null else 6))
+			a.thermal_defense = int(d.get("thermal_defense", d.get("pe_defense_bonus", tmpl_a.thermal_defense if tmpl_a != null else 4)))
+			a.hp_bonus = int(d.get("hp_bonus", tmpl_a.hp_bonus if tmpl_a != null else 0))
+			a.max_perks = int(d.get("max_perks", tmpl_a.max_perks if tmpl_a != null else 4))
+			if d.get("perks") is Array:
+				var apks := PackedStringArray()
+				for apv in (d["perks"] as Array):
+					apks.append(str(apv))
+				a.perks = apks
+			elif tmpl_a != null:
+				a.perks = tmpl_a.perks.duplicate()
+			a.icon_path = str(d.get("icon_path", tmpl_a.icon_path if tmpl_a != null else "res://assets/icons/Pe1_icon_inv_jacket.png"))
+			a.description = str(d.get("description", tmpl_a.description if tmpl_a != null else ""))
+			loaded_armors.append(a)
+	return loaded_armors
+
+
+func snapshot_active_character_profile(world_pos: Vector2 = Vector2(-1, -1)) -> Dictionary:
+	var prof: Dictionary = {
+		"id": active_character_id,
+		"level": level,
+		"exp": exp,
+		"exp_to_next": exp_to_next,
+		"hp": hp,
+		"max_hp": max_hp,
+		"battery": battery,
+		"max_battery": max_battery,
+		"base_attack": base_attack,
+		"bp": bp,
+		"medkits_s": medkits_s,
+		"medkits_m": medkits_m,
+		"medkits_l": medkits_l,
+		"battery_cells": battery_cells,
+		"veggie_extracts": veggie_extracts,
+		"purge_cartridges": purge_cartridges,
+		"tools": tools,
+		"super_tools": super_tools,
+		"cryo_pulse_level": cryo_pulse_level,
+		"infection": infection,
+		"infection_pause_timer": infection_pause_timer,
+		"veggie_slow_timer": veggie_slow_timer,
+		"battery_heat": battery_heat,
+		"battery_overheat_timer": battery_overheat_timer,
+		"ammo_by_type": ammo_by_type.duplicate(true),
+		"weapons": _serialize_weapons_list(weapons),
+		"armors": _serialize_armors_list(armors),
+		"equipped_weapon_index": equipped_weapon_index,
+		"equipped_armor_index": equipped_armor_index,
+		"weapon_familiarity": weapon_familiarity.duplicate(true),
+		"room_id": current_room_id,
+		"pos_x": world_pos.x,
+		"pos_y": world_pos.y,
+	}
+	character_profiles[active_character_id] = prof
+	return prof
+
+
+func _create_default_character_profile(char_id: String) -> Dictionary:
+	var starter_w: Array[WeaponData] = BioDatabase.create_starter_weapons()
+	var starter_a: Array[ArmorData] = BioDatabase.create_starter_armors()
+	var base_max_hp: int = get_hp_for_level(1) + (starter_a[0].hp_bonus if not starter_a.is_empty() else 0)
+	if char_id == "felix":
+		base_max_hp = 400 + (starter_a[0].hp_bonus if not starter_a.is_empty() else 0)
+	return {
+		"id": char_id,
+		"level": 1,
+		"exp": 0,
+		"exp_to_next": get_exp_for_next_level(1),
+		"hp": base_max_hp,
+		"max_hp": base_max_hp,
+		"battery": 100.0,
+		"max_battery": 100.0,
+		"base_attack": 22 if char_id == "felix" else 25,
+		"bp": 0,
+		"medkits_s": 0 if campaign_mode else 1,
+		"medkits_m": 0,
+		"medkits_l": 0,
+		"battery_cells": 0 if char_id == "felix" else 2,
+		"veggie_extracts": 0 if campaign_mode else 1,
+		"purge_cartridges": 0,
+		"tools": 0,
+		"super_tools": 0,
+		"cryo_pulse_level": 1,
+		"infection": 0.0,
+		"infection_pause_timer": 0.0,
+		"veggie_slow_timer": 0.0,
+		"battery_heat": 0.0,
+		"battery_overheat_timer": 0.0,
+		"ammo_by_type": {
+			"9mm_pb": 12 if char_id == "felix" else 15,
+			"9mm_hydra": 0,
+			"9mm_spartan": 0,
+			"12g_buckshot": 0,
+			"12g_firefly": 0,
+			"12g_rslug": 0,
+			"556_nato": 0,
+			"556_ap": 0,
+		},
+		"weapons": _serialize_weapons_list(starter_w),
+		"armors": _serialize_armors_list(starter_a),
+		"equipped_weapon_index": 0 if char_id == "felix" else (1 if starter_w.size() > 1 else 0),
+		"equipped_armor_index": 0,
+		"weapon_familiarity": {},
+		"room_id": current_room_id,
+		"pos_x": -1.0,
+		"pos_y": -1.0,
+	}
+
+
+func _apply_character_profile(prof: Dictionary) -> void:
+	level = maxi(1, int(prof.get("level", 1)))
+	exp = maxi(0, int(prof.get("exp", 0)))
+	exp_to_next = maxi(1, int(prof.get("exp_to_next", get_exp_for_next_level(level))))
+	max_hp = maxi(1, int(prof.get("max_hp", 445)))
+	hp = clampi(int(prof.get("hp", max_hp)), 1, max_hp)
+	max_battery = maxf(1.0, float(prof.get("max_battery", 100.0)))
+	battery = clampf(float(prof.get("battery", max_battery)), 0.0, max_battery)
+	base_attack = maxi(1, int(prof.get("base_attack", 25)))
+	bp = maxi(0, int(prof.get("bp", 0)))
+	medkits_s = maxi(0, int(prof.get("medkits_s", 0)))
+	medkits_m = maxi(0, int(prof.get("medkits_m", 0)))
+	medkits_l = maxi(0, int(prof.get("medkits_l", 0)))
+	_sync_legacy_medkit_total()
+	battery_cells = maxi(0, int(prof.get("battery_cells", 0)))
+	veggie_extracts = maxi(0, int(prof.get("veggie_extracts", 0)))
+	purge_cartridges = maxi(0, int(prof.get("purge_cartridges", 0)))
+	tools = maxi(0, int(prof.get("tools", 0)))
+	super_tools = maxi(0, int(prof.get("super_tools", 0)))
+	cryo_pulse_level = maxi(1, int(prof.get("cryo_pulse_level", 1)))
+	infection = clampf(float(prof.get("infection", 0.0)), 0.0, 99.0)
+	infection_pause_timer = maxf(0.0, float(prof.get("infection_pause_timer", 0.0)))
+	veggie_slow_timer = maxf(0.0, float(prof.get("veggie_slow_timer", 0.0)))
+	battery_heat = clampf(float(prof.get("battery_heat", 0.0)), 0.0, 100.0)
+	battery_overheat_timer = maxf(0.0, float(prof.get("battery_overheat_timer", 0.0)))
+	if prof.get("ammo_by_type") is Dictionary:
+		ammo_by_type = (prof["ammo_by_type"] as Dictionary).duplicate(true)
+	_sync_caliber_totals_from_types()
+	if prof.get("weapons") is Array:
+		var loaded_w: Array[WeaponData] = _deserialize_weapons_list(prof["weapons"] as Array)
+		if not loaded_w.is_empty():
+			weapons = loaded_w
+	if prof.get("armors") is Array:
+		var loaded_a: Array[ArmorData] = _deserialize_armors_list(prof["armors"] as Array)
+		if not loaded_a.is_empty():
+			armors = loaded_a
+	equipped_weapon_index = clampi(int(prof.get("equipped_weapon_index", 0)), 0, maxi(0, weapons.size() - 1))
+	equipped_armor_index = clampi(int(prof.get("equipped_armor_index", 0)), 0, maxi(0, armors.size() - 1))
+	if prof.get("weapon_familiarity") is Dictionary:
+		weapon_familiarity = (prof["weapon_familiarity"] as Dictionary).duplicate(true)
+	else:
+		weapon_familiarity = {}
+
+
+## REV 1.1 (A26 / TS-06): Narrative switch between playable protagonists (Elisabeth / Felix).
+## Preserves isolated individual HP/Manna/inventory/weapons while sharing world_state and doors.
+func switch_protagonist(target_id: String, current_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
+	if not SaveService.CAMPAIGN_PLAYABLE_IDS.has(target_id):
+		return false
+	if target_id == active_character_id:
+		return true
+	snapshot_active_character_profile(current_world_pos)
+	var next_prof: Dictionary = {}
+	if character_profiles.has(target_id) and character_profiles[target_id] is Dictionary:
+		next_prof = (character_profiles[target_id] as Dictionary).duplicate(true)
+	else:
+		next_prof = _create_default_character_profile(target_id)
+		character_profiles[target_id] = next_prof.duplicate(true)
+	active_character_id = target_id
+	var idx: int = get_character_index_for_id(target_id)
+	if idx >= 0:
+		active_character_index = idx
+	_apply_character_profile(next_prof)
+	# Clear derived runtime service locations on protagonist switch
+	active_save_terminal_id = ""
+	active_purge_station_id = ""
+	active_workbench_station_id = ""
+	active_safe_room_id = ""
+	_autosaved_safe_room_id = ""
+	in_safe_room = false
+	is_reloading = false
+	reload_timer = 0.0
+	EventBus.player_stats_changed.emit()
+	return true
+
+
+## REV 1.1 (SR-07 / A16 / A27): Marks the First Boss resolved; Alpha Mutant at Children First is strictly excluded.
+func mark_first_boss_resolved(boss_id: String) -> bool:
+	var cid: String = WorldState.resolve_canonical_id(boss_id)
+	if cid == "" or FIRST_BOSS_EXCLUDED_IDS.has(boss_id) or FIRST_BOSS_EXCLUDED_IDS.has(cid):
+		return false
+	set_story_flag("first_boss_resolved")
+	set_story_flag("boss_resolved_" + cid)
+	return true
+
+
+## REV 1.1 (TS-03 / A15-A17): T08 Security Central workbench requires Shotgun + First Boss + T08 access event.
+func is_t08_unlocked() -> bool:
+	return has_story_flag("shotgun_acquired") and has_story_flag("first_boss_resolved") and has_story_flag("t08_access_event_completed")
+
+
+func is_workbench_available() -> bool:
+	if not campaign_mode and debug_workbench_override:
+		return true
+	return is_t08_unlocked() and active_workbench_station_id != "" and active_character_id == "elisabeth"
+
+
+func _workbench_locked_message() -> String:
+	if active_character_id != "elisabeth":
+		return "Bancada de Modificação T08 restrita ao equipamento tático da Elisabeth."
+	if not is_t08_unlocked():
+		return "Bancada T08 bloqueada: exige Espingarda, Primeiro Chefe derrotado e liberação da Central de Segurança."
+	return "Modificação e upgrades exigem acesso presencial à Bancada da Central de Segurança (T08)."
 
 
 func get_ammo_for_type(ammo_type: String) -> int:
@@ -703,6 +1079,8 @@ func cycle_weapon_attachment(weapon_idx: int) -> String:
 
 
 func tune_weapon(target_idx: int, donor_idx: int, use_super_tool: bool = false) -> String:
+	if not is_workbench_available():
+		return _workbench_locked_message()
 	if use_super_tool and super_tools <= 0:
 		return "Você precisa de 1 Kit de Precisão para Modificação sem destruir a arma doadora."
 	if not use_super_tool and tools <= 0:
@@ -745,11 +1123,13 @@ func tune_weapon(target_idx: int, donor_idx: int, use_super_tool: bool = false) 
 	AudioManager.play_sfx("level_up", -3.0, 0.05)
 	EventBus.player_stats_changed.emit()
 	var perk_str: String = (" | Perks: " + ", ".join(transferred_perks)) if not transferred_perks.is_empty() else ""
-	var tool_tag: String = "SUPER-TUNE" if use_super_tool else "TUNE"
+	var tool_tag: String = "MOD. PREC." if use_super_tool else "MODIFICAÇÃO"
 	return "%s! %s +%d ATK, +%dpx, +%d Cap%s" % [tool_tag, target.display_name, atk_gain, int(rng_gain), cap_gain, perk_str]
 
 
 func tune_armor(target_idx: int, donor_idx: int, use_super_tool: bool = false) -> String:
+	if not is_workbench_available():
+		return _workbench_locked_message()
 	if use_super_tool and super_tools <= 0:
 		return "Você precisa de 1 Kit de Precisão para Modificação sem destruir a armadura doadora."
 	if not use_super_tool and tools <= 0:
@@ -831,32 +1211,128 @@ func purify_statuses(world_pos: Vector2) -> void:
 	EventBus.player_stats_changed.emit()
 
 
-func use_medkit() -> bool:
-	if medkits <= 0 or hp >= max_hp:
+func _sync_legacy_medkit_total() -> void:
+	medkits = maxi(0, medkits_s) + maxi(0, medkits_m) + maxi(0, medkits_l)
+
+
+func _reconcile_legacy_medkits() -> void:
+	var tiered_total: int = maxi(0, medkits_s) + maxi(0, medkits_m) + maxi(0, medkits_l)
+	if tiered_total == 0 and medkits > 0:
+		medkits_s = medkits
+	_sync_legacy_medkit_total()
+
+
+func add_medkit_tier(tier: String, amount: int = 1) -> void:
+	var amt: int = maxi(0, amount)
+	if amt <= 0:
+		return
+	match tier.to_lower():
+		"m", "medium":
+			medkits_m += amt
+		"l", "large":
+			medkits_l += amt
+		_:
+			medkits_s += amt
+	_sync_legacy_medkit_total()
+	EventBus.player_stats_changed.emit()
+
+
+func get_medkit_tier_count(tier: String) -> int:
+	_reconcile_legacy_medkits()
+	match tier.to_lower():
+		"m", "medium":
+			return medkits_m
+		"l", "large":
+			return medkits_l
+		_:
+			return medkits_s
+
+
+func get_medkit_heal_amount(tier: String, target_max_hp: int) -> int:
+	var pct: float = get_balance("medkits", "s_heal_pct", 0.30)
+	match tier.to_lower():
+		"m", "medium":
+			pct = get_balance("medkits", "m_heal_pct", 0.60)
+		"l", "large":
+			pct = get_balance("medkits", "l_heal_pct", 1.00)
+	return maxi(1, int(round(float(maxi(1, target_max_hp)) * clampf(pct, 0.05, 1.0))))
+
+
+func _consume_medkit_tier_raw(tier: String) -> bool:
+	_reconcile_legacy_medkits()
+	match tier.to_lower():
+		"m", "medium":
+			if medkits_m <= 0:
+				return false
+			medkits_m -= 1
+		"l", "large":
+			if medkits_l <= 0:
+				return false
+			medkits_l -= 1
+		_:
+			if medkits_s <= 0:
+				return false
+			medkits_s -= 1
+	_sync_legacy_medkit_total()
+	return true
+
+
+func _pick_smallest_available_medkit_tier() -> String:
+	_reconcile_legacy_medkits()
+	if medkits_s > 0:
+		return "s"
+	if medkits_m > 0:
+		return "m"
+	if medkits_l > 0:
+		return "l"
+	return ""
+
+
+## REV 1.1 (TS-01 / A06-A08): Tiered Medkit S/M/L healing (30%/60%/100% of max HP, zero Manna reduction).
+func use_medkit_tier(tier: String) -> bool:
+	if is_game_over or is_victory or hp >= max_hp:
 		return false
-	medkits -= 1
-	var healed: int = mini(max_hp - hp, 160)
+	var t_norm: String = tier.to_lower()
+	if get_medkit_tier_count(t_norm) <= 0:
+		return false
+	if not _consume_medkit_tier_raw(t_norm):
+		return false
+	var heal_cap: int = get_medkit_heal_amount(t_norm, max_hp)
+	var healed: int = mini(max_hp - hp, heal_cap)
 	hp += healed
+	var label_t: String = "M" if (t_norm == "m" or t_norm == "medium") else ("L" if (t_norm == "l" or t_norm == "large") else "S")
 	AudioManager.play_sfx("heal", -2.5, 0.03)
-	EventBus.toast_message.emit("Medkit usado! +%d HP" % healed, Color(0.3, 1.0, 0.55))
+	EventBus.toast_message.emit("Medkit %s usado! +%d HP" % [label_t, healed], Color(0.3, 1.0, 0.55))
 	EventBus.player_stats_changed.emit()
 	return true
 
 
-func use_medkit_on_npc(npc_id: String, world_pos: Vector2 = Vector2.ZERO) -> bool:
-	if medkits <= 0:
+func use_medkit() -> bool:
+	var chosen: String = _pick_smallest_available_medkit_tier()
+	if chosen == "":
+		return false
+	return use_medkit_tier(chosen)
+
+
+func use_medkit_on_npc(npc_id: String, world_pos: Vector2 = Vector2.ZERO, tier: String = "") -> bool:
+	var chosen: String = tier.to_lower() if tier != "" else _pick_smallest_available_medkit_tier()
+	if chosen == "" or get_medkit_tier_count(chosen) <= 0:
 		EventBus.toast_message.emit("Sem Medkits disponíveis!", Color(1.0, 0.45, 0.45))
 		return false
-	var res: Dictionary = world_state.treat_npc_with_medkit(npc_id, 100)
+	var rec_pre: Dictionary = world_state.get_npc(npc_id)
+	var npc_max_hp: int = maxi(1, int(rec_pre.get("max_hp", 140)))
+	var heal_amt: int = get_medkit_heal_amount(chosen, npc_max_hp)
+	var res: Dictionary = world_state.treat_npc_with_medkit(npc_id, heal_amt)
 	if not bool(res.get("ok", false)):
 		return false
-	medkits -= 1
+	_consume_medkit_tier_raw(chosen)
 	AudioManager.play_sfx("heal", -2.5, 0.03)
 	var rec: Dictionary = world_state.get_npc(npc_id)
 	var nname: String = str(rec.get("display_name", "Sobrevivente"))
+	var label_t: String = "M" if (chosen == "m" or chosen == "medium") else ("L" if (chosen == "l" or chosen == "large") else "S")
 	if world_pos != Vector2.ZERO:
-		EventBus.floating_text_requested.emit("+%d HP (MEDKIT)" % int(res.get("healed", 0)), world_pos + Vector2(0, -56), Color(0.35, 1.0, 0.62))
-	EventBus.toast_message.emit("Medkit aplicado em %s (+%d HP)." % [nname, int(res.get("healed", 0))], Color(0.35, 1.0, 0.62))
+		EventBus.floating_text_requested.emit("+%d HP (MEDKIT %s)" % [int(res.get("healed", 0)), label_t], world_pos + Vector2(0, -56), Color(0.35, 1.0, 0.62))
+	EventBus.toast_message.emit("Medkit %s aplicado em %s (+%d HP)." % [label_t, nname, int(res.get("healed", 0))], Color(0.35, 1.0, 0.62))
 	EventBus.player_stats_changed.emit()
 	return true
 
@@ -970,9 +1446,11 @@ func use_veggie_extract(world_pos: Vector2 = Vector2.ZERO) -> bool:
 	return true
 
 
-func use_purge_station(world_pos: Vector2 = Vector2.ZERO) -> bool:
-	if not in_safe_room:
-		EventBus.toast_message.emit("Cartucho de Purga só pode ser usado na Estação da Safe Room!", Color(1.0, 0.65, 0.28))
+## REV 1.1 (A11): Full Manna purge requires BOTH an active enabled Purge Station AND a Purge Cartridge.
+func use_purge_station(world_pos: Vector2 = Vector2.ZERO, station_id: String = "") -> bool:
+	var effective_station: String = station_id if station_id != "" else active_purge_station_id
+	if not in_safe_room or effective_station == "":
+		EventBus.toast_message.emit("Cartucho de Purga exige uma Estação de Descontaminação ativa!", Color(1.0, 0.65, 0.28))
 		return false
 	if purge_cartridges <= 0:
 		EventBus.toast_message.emit("Sem Cartuchos de Purga disponíveis!", Color(1.0, 0.35, 0.35))
@@ -1008,6 +1486,8 @@ func get_cryo_shock_duration() -> float:
 
 
 func spend_bp_upgrade(stat_type: String) -> String:
+	if not is_workbench_available():
+		return _workbench_locked_message()
 	var w: WeaponData = get_equipped_weapon()
 	var a: ArmorData = get_equipped_armor()
 	var cost: int = 12
@@ -1295,9 +1775,9 @@ func tick_realtime(delta: float, is_player_moving_fast: bool = false) -> void:
 			darkness_timer = 0.0
 			stiff_timer = 0.0
 			changed = true
-		# BC-001: FPS-independent regen (fractional accumulator; only whole HP is applied)
+		# BC-001 & REV 1.1 (A09): FPS-independent regen (Safe Room default is strictly 0.0 HP/s!)
 		if hp < max_hp:
-			_safe_heal_accum += get_balance("safe_room", "hp_regen_per_sec", 18.0) * delta
+			_safe_heal_accum += get_balance("safe_room", "hp_regen_per_sec", 0.0) * delta
 			var gain: int = int(floor(_safe_heal_accum))
 			if gain > 0:
 				_safe_heal_accum -= float(gain)
@@ -1331,6 +1811,7 @@ func apply_damage(amount: int, world_pos: Vector2) -> void:
 		mitigated = int(round(float(mitigated) * 0.75))
 
 	hp = maxi(0, hp - mitigated)
+	last_damage_taken_sec = play_time_seconds
 	AudioManager.play_sfx("player_hurt", -2.0, 0.05)
 	EventBus.floating_text_requested.emit("-%d" % mitigated, world_pos + Vector2(0, -40), Color(1.0, 0.28, 0.32))
 	EventBus.screen_shake_requested.emit(7.0, 0.22)
@@ -1397,10 +1878,15 @@ func set_dialogue_open(open: bool) -> void:
 	EventBus.player_stats_changed.emit()
 
 
-# --- SAVE / LOAD SYSTEM (delegates to SaveService; persists on desktop & Web IndexedDB) ---
+# --- SAVE / LOAD / AUTOSAVE SYSTEM (delegates to SaveService; persists on desktop & Web IndexedDB) ---
 
 func get_save_paths() -> Dictionary:
 	var base: String = save_path_override if save_path_override != "" else SAVE_PATH
+	return SaveService.make_path_set(base)
+
+
+func get_autosave_paths() -> Dictionary:
+	var base: String = autosave_path_override if autosave_path_override != "" else AUTOSAVE_PATH
 	return SaveService.make_path_set(base)
 
 
@@ -1408,68 +1894,75 @@ func has_save_file() -> bool:
 	return SaveService.has_any_save(get_save_paths())
 
 
+func has_autosave_file() -> bool:
+	return SaveService.has_any_save(get_autosave_paths())
+
+
+func has_any_continue_save() -> bool:
+	return has_save_file() or has_autosave_file()
+
+
 func get_perspective_distance(a: Vector2, b: Vector2, y_scale: float = 0.8) -> float:
 	var ys: float = maxf(0.1, y_scale)
 	return Vector2(a.x - b.x, (a.y - b.y) / ys).length()
 
 
-func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
-	var serialized_weapons: Array = []
-	for w in weapons:
-		var perks_arr: Array = []
-		for pk in w.perks:
-			perks_arr.append(str(pk))
-		serialized_weapons.append({
-			"id": w.id,
-			"display_name": w.display_name,
-			"caliber": w.caliber,
-			"attack_bonus": w.attack_bonus,
-			"range_px": w.range_px,
-			"rate_of_fire": w.rate_of_fire,
-			"capacity": w.capacity,
-			"mag_current": w.mag_current,
-			"fire_pattern": w.fire_pattern,
-			"shot_interval": w.shot_interval,
-			"loaded_ammo_type": w.loaded_ammo_type,
-			"attachment_id": w.attachment_id,
-			"supports_attachment": w.supports_attachment,
-			"is_melee": w.is_melee,
-			"max_perks": w.max_perks,
-			"perks": perks_arr,
-			"icon_path": w.icon_path,
-			"description": w.description,
-		})
+## REV 1.1 (A01-A03): Manual Save Point (Relógio de Ponto) danger & proximity check.
+## Outside Safe Rooms, blocks during recent damage or immediate hostile enemy with clear LOS;
+## allows saving when enemies are distant, unaware (IDLE), or behind solid walls.
+func can_manual_save_now(tree: SceneTree = null, player_pos: Vector2 = Vector2.ZERO, collision_img: Image = null) -> Dictionary:
+	if is_game_over or is_victory or hp <= 0:
+		return {"allowed": false, "reason": "dead"}
+	if not in_safe_room and active_save_terminal_id == "":
+		return {"allowed": false, "reason": "no_terminal"}
+	if in_safe_room:
+		return {"allowed": true, "reason": ""}
 
-	var serialized_armors: Array = []
-	for a in armors:
-		var aperks_arr: Array = []
-		for apk in a.perks:
-			aperks_arr.append(str(apk))
-		serialized_armors.append({
-			"id": a.id,
-			"display_name": a.display_name,
-			"defense_bonus": a.defense_bonus,
-			"thermal_defense": a.thermal_defense,
-			"hp_bonus": a.hp_bonus,
-			"max_perks": a.max_perks,
-			"perks": aperks_arr,
-			"icon_path": a.icon_path,
-			"description": a.description,
-		})
+	var dmg_block_sec: float = get_balance("save_point", "recent_damage_block_sec", 3.0)
+	if (play_time_seconds - last_damage_taken_sec) < dmg_block_sec:
+		return {"allowed": false, "reason": "recent_damage"}
 
+	var threat_r: float = get_balance("save_point", "threat_radius_px", 220.0)
+	var eff_tree: SceneTree = tree if tree != null else (get_tree() if is_inside_tree() else null)
+	if eff_tree != null:
+		for node in eff_tree.get_nodes_in_group("enemies"):
+			if not (node is Node2D) or not is_instance_valid(node):
+				continue
+			var en_hp: int = int(node.get("hp"))
+			if en_hp <= 0:
+				continue
+			# EnemyBase.AIState: 0 = IDLE, 12 = DYING; 1..11 = hostile/alert states
+			var en_state: int = int(node.get("state"))
+			if en_state == 0 or en_state == 12:
+				continue
+			var en_pos: Vector2 = (node as Node2D).global_position
+			if player_pos.distance_to(en_pos) <= threat_r:
+				if collision_img == null or CombatResolver.has_line_of_sight(collision_img, player_pos, en_pos):
+					return {"allowed": false, "reason": "immediate_danger"}
+	return {"allowed": true, "reason": ""}
+
+
+func _build_save_payload(player_world_pos: Vector2, save_kind: String) -> Dictionary:
+	_reconcile_legacy_medkits()
 	if is_inside_tree():
 		world_state.snapshot_live_enemies_in_tree(get_tree(), current_room_id)
 		world_state.snapshot_live_npcs_in_tree(get_tree(), current_room_id)
+	snapshot_active_character_profile(player_world_pos)
 
 	var room_data: Dictionary = RoomDatabase.get_room(current_room_id)
-	var payload: Dictionary = {
+	return {
 		"version": SAVE_CURRENT_VERSION,
+		"save_kind": save_kind,
+		"campaign_mode": campaign_mode,
 		"timestamp": Time.get_datetime_string_from_system(false, true),
+		"saved_unix_time": int(Time.get_unix_time_from_system()),
 		"room_id": current_room_id,
 		"room_title": str(room_data.get("title", current_room_id)),
 		"player_x": player_world_pos.x,
 		"player_y": player_world_pos.y,
+		"active_character_id": active_character_id,
 		"active_character_index": active_character_index,
+		"character_profiles": character_profiles.duplicate(true),
 		"level": level,
 		"exp": exp,
 		"exp_to_next": exp_to_next,
@@ -1481,6 +1974,9 @@ func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
 		"bp": bp,
 		"play_time_seconds": play_time_seconds,
 		"medkits": medkits,
+		"medkits_s": medkits_s,
+		"medkits_m": medkits_m,
+		"medkits_l": medkits_l,
 		"battery_cells": battery_cells,
 		"veggie_extracts": veggie_extracts,
 		"purge_cartridges": purge_cartridges,
@@ -1494,8 +1990,8 @@ func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
 		"battery_overheat_timer": battery_overheat_timer,
 		"ammo_by_caliber": ammo_by_caliber,
 		"ammo_by_type": ammo_by_type,
-		"weapons": serialized_weapons,
-		"armors": serialized_armors,
+		"weapons": _serialize_weapons_list(weapons),
+		"armors": _serialize_armors_list(armors),
 		"equipped_weapon_index": equipped_weapon_index,
 		"equipped_armor_index": equipped_armor_index,
 		"has_keycard": has_keycard,
@@ -1509,39 +2005,123 @@ func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
 		"world_state": world_state.serialize(),
 	}
 
-	var res: Dictionary = SaveService.write_atomic(
+
+func _write_save_slot(paths: Dictionary, player_world_pos: Vector2, save_kind: String) -> Dictionary:
+	var payload: Dictionary = _build_save_payload(player_world_pos, save_kind)
+	return SaveService.write_atomic(
 		payload,
-		get_save_paths(),
+		paths,
 		RoomDatabase.ROOM_META,
 		BioDatabase.get_weapon_catalog_by_id(),
 		BioDatabase.get_armor_catalog_by_id()
 	)
+
+
+func save_game(player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
+	var res: Dictionary = _write_save_slot(get_save_paths(), player_world_pos, "manual")
 	if not bool(res.get("ok", false)):
 		EventBus.toast_message.emit("Erro ao gravar progresso! Save anterior preservado.", Color(1.0, 0.3, 0.3))
 		return false
 
 	AudioManager.play_sfx("heal", -3.0, 0.0)
-	EventBus.toast_message.emit("Progresso salvo GRÁTIS no Terminal de Segurança!", Color(0.35, 1.0, 0.7))
+	EventBus.toast_message.emit("Registro efetuado no Relógio de Ponto!", Color(0.35, 1.0, 0.7))
 	return true
 
 
-func get_save_summary() -> Dictionary:
+## REV 1.1 (A01-A04): Strict manual save at a Relógio de Ponto / Safe Room terminal.
+## Enforces proximity + immediate-danger check and ONLY reports success after atomic write succeeds.
+func save_game_at_terminal(terminal_id: String, player_world_pos: Vector2 = Vector2(-1, -1), tree: SceneTree = null, collision_img: Image = null) -> Dictionary:
+	var prev_term: String = active_save_terminal_id
+	if terminal_id != "":
+		active_save_terminal_id = terminal_id
+	var check: Dictionary = can_manual_save_now(tree, player_world_pos, collision_img)
+	if not bool(check.get("allowed", false)):
+		active_save_terminal_id = prev_term
+		var reason: String = str(check.get("reason", "blocked"))
+		if reason == "immediate_danger" or reason == "recent_damage":
+			EventBus.toast_message.emit("Perigo imediato! Afaste ameaças antes de registrar no Relógio de Ponto.", Color(1.0, 0.45, 0.32))
+		elif reason == "no_terminal":
+			EventBus.toast_message.emit("Aproxime-se de um Relógio de Ponto ou Safe Room para registrar.", Color(1.0, 0.65, 0.3))
+		return {"ok": false, "reason": reason}
+
+	var res: Dictionary = _write_save_slot(get_save_paths(), player_world_pos, "manual")
+	if not bool(res.get("ok", false)):
+		EventBus.toast_message.emit("Erro ao gravar progresso! Save anterior preservado.", Color(1.0, 0.3, 0.3))
+		return {"ok": false, "reason": str(res.get("error", "write_failed"))}
+
+	AudioManager.play_sfx("heal", -3.0, 0.0)
+	EventBus.toast_message.emit("Registro efetuado no Relógio de Ponto!", Color(0.35, 1.0, 0.7))
+	return {"ok": true, "reason": ""}
+
+
+## REV 1.1 (A05 / A05b): Independent Autosave slot, strictly triggered ONLY on settled entry
+## into an unlocked Safe Room. Never overwrites manual save and never fires twice in the same stay.
+func autosave_safe_room(safe_room_id: String, player_world_pos: Vector2) -> bool:
+	if safe_room_id == "" or not in_safe_room or is_game_over or is_victory or hp <= 0:
+		return false
+	if _autosaved_safe_room_id == safe_room_id:
+		return false
+	var res: Dictionary = _write_save_slot(get_autosave_paths(), player_world_pos, "autosave")
+	if not bool(res.get("ok", false)):
+		return false
+	_autosaved_safe_room_id = safe_room_id
+	return true
+
+
+func reset_safe_room_autosave_latch() -> void:
+	_autosaved_safe_room_id = ""
+
+
+func get_save_summary(campaign_only: bool = false) -> Dictionary:
 	return SaveService.load_best(
 		get_save_paths(),
 		RoomDatabase.ROOM_META,
 		BioDatabase.get_weapon_catalog_by_id(),
-		BioDatabase.get_armor_catalog_by_id()
+		BioDatabase.get_armor_catalog_by_id(),
+		campaign_only
 	)
 
 
-func load_game() -> bool:
-	var data: Dictionary = get_save_summary()
-	if data.is_empty():
-		return false
+func get_autosave_summary(campaign_only: bool = false) -> Dictionary:
+	return SaveService.load_best(
+		get_autosave_paths(),
+		RoomDatabase.ROOM_META,
+		BioDatabase.get_weapon_catalog_by_id(),
+		BioDatabase.get_armor_catalog_by_id(),
+		campaign_only
+	)
 
-	# Validation succeeded completely BEFORE mutating/resetting current run state
-	reset_run()
-	active_character_index = clampi(int(data.get("active_character_index", 0)), 0, PLAYABLE_CHARACTERS.size() - 1)
+
+func get_latest_save_slot(campaign_only: bool = false) -> String:
+	var man: Dictionary = get_save_summary(campaign_only)
+	var auto: Dictionary = get_autosave_summary(campaign_only)
+	if man.is_empty() and auto.is_empty():
+		return ""
+	if man.is_empty():
+		return "autosave"
+	if auto.is_empty():
+		return "manual"
+	var t_man: int = int(man.get("saved_unix_time", 0))
+	var t_auto: int = int(auto.get("saved_unix_time", 0))
+	return "autosave" if t_auto > t_man else "manual"
+
+
+func _apply_loaded_save_data(data: Dictionary) -> void:
+	var saved_campaign: bool = bool(data.get("campaign_mode", false))
+	reset_run(saved_campaign)
+
+	var loaded_cid: String = str(data.get("active_character_id", ""))
+	var cid_idx: int = get_character_index_for_id(loaded_cid)
+	if cid_idx >= 0:
+		active_character_id = loaded_cid
+		active_character_index = cid_idx
+	else:
+		active_character_index = clampi(int(data.get("active_character_index", 0)), 0, PLAYABLE_CHARACTERS.size() - 1)
+		active_character_id = str(PLAYABLE_CHARACTERS[active_character_index].get("id", "elisabeth"))
+
+	if data.get("character_profiles") is Dictionary:
+		character_profiles = (data["character_profiles"] as Dictionary).duplicate(true)
+
 	level = int(data.get("level", 1))
 	exp = int(data.get("exp", 0))
 	exp_to_next = int(data.get("exp_to_next", get_exp_for_next_level(level)))
@@ -1552,7 +2132,15 @@ func load_game() -> bool:
 	base_attack = int(data.get("base_attack", 25))
 	bp = int(data.get("bp", 0))
 	play_time_seconds = float(data.get("play_time_seconds", 0.0))
-	medkits = int(data.get("medkits", 3))
+	if data.has("medkits_s") or data.has("medkits_m") or data.has("medkits_l"):
+		medkits_s = maxi(0, int(data.get("medkits_s", 0)))
+		medkits_m = maxi(0, int(data.get("medkits_m", 0)))
+		medkits_l = maxi(0, int(data.get("medkits_l", 0)))
+	else:
+		medkits_s = maxi(0, int(data.get("medkits", 0 if saved_campaign else 3)))
+		medkits_m = 0
+		medkits_l = 0
+	_sync_legacy_medkit_total()
 	battery_cells = int(data.get("battery_cells", data.get("pe_lights", 2)))
 	veggie_extracts = int(data.get("veggie_extracts", 2))
 	purge_cartridges = int(data.get("purge_cartridges", 2))
@@ -1578,67 +2166,12 @@ func load_game() -> bool:
 		_sync_caliber_totals_from_types()
 
 	if data.get("weapons") is Array:
-		var catalog_by_id: Dictionary = BioDatabase.get_weapon_catalog_by_id()
-		var loaded_weapons: Array[WeaponData] = []
-		for wd in (data["weapons"] as Array):
-			if wd is Dictionary:
-				var d: Dictionary = wd as Dictionary
-				var wid: String = str(d.get("id", "tactical_9mm"))
-				var tmpl: WeaponData = catalog_by_id.get(wid, null) as WeaponData
-				var w := WeaponData.new()
-				w.id = wid
-				w.display_name = str(d.get("display_name", tmpl.display_name if tmpl != null else "9mm Tática"))
-				w.caliber = str(d.get("caliber", tmpl.caliber if tmpl != null else "9mm"))
-				w.attack_bonus = int(d.get("attack_bonus", tmpl.attack_bonus if tmpl != null else 15))
-				w.range_px = float(d.get("range_px", tmpl.range_px if tmpl != null else 230.0))
-				w.rate_of_fire = int(d.get("rate_of_fire", tmpl.rate_of_fire if tmpl != null else 1))
-				w.capacity = int(d.get("capacity", tmpl.capacity if tmpl != null else 15))
-				w.mag_current = clampi(int(d.get("mag_current", w.capacity)), 0, w.capacity)
-				w.fire_pattern = str(d.get("fire_pattern", tmpl.fire_pattern if tmpl != null else "semi"))
-				w.shot_interval = float(d.get("shot_interval", tmpl.shot_interval if tmpl != null else 0.14))
-				w.loaded_ammo_type = str(d.get("loaded_ammo_type", tmpl.loaded_ammo_type if tmpl != null else "9mm_pb"))
-				w.attachment_id = str(d.get("attachment_id", tmpl.attachment_id if tmpl != null else "strobe_light"))
-				w.supports_attachment = bool(d.get("supports_attachment", tmpl.supports_attachment if tmpl != null else true))
-				w.is_melee = bool(d.get("is_melee", tmpl.is_melee if tmpl != null else false))
-				w.max_perks = int(d.get("max_perks", tmpl.max_perks if tmpl != null else 4))
-				if d.get("perks") is Array:
-					var pks := PackedStringArray()
-					for pv in (d["perks"] as Array):
-						pks.append(str(pv))
-					w.perks = pks
-				elif tmpl != null:
-					w.perks = tmpl.perks.duplicate()
-				w.icon_path = str(d.get("icon_path", tmpl.icon_path if tmpl != null else "res://assets/icons/Pe1_icon_inv_pistol.png"))
-				w.description = str(d.get("description", tmpl.description if tmpl != null else ""))
-				loaded_weapons.append(w)
+		var loaded_weapons: Array[WeaponData] = _deserialize_weapons_list(data["weapons"] as Array)
 		if not loaded_weapons.is_empty():
 			weapons = loaded_weapons
 
 	if data.get("armors") is Array:
-		var armor_by_id: Dictionary = BioDatabase.get_armor_catalog_by_id()
-		var loaded_armors: Array[ArmorData] = []
-		for ad in (data["armors"] as Array):
-			if ad is Dictionary:
-				var d: Dictionary = ad as Dictionary
-				var aid: String = str(d.get("id", "gala_jacket"))
-				var tmpl_a: ArmorData = armor_by_id.get(aid, null) as ArmorData
-				var a := ArmorData.new()
-				a.id = aid
-				a.display_name = str(d.get("display_name", tmpl_a.display_name if tmpl_a != null else "Jaqueta de Gala"))
-				a.defense_bonus = int(d.get("defense_bonus", tmpl_a.defense_bonus if tmpl_a != null else 6))
-				a.thermal_defense = int(d.get("thermal_defense", d.get("pe_defense_bonus", tmpl_a.thermal_defense if tmpl_a != null else 4)))
-				a.hp_bonus = int(d.get("hp_bonus", tmpl_a.hp_bonus if tmpl_a != null else 0))
-				a.max_perks = int(d.get("max_perks", tmpl_a.max_perks if tmpl_a != null else 4))
-				if d.get("perks") is Array:
-					var apks := PackedStringArray()
-					for apv in (d["perks"] as Array):
-						apks.append(str(apv))
-					a.perks = apks
-				elif tmpl_a != null:
-					a.perks = tmpl_a.perks.duplicate()
-				a.icon_path = str(d.get("icon_path", tmpl_a.icon_path if tmpl_a != null else "res://assets/icons/Pe1_icon_inv_jacket.png"))
-				a.description = str(d.get("description", tmpl_a.description if tmpl_a != null else ""))
-				loaded_armors.append(a)
+		var loaded_armors: Array[ArmorData] = _deserialize_armors_list(data["armors"] as Array)
 		if not loaded_armors.is_empty():
 			armors = loaded_armors
 
@@ -1678,7 +2211,29 @@ func load_game() -> bool:
 				world_state.mark_enemy_defeated(str(dk_v))
 
 	EventBus.player_stats_changed.emit()
+
+
+func load_game(campaign_only: bool = false) -> bool:
+	var data: Dictionary = get_save_summary(campaign_only)
+	if data.is_empty():
+		return false
+	# Validation succeeded completely BEFORE mutating/resetting current run state (A24)
+	_apply_loaded_save_data(data)
 	return true
+
+
+func load_autosave(campaign_only: bool = false) -> bool:
+	var data: Dictionary = get_autosave_summary(campaign_only)
+	if data.is_empty():
+		return false
+	_apply_loaded_save_data(data)
+	return true
+
+
+func load_slot(slot_name: String, campaign_only: bool = false) -> bool:
+	if slot_name == "autosave":
+		return load_autosave(campaign_only)
+	return load_game(campaign_only)
 
 
 

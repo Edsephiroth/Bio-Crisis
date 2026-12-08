@@ -8,6 +8,7 @@ extends SceneTree
 var _passed: int = 0
 var _failed: int = 0
 const TEST_SAVE_PATH: String = "user://_test_bio_crisis_save.json"
+const TEST_AUTOSAVE_PATH: String = "user://_test_bio_crisis_autosave.json"
 
 
 func _check(cond: bool, label: String) -> void:
@@ -21,11 +22,12 @@ func _check(cond: bool, label: String) -> void:
 
 
 func _cleanup_test_saves(gs: Node) -> void:
-	var paths: Dictionary = gs.get_save_paths()
-	for k in ["primary", "tmp", "bak"]:
-		var p: String = str(paths.get(k, ""))
-		if p != "" and FileAccess.file_exists(p):
-			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	for pset in [gs.get_save_paths(), gs.get_autosave_paths()]:
+		var paths: Dictionary = pset as Dictionary
+		for k in ["primary", "tmp", "bak"]:
+			var p: String = str(paths.get(k, ""))
+			if p != "" and FileAccess.file_exists(p):
+				DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
 
 
 func _initialize() -> void:
@@ -39,8 +41,9 @@ func _initialize() -> void:
 		quit(1)
 		return
 
-	# T-00: Isolate save path so player's real save is NEVER touched
+	# T-00: Isolate manual & autosave paths so player's real saves are NEVER touched
 	gs.save_path_override = TEST_SAVE_PATH
+	gs.autosave_path_override = TEST_AUTOSAVE_PATH
 	_cleanup_test_saves(gs)
 
 	await _test_t00_real_save_untouched(gs)
@@ -77,11 +80,13 @@ func _initialize() -> void:
 	await _test_r38_bloco1_hygiene_memory_and_ballistics(gs, lvl)
 	await _test_r39_bloco2_world_state_persistence_and_save_v4(gs, lvl)
 	await _test_r40_bloco3_ma_rooms_and_survivor_npcs(gs, lvl)
+	await _test_r41_bloco4_rev11_services_medkits_autosave_and_gates(gs, eb, lvl)
 	await _test_bc009_r23_multitouch_focus_and_canceled(gs, lvl)
 	await _test_bc006_r22_end_run_idempotent(gs, eb, lvl)
 
 	_cleanup_test_saves(gs)
 	gs.save_path_override = ""
+	gs.autosave_path_override = ""
 
 	# T4-08: explicit scene, audio & static atlas cache teardown before quit to isolate real leaks
 	lvl.queue_free()
@@ -1241,6 +1246,7 @@ func _test_r38_bloco1_hygiene_memory_and_ballistics(gs: Node, lvl: Node) -> void
 		"R-38/C4-M02: repeated CRIO-AUTO never zeroes Manna without Purge Station (got %.2f%%)" % gs.infection)
 	gs.hp = 200
 	gs.in_safe_room = true
+	gs.active_purge_station_id = "gala_purge_station"
 	gs.purge_cartridges = 1
 	var purged_ok: bool = gs.use_purge_station()
 	_check(purged_ok and is_zero_approx(gs.infection) and gs.hp == 200,
@@ -1362,8 +1368,8 @@ func _test_r38_bloco1_hygiene_memory_and_ballistics(gs: Node, lvl: Node) -> void
 	_check(dmg_flinch_hz > 0 and dmg_flinch_hz < dmg_normal_hz and focus_after_hz < 50.0,
 		"R-38/C4-B02/T4-10: flinch hazard-intercept applies 0.70 mult (%d < %d) and resets focus (%.0f)" % [dmg_flinch_hz, dmg_normal_hz, focus_after_hz])
 
-	# 6. T4-03 (A-02): Automated scan confirms zero banned legacy UI strings in UI scripts/scenes/room JSONs
-	var banned: Array[String] = ["S-TUNE", "ARMOR TUNE", "STATUS / TUNE", "SuperTool", "PE Light", "ATB READY", "ATB PRONTO", "45 BP"]
+	# 6. T4-03 (A-02) & REV 1.1 (TS-02): Automated scan confirms zero banned legacy UI strings in UI scripts/scenes/room JSONs
+	var banned: Array[String] = ["S-TUNE", "ARMOR TUNE", "STATUS / TUNE", "SuperTool", "PE Light", "ATB READY", "ATB PRONTO", "45 BP", "MEMORY CARD", "Memory Card"]
 	var scan_paths: Array[String] = [
 		"res://src/ui/inventory_menu.gd",
 		"res://src/ui/inventory_menu.tscn",
@@ -1778,7 +1784,7 @@ func _test_r40_bloco3_ma_rooms_and_survivor_npcs(gs: Node, lvl: Node) -> void:
 		"R-40/Ed#2: Veggie Extract stabilizes D-00 NPC while preserving bio_grade=D-00 (hp=%d)" % int(npc_node.hp))
 
 	var med_before: int = gs.medkits
-	var med_ok: bool = gs.use_medkit_on_npc("cf_survivor_proto_01", npc_node.global_position)
+	var med_ok: bool = gs.use_medkit_on_npc("cf_survivor_proto_01", npc_node.global_position, "m")
 	npc_node.sync_from_world_state()
 	_check(med_ok and gs.medkits == med_before - 1 and int(npc_node.hp) == 140,
 		"R-40/Ed#2: Medkit heals wounded SurvivorNPC to full HP (%d/140)" % int(npc_node.hp))
@@ -1879,6 +1885,283 @@ func _test_r40_bloco3_ma_rooms_and_survivor_npcs(gs: Node, lvl: Node) -> void:
 	en_back.queue_free()
 	npc_node.queue_free()
 	npc_flee.queue_free()
+	await process_frame
+
+
+func _test_r41_bloco4_rev11_services_medkits_autosave_and_gates(gs: Node, eb: Node, lvl: Node) -> void:
+	_cleanup_test_saves(gs)
+	var player: Node = lvl.player
+
+	# --- A09: Safe Room hp_regen_per_sec fallback is strictly 0.0 even when balance_config is empty ---
+	gs.reset_run(true)
+	gs.balance_config = {}
+	gs.hp = 200
+	gs.max_hp = 445
+	gs.in_safe_room = true
+	gs.tick_realtime(5.0, false)
+	_check(gs.hp == 200, "R-41/A09: Safe Room fallback hp_regen_per_sec is 0.0 even with missing balance_config (hp=%d)" % gs.hp)
+	gs.load_balance_config()
+
+	# --- TS-01 & A06-A08: Campaign starts with 0 Medkits; S/M/L heal 30%/60%/100%, zero Manna reduction, no random drops ---
+	gs.reset_run(true)
+	_check(gs.campaign_mode and gs.medkits_s == 0 and gs.medkits_m == 0 and gs.medkits_l == 0 and gs.medkits == 0,
+		"R-41/TS-01: campaign_mode starts with 0 Medkits (S/M/L = 0)")
+	gs.add_medkit_tier("s", 1)
+	gs.add_medkit_tier("m", 1)
+	gs.add_medkit_tier("l", 1)
+	gs.max_hp = 500
+	gs.hp = 100
+	gs.infection = 42.0
+	var s_ok: bool = gs.use_medkit_tier("s") # +150 -> 250
+	var hp_after_s: int = gs.hp
+	var m_ok: bool = gs.use_medkit_tier("m") # +300 -> 500 (clamped)
+	var hp_after_m: int = gs.hp
+	gs.hp = 50
+	var l_ok: bool = gs.use_medkit_tier("l") # +500 -> 500
+	var hp_after_l: int = gs.hp
+	_check(s_ok and hp_after_s == 250 and m_ok and hp_after_m == 500 and l_ok and hp_after_l == 500 and is_equal_approx(gs.infection, 42.0) and gs.medkits == 0,
+		"R-41/A06-A08: Medkits S/M/L heal 30%%/60%%/100%% (%d/%d/%d) without reducing Manna (%.1f%%)" % [hp_after_s, hp_after_m, hp_after_l, gs.infection])
+	# Verify random Medkit drops disabled in campaign mode
+	var drop_flag_camp: bool = gs.get_balance_bool("medkits", "campaign_random_drops_enabled", true)
+	_check(not drop_flag_camp, "R-41/TS-01: campaign_random_drops_enabled is false in combat_balance.json")
+
+	# Authorial Medkit S/M/L pickup collected once & persisted across Save v4
+	gs.seen_dialogues["intro_gala"] = true
+	lvl.load_room("gala_hall", "padrao", Vector2(-1, -1), true)
+	await process_frame
+	gs.is_dialogue_open = false
+	gs.is_menu_open = false
+	player.auto_walk_active = false
+	player.global_position = Vector2(360.0, 560.0)
+	lvl.active_pickups.append({
+		"id": "r41_medkit_m_pickup", "pos": [360.0, 560.0], "raio": 40.0,
+		"kind": "supply", "label": "Pegar Medkit M", "medkits_m": 1,
+	})
+	lvl._update_nearby_interactable()
+	lvl.trigger_interact()
+	_check(gs.medkits_m == 1 and gs.medkits == 1 and gs.collected_pickups.has("r41_medkit_m_pickup"),
+		"R-41/A06: authorial Medkit M pickup adds exact tier and marks collected_pickups")
+
+	# --- A01-A04: Standalone Save Point (Relógio de Ponto) danger guard vs distant/wall-blocked enemy & write failure ---
+	gs.reset_run(true)
+	gs.seen_dialogues["intro_gala"] = true
+	lvl.load_room("gala_hall", "padrao", Vector2(-1, -1), true)
+	await process_frame
+	gs.is_dialogue_open = false
+	gs.is_menu_open = false
+	player.auto_walk_active = false
+	for en_old in get_nodes_in_group("enemies"):
+		en_old.queue_free()
+	await process_frame
+	player.global_position = Vector2(380.0, 560.0)
+	gs.in_safe_room = false
+	gs.infection = 20.0
+	gs.play_time_seconds = 30.0
+	gs.last_damage_taken_sec = 0.0
+	# A01: Save Point outside Safe Room does NOT pause Manna or grant in_safe_room
+	lvl.active_pickups.append({
+		"id": "r41_relogio_ponto", "pos": [380.0, 560.0], "raio": 40.0,
+		"kind": "save_point", "label": "Relógio de Ponto",
+	})
+	lvl._update_nearby_interactable()
+	gs.tick_realtime(1.0, false)
+	var sp_no_safe: bool = (not gs.in_safe_room) and gs.infection > 20.0 and gs.active_save_terminal_id == "r41_relogio_ponto"
+	_check(sp_no_safe, "R-41/A01: standalone Relógio de Ponto does NOT grant Safe Room status or pause Manna")
+
+	# A02: Recent damage (<3s) blocks manual save at Relógio de Ponto
+	_cleanup_test_saves(gs)
+	gs.apply_damage(10, player.global_position)
+	var res_recent_dmg: Dictionary = gs.save_game_at_terminal("r41_relogio_ponto", player.global_position, self, lvl.collision_img)
+	_check(not bool(res_recent_dmg.get("ok", true)) and str(res_recent_dmg.get("reason", "")) == "recent_damage" and not gs.has_save_file(),
+		"R-41/A02: recent damage blocks Relógio de Ponto manual save without writing file")
+
+	# A02: Nearby hostile enemy with clear LOS blocks manual save
+	gs.play_time_seconds += 10.0
+	var en_threat: Node = lvl.ENEMY_SCENE.instantiate()
+	en_threat.global_position = Vector2(450.0, 560.0) # 70px away, clear LOS
+	en_threat.enemy_key = "r41_threat"
+	en_threat.max_hp = 100
+	en_threat.restored_hp = 100
+	lvl.entities_root.add_child(en_threat)
+	await process_frame
+	en_threat.state = 1 # CHASE (hostile)
+	var res_threat: Dictionary = gs.save_game_at_terminal("r41_relogio_ponto", player.global_position, self, lvl.collision_img)
+	_check(not bool(res_threat.get("ok", true)) and str(res_threat.get("reason", "")) == "immediate_danger" and not gs.has_save_file(),
+		"R-41/A02: nearby chasing enemy with clear LOS blocks Relógio de Ponto manual save")
+
+	# A03: Enemy far away (>220px) OR IDLE allows manual save cleanly
+	en_threat.global_position = Vector2(380.0, 260.0) # 300px away (> 220px)
+	var res_far: Dictionary = gs.save_game_at_terminal("r41_relogio_ponto", player.global_position, self, lvl.collision_img)
+	_check(bool(res_far.get("ok", false)) and gs.has_save_file(),
+		"R-41/A03: distant enemy (>220px) allows manual save at Relógio de Ponto")
+	en_threat.global_position = Vector2(450.0, 560.0)
+	en_threat.state = 0 # IDLE (unaware)
+	var res_idle: Dictionary = gs.save_game_at_terminal("r41_relogio_ponto", player.global_position, self, lvl.collision_img)
+	_check(bool(res_idle.get("ok", false)), "R-41/A03: unaware IDLE enemy does not block manual save")
+	en_threat.queue_free()
+	await process_frame
+
+	# A04: Failed save write NEVER emits success confirmation
+	var toast_log: Array[String] = []
+	var toast_cb: Callable = func(msg: String, _col: Color) -> void: toast_log.append(msg)
+	eb.toast_message.connect(toast_cb)
+	var prev_override: String = gs.save_path_override
+	gs.save_path_override = "user://nonexistent_dir_r41/cannot_write_save.json"
+	var res_fail_io: Dictionary = gs.save_game_at_terminal("r41_relogio_ponto", player.global_position, self, lvl.collision_img)
+	gs.save_path_override = prev_override
+	eb.toast_message.disconnect(toast_cb)
+	var emitted_false_ok: bool = false
+	for t_s in toast_log:
+		if t_s.find("Registro efetuado") >= 0:
+			emitted_false_ok = true
+	_check(not bool(res_fail_io.get("ok", true)) and not emitted_false_ok,
+		"R-41/A04: failed atomic save write returns ok=false and NEVER emits success confirmation")
+
+	# --- A05 & A05b: Independent Autosave on settled Safe Room entry only (never overwrites manual, latches per stay) ---
+	_cleanup_test_saves(gs)
+	gs.bp = 111
+	var man_ok: bool = gs.save_game(Vector2(380.0, 560.0))
+	gs.bp = 222
+	var sr_center: Vector2 = lvl.safe_room_rect.get_center()
+	player.global_position = sr_center
+	lvl._process(0.016)
+	var auto_sum_1: Dictionary = gs.get_autosave_summary()
+	var man_sum_1: Dictionary = gs.get_save_summary()
+	_check(man_ok and not auto_sum_1.is_empty() and int(auto_sum_1.get("bp", -1)) == 222 and int(man_sum_1.get("bp", -1)) == 111 and str(auto_sum_1.get("save_kind", "")) == "autosave",
+		"R-41/A05: settled Safe Room entry writes independent autosave (bp=222) without overwriting manual save (bp=111)")
+	# Staying inside Safe Room must NOT re-trigger autosave (A05b)
+	gs.bp = 333
+	lvl._process(0.016)
+	var auto_sum_stay: Dictionary = gs.get_autosave_summary()
+	_check(int(auto_sum_stay.get("bp", -1)) == 222,
+		"R-41/A05b: remaining inside Safe Room does NOT re-trigger autosave (stays bp=222)")
+	# Exiting and re-entering re-arms latch cleanly
+	player.global_position = Vector2(380.0, 560.0)
+	lvl._process(0.016)
+	player.global_position = sr_center
+	lvl._process(0.016)
+	var auto_sum_reenter: Dictionary = gs.get_autosave_summary()
+	_check(int(auto_sum_reenter.get("bp", -1)) == 333,
+		"R-41/A05b: exiting and re-entering Safe Room re-arms autosave latch cleanly (bp=333)")
+
+	# --- A11: Purge Station gated per-room/station (Safe Room WITHOUT station refuses purge!) ---
+	gs.infection = 55.0
+	gs.purge_cartridges = 2
+	gs.in_safe_room = true
+	gs.active_purge_station_id = ""
+	var purge_no_station: bool = gs.use_purge_station()
+	_check(not purge_no_station and is_equal_approx(gs.infection, 55.0) and gs.purge_cartridges == 2,
+		"R-41/A11: Safe Room without active Purge Station refuses purge and preserves cartridge")
+	gs.active_purge_station_id = "gala_purge_station"
+	var purge_with_station: bool = gs.use_purge_station()
+	_check(purge_with_station and is_zero_approx(gs.infection) and gs.purge_cartridges == 1,
+		"R-41/A11: enabled Purge Station + cartridge purges Manna to 0%% and consumes 1 cartridge")
+
+	# --- TS-03, A15-A17, SR-07, A27: T08 Workbench domain gate (Alpha NEVER unlocks it!) ---
+	gs.reset_run(true)
+	gs.bp = 200
+	gs.tools = 2
+	gs.super_tools = 2
+	var atk_before_lock: int = gs.get_equipped_weapon().attack_bonus
+	var def_before_lock: int = gs.get_equipped_armor().defense_bonus
+	var w_cnt_before: int = gs.weapons.size()
+	var a_cnt_before: int = gs.armors.size()
+	gs.spend_bp_upgrade("gun_atk")
+	gs.tune_weapon(1, 0, false)
+	gs.tune_armor(0, 1, false)
+	_check(gs.bp == 200 and gs.tools == 2 and gs.get_equipped_weapon().attack_bonus == atk_before_lock and gs.get_equipped_armor().defense_bonus == def_before_lock and gs.weapons.size() == w_cnt_before and gs.armors.size() == a_cnt_before,
+		"R-41/A15-A17: campaign mode blocks spend_bp_upgrade/tune_weapon/tune_armor at domain level with zero state mutation")
+	# SR-07 / A16 / A27: Alpha Mutant at Children First MUST NEVER satisfy first_boss_resolved
+	var alpha_rejected: bool = (not gs.mark_first_boss_resolved("cf_main_hall_alpha_01")) and (not gs.mark_first_boss_resolved("main_hall_boss")) and (not gs.has_story_flag("first_boss_resolved"))
+	_check(alpha_rejected and not gs.is_t08_unlocked(),
+		"R-41/SR-07/A16/A27: Alpha Mutant (cf_main_hall_alpha_01) NEVER satisfies first_boss_resolved or unlocks T08")
+	# Set all 3 T08 prerequisites: still blocked away from workbench!
+	gs.set_story_flag("shotgun_acquired")
+	var real_boss_ok: bool = gs.mark_first_boss_resolved("boss_civic_01")
+	gs.set_story_flag("t08_access_event_completed")
+	var blocked_remotely: bool = gs.is_t08_unlocked() and (not gs.is_workbench_available())
+	gs.active_workbench_station_id = "t08_workbench"
+	var avail_at_t08: bool = gs.is_workbench_available()
+	gs.spend_bp_upgrade("gun_atk")
+	_check(real_boss_ok and blocked_remotely and avail_at_t08 and gs.get_equipped_weapon().attack_bonus == atk_before_lock + 3 and gs.bp == 188,
+		"R-41/A15-A17: T08 unlocks only after Shotgun + real First Boss + T08 access AND requires physical workbench presence")
+
+	# --- TM-01, A19, A20: Generic unlock_flag door (s03_unlocked) blocks, unlocks & persists ---
+	var test_door: Dictionary = {"id": "door_s03_gate", "locked": true, "unlock_flag": "s03_unlocked"}
+	var locked_pre: bool = bool(lvl._is_door_locked(test_door))
+	gs.set_story_flag("s03_unlocked")
+	var locked_post: bool = bool(lvl._is_door_locked(test_door))
+	gs.save_game(Vector2(300.0, 500.0))
+	gs.reset_run(true)
+	gs.load_game(true)
+	var locked_after_reload: bool = bool(lvl._is_door_locked(test_door))
+	_check(locked_pre and not locked_post and not locked_after_reload,
+		"R-41/A19-A20: generic unlock_flag door (s03_unlocked) locks, unlocks via story_flag, and persists across Save v4")
+
+	# --- A23-A26 & TS-06: Legacy char index migration, NPC active save rejection, campaign switcher block, & isolated Felix state ---
+	# A23: v3 save with active_character_index = 2 migrates to active_character_id = "felix"
+	var pri_p: String = str(gs.get_save_paths()["primary"])
+	_cleanup_test_saves(gs)
+	var v3_felix: Dictionary = {
+		"version": 3, "room_id": "gala_hall", "player_x": 300.0, "player_y": 500.0,
+		"active_character_index": 2, "level": 1, "exp": 0, "exp_to_next": 3,
+		"hp": 350, "max_hp": 400, "battery": 100.0, "max_battery": 100.0, "base_attack": 22, "bp": 10,
+	}
+	var ff := FileAccess.open(pri_p, FileAccess.WRITE)
+	ff.store_string(JSON.stringify(v3_felix))
+	ff.close()
+	var mig_felix_ok: bool = gs.load_game(true)
+	_check(mig_felix_ok and gs.active_character_id == "felix" and gs.active_character_index == 2,
+		"R-41/A23: legacy v3 active_character_index=2 migrates explicitly to active_character_id='felix'")
+
+	# A24: Campaign mode rejects NPC active character save (index=1 -> agatha) BEFORE reset_run
+	gs.bp = 4321
+	var v3_agatha: Dictionary = v3_felix.duplicate(true)
+	v3_agatha["active_character_index"] = 1
+	var fa2 := FileAccess.open(pri_p, FileAccess.WRITE)
+	fa2.store_string(JSON.stringify(v3_agatha))
+	fa2.close()
+	var agatha_camp_load: bool = gs.load_game(true)
+	_check(not agatha_camp_load and gs.bp == 4321 and gs.active_character_id == "felix",
+		"R-41/A24: campaign load rejects legacy NPC active save (agatha) BEFORE reset_run")
+
+	# A25: Debug character switcher disabled in campaign mode
+	gs.reset_run(true)
+	var before_cycle_id: String = gs.active_character_id
+	gs.cycle_playable_character()
+	_check(gs.active_character_id == before_cycle_id and gs.active_character_id == "elisabeth",
+		"R-41/A25: cycle_playable_character is strictly blocked in campaign_mode")
+
+	# A26: Isolated Elisabeth vs Felix profiles (no shared weapon/HP/ammo refs; shared world_state; NPC switch refused)
+	gs.hp = 310
+	gs.infection = 25.0
+	gs.add_medkit_tier("s", 2)
+	gs.get_equipped_weapon().attack_bonus = 77
+	gs.set_story_flag("shared_world_event_01")
+	var npc_switch_refused: bool = not gs.switch_protagonist("agatha")
+	var to_felix_ok: bool = gs.switch_protagonist("felix", Vector2(310.0, 510.0))
+	var felix_isolated: bool = gs.active_character_id == "felix" and gs.hp == 400 and is_zero_approx(gs.infection) and gs.medkits == 0 and gs.get_equipped_weapon().attack_bonus != 77 and gs.has_story_flag("shared_world_event_01")
+	# Mutate Felix's state and verify Elisabeth's snapshot stays untouched + survives Save v4 round-trip
+	gs.hp = 180
+	gs.infection = 12.0
+	gs.get_equipped_weapon().attack_bonus = 33
+	gs.active_workbench_station_id = "t08_workbench"
+	gs.set_story_flag("shotgun_acquired"); gs.mark_first_boss_resolved("boss_civic_01"); gs.set_story_flag("t08_access_event_completed")
+	var felix_no_t08: bool = not gs.is_workbench_available()
+	_check(gs.save_game(Vector2(320.0, 520.0)), "R-41/A26: Save v4 with Elisabeth & Felix character_profiles succeeds")
+	gs.reset_run(true)
+	_check(gs.load_game(true) and gs.active_character_id == "felix" and gs.hp == 180 and gs.get_equipped_weapon().attack_bonus == 33,
+		"R-41/A26: Save v4 reload restores active Felix profile cleanly")
+	var back_elis_ok: bool = gs.switch_protagonist("elisabeth", Vector2(320.0, 520.0))
+	_check(npc_switch_refused and to_felix_ok and felix_isolated and felix_no_t08 and back_elis_ok and gs.hp == 310 and is_equal_approx(gs.infection, 25.0) and gs.medkits_s == 2 and gs.get_equipped_weapon().attack_bonus == 77,
+		"R-41/A26: Elisabeth and Felix maintain isolated HP/Manna/inventory/weapons across switch & Save v4 while sharing world_state")
+
+	# D-A5: Debug mode keeps starter Medkits and workbench override intact
+	gs.reset_run(false)
+	_check(not gs.campaign_mode and gs.medkits == 3 and gs.debug_workbench_override and gs.is_workbench_available(),
+		"R-41/D-A5: debug/prototype mode retains starter Medkits and workbench override")
+
+	_cleanup_test_saves(gs)
 	await process_frame
 
 

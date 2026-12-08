@@ -49,6 +49,8 @@ var pending_victory_after_dialogue: bool = false
 var locked_target: EnemyBase = null
 var _room_generation: int = 0
 var _loaded_room_id: String = ""
+var current_safe_room_id: String = ""
+var current_purge_station_id: String = ""
 
 
 
@@ -56,7 +58,7 @@ func _ready() -> void:
 	var loaded_from_save: bool = false
 	if GameState.pending_load_from_save:
 		GameState.pending_load_from_save = false
-		loaded_from_save = GameState.load_game()
+		loaded_from_save = GameState.load_slot(GameState.pending_load_slot)
 	if not loaded_from_save:
 		GameState.reset_run()
 
@@ -142,17 +144,32 @@ func load_room(room_id: String, spawn_name: String = "padrao", custom_world_pos:
 	canvas_modulate.color = current_room.get("ambient_color", Color(0.90, 0.90, 0.95, 1.0)) as Color
 	emergency_light.visible = false
 
-	# Safe room zone (Gala Hall only) + sync AI boundary rect (C4-P13)
+	# REV 1.1: Derived runtime service presence resets on every room transition (never leaks across rooms)
+	GameState.active_save_terminal_id = ""
+	GameState.active_workbench_station_id = ""
+	GameState.active_purge_station_id = ""
+	GameState.active_safe_room_id = ""
+	GameState.reset_safe_room_autosave_latch()
+
+	# Safe room zone & optional per-room Purge Station (C4-P13, A11)
 	var zs_raw: Variant = current_room.get("zona_segura", null)
 	if zs_raw is Array and (zs_raw as Array).size() >= 4:
 		safe_room_rect = _arr_to_rect2(zs_raw as Array)
 		GameState.active_safe_room_rect = safe_room_rect
+		current_safe_room_id = str(current_room.get("safe_room_id", room_id + "_safe"))
+		var ps_raw: Variant = current_room.get("purge_station", null)
+		if ps_raw is Dictionary and bool((ps_raw as Dictionary).get("enabled", false)):
+			current_purge_station_id = str((ps_raw as Dictionary).get("id", room_id + "_purge"))
+		else:
+			current_purge_station_id = ""
 		safe_light.visible = true
 		safe_light.position = safe_room_rect.get_center()
 		safe_light.energy = 0.25
 	else:
 		safe_room_rect = Rect2()
 		GameState.active_safe_room_rect = Rect2()
+		current_safe_room_id = ""
+		current_purge_station_id = ""
 		safe_light.visible = false
 		GameState.in_safe_room = false
 
@@ -703,13 +720,20 @@ func _process(delta: float) -> void:
 		if is_instance_valid(skylight_beam):
 			skylight_beam.modulate.a = 0.24 * pulse_mult
 
-	# Check safe room
+	# Check Safe Room entry/exit, Purge Station presence (A11), and independent Autosave on settled entry (A05/A05b)
 	var now_safe: bool = safe_room_rect.size.x > 0.0 and safe_room_rect.has_point(player.global_position)
 	if now_safe != GameState.in_safe_room:
 		GameState.in_safe_room = now_safe
+		GameState.active_safe_room_id = current_safe_room_id if now_safe else ""
+		GameState.active_purge_station_id = current_purge_station_id if now_safe else ""
+		if not now_safe:
+			GameState.reset_safe_room_autosave_latch()
 		EventBus.safe_room_state_changed.emit(now_safe)
 		if now_safe:
-			EventBus.toast_message.emit("SAFE ROOM: Recuperando HP, Bateria e resfriando módulos...", Color(0.3, 1.0, 0.55))
+			EventBus.toast_message.emit("SAFE ROOM: Contaminação Manna pausada, Bateria e resfriamento ativos.", Color(0.3, 1.0, 0.55))
+	if now_safe and current_safe_room_id != "" and not player.auto_walk_active and not GameState.is_world_paused() and GameState.hp > 0:
+		if GameState.autosave_safe_room(current_safe_room_id, player.global_position):
+			EventBus.toast_message.emit("AUTOSAVE: Progresso seguro registrado na Safe Room.", Color(0.35, 0.95, 0.78))
 
 	_update_nearby_interactable()
 
@@ -840,16 +864,29 @@ func _update_nearby_interactable() -> void:
 	var best_dist: float = 9999.0
 
 	# Pickups (logical pixels with optional interact_from & raio)
+	var nearby_save_term_id: String = ""
+	var nearby_workbench_id: String = ""
 	for p in active_pickups:
 		var pd: Dictionary = p as Dictionary
 		if bool(pd.get("pendente", false)):
 			continue
+		var pkind: String = str(pd.get("kind", "supply"))
+		# REV 1.1 (A25): Debug character switcher is hidden/inactive in campaign mode.
+		if pkind == "char_switcher" and GameState.campaign_mode:
+			continue
 		var pos: Vector2 = _arr_to_vec2(pd.get("interact_from", pd.get("pos", [0, 0])) as Array)
 		var radius: float = float(pd.get("raio", 36.0))
 		var d: float = player.global_position.distance_to(pos)
-		if d <= radius and d < best_dist:
-			best_dist = d
-			found = {"type": "pickup", "data": pd}
+		if d <= radius:
+			if pkind == "save_terminal" or pkind == "save_point":
+				nearby_save_term_id = str(pd.get("id", "save_point"))
+			elif pkind == "workbench":
+				nearby_workbench_id = str(pd.get("id", "t08_workbench"))
+			if d < best_dist:
+				best_dist = d
+				found = {"type": "pickup", "data": pd}
+	GameState.active_save_terminal_id = nearby_save_term_id
+	GameState.active_workbench_station_id = nearby_workbench_id
 
 	# Doors (logical pixel rects)
 	for door in active_doors:
@@ -908,9 +945,21 @@ func _update_nearby_interactable() -> void:
 			if found["type"] == "door":
 				if bool(data.get("requires_keycard", false)) and not GameState.has_keycard:
 					lbl = "TRANCADA (Precisa do Keycard)"
-				elif bool(data.get("locked", false)) and not GameState.gala_south_door_unlocked:
+				elif _is_door_locked(data):
 					lbl = str(data.get("label", "Porta Trancada"))
 			EventBus.interaction_prompt_changed.emit(true, lbl)
+
+
+## REV 1.1 (TM-01 / A19 / A20): Generic unlock_flag support (e.g., s03_unlocked) + legacy gala_south fallback.
+func _is_door_locked(door_data: Dictionary) -> bool:
+	if not bool(door_data.get("locked", false)):
+		return false
+	var uflag: String = str(door_data.get("unlock_flag", ""))
+	if uflag != "":
+		if uflag == "gala_south_door_unlocked" and GameState.gala_south_door_unlocked:
+			return false
+		return not GameState.has_story_flag(uflag)
+	return not GameState.gala_south_door_unlocked
 
 
 func trigger_interact() -> void:
@@ -942,6 +991,8 @@ func trigger_interact() -> void:
 		var pid: String = str(data["id"])
 		var kind: String = str(data.get("kind", "supply"))
 		if kind == "char_switcher":
+			if GameState.campaign_mode:
+				return
 			var ch: Dictionary = GameState.cycle_playable_character()
 			player.apply_active_character()
 			AudioManager.play_sfx("atb_ready", -2.5, 0.04)
@@ -949,9 +1000,30 @@ func trigger_interact() -> void:
 			EventBus.floating_text_requested.emit("PERSONAGEM: %s" % cname.to_upper(), player.global_position + Vector2(0, -58), Color(1.0, 0.88, 0.28))
 			EventBus.toast_message.emit("Testando personagem: %s (interaja novamente para trocar)" % cname, Color(1.0, 0.88, 0.3))
 			return
-		elif kind == "save_terminal":
-			GameState.save_game(player.global_position)
-			EventBus.floating_text_requested.emit("JOGO SALVO!", player.global_position + Vector2(0, -56), Color(0.35, 1.0, 0.8))
+		elif kind == "save_terminal" or kind == "save_point":
+			# REV 1.1 (A01-A04): Strict Relógio de Ponto manual save — zero Safe Room benefits,
+			# immediate-danger check outside Safe Rooms, and confirmation ONLY if write succeeded.
+			var sres: Dictionary = GameState.save_game_at_terminal(pid, player.global_position, get_tree(), collision_img)
+			if bool(sres.get("ok", false)):
+				EventBus.floating_text_requested.emit("REGISTRO EFETUADO!", player.global_position + Vector2(0, -56), Color(0.35, 1.0, 0.8))
+			else:
+				var sreason: String = str(sres.get("reason", ""))
+				if sreason == "immediate_danger" or sreason == "recent_damage":
+					AudioManager.play_sfx("player_hurt", -6.0, 0.1)
+					EventBus.floating_text_requested.emit("PERIGO IMEDIATO!", player.global_position + Vector2(0, -56), Color(1.0, 0.38, 0.28))
+			return
+		elif kind == "workbench":
+			# REV 1.1 (TS-03 / A15-A17): T08 Security Central workbench presence & gate check.
+			GameState.active_workbench_station_id = pid
+			if not GameState.is_workbench_available():
+				AudioManager.play_sfx("player_hurt", -6.0, 0.1)
+				EventBus.toast_message.emit(GameState._workbench_locked_message(), Color(1.0, 0.55, 0.35))
+				return
+			var hud_node: Node = get_node_or_null("HUD")
+			if hud_node != null and hud_node.has_node("InventoryMenu"):
+				var inv_menu: Node = hud_node.get_node("InventoryMenu")
+				if inv_menu.has_method("open_menu"):
+					inv_menu.call("open_menu", "status")
 			return
 		elif kind == "dialogue":
 			GameState.collected_pickups[pid] = true
@@ -973,9 +1045,18 @@ func trigger_interact() -> void:
 			GameState.collected_pickups[pid] = true
 			active_pickups.erase(data)
 			var parts: PackedStringArray = PackedStringArray()
+			if data.has("medkits_s"):
+				GameState.add_medkit_tier("s", int(data["medkits_s"]))
+				parts.append("+%d Medkit S" % int(data["medkits_s"]))
+			if data.has("medkits_m"):
+				GameState.add_medkit_tier("m", int(data["medkits_m"]))
+				parts.append("+%d Medkit M" % int(data["medkits_m"]))
+			if data.has("medkits_l"):
+				GameState.add_medkit_tier("l", int(data["medkits_l"]))
+				parts.append("+%d Medkit L" % int(data["medkits_l"]))
 			if data.has("medkits"):
-				GameState.medkits += int(data["medkits"])
-				parts.append("+%d Medkit" % int(data["medkits"]))
+				GameState.add_medkit_tier("s", int(data["medkits"]))
+				parts.append("+%d Medkit S" % int(data["medkits"]))
 			if data.has("battery_cells"):
 				GameState.battery_cells += int(data["battery_cells"])
 				parts.append("+%d Célula BAT" % int(data["battery_cells"]))
@@ -1009,7 +1090,7 @@ func trigger_interact() -> void:
 		EventBus.interaction_prompt_changed.emit(false, "")
 
 	elif itype == "door":
-		if bool(data.get("locked", false)) and not GameState.gala_south_door_unlocked:
+		if _is_door_locked(data):
 			AudioManager.play_sfx("player_hurt", -6.0, 0.1)
 			var msg: String = str(data.get("locked_message", "Esta porta está trancada."))
 			EventBus.toast_message.emit(msg, Color(1.0, 0.55, 0.35))
@@ -2174,11 +2255,14 @@ func _on_enemy_defeated(e_name: String, exp_r: int, bp_r: int, pos: Vector2) -> 
 				"veggie_extracts": 1, "color": Color(0.4, 1.0, 0.45),
 			})
 		elif roll < 0.80:
-			active_pickups.append({
-				"id": drop_id, "pos": drop_pos, "raio": 34.0, "kind": "supply",
-				"label": "Pegar Drop: Medkit",
-				"medkits": 1, "color": Color(0.35, 1.0, 0.6),
-			})
+			# REV 1.1 (TS-01): Random Medkit drops are strictly disabled in campaign mode (world/authored pickups only).
+			var allow_med_drop: bool = GameState.get_balance_bool("medkits", "campaign_random_drops_enabled", false) if GameState.campaign_mode else GameState.get_balance_bool("medkits", "debug_random_drops_enabled", true)
+			if allow_med_drop:
+				active_pickups.append({
+					"id": drop_id, "pos": drop_pos, "raio": 34.0, "kind": "supply",
+					"label": "Pegar Drop: Medkit S",
+					"medkits_s": 1, "color": Color(0.35, 1.0, 0.6),
+				})
 		elif roll < 0.90:
 			active_pickups.append({
 				"id": drop_id, "pos": drop_pos, "raio": 34.0, "kind": "supply",
@@ -2240,8 +2324,10 @@ func draw_fx_layer() -> void:
 		var pd: Dictionary = p as Dictionary
 		if bool(pd.get("pendente", false)):
 			continue
-		var pos: Vector2 = _arr_to_vec2(pd.get("pos", [0, 0]) as Array)
 		var kind: String = str(pd.get("kind", ""))
+		if kind == "char_switcher" and GameState.campaign_mode:
+			continue
+		var pos: Vector2 = _arr_to_vec2(pd.get("pos", [0, 0]) as Array)
 		var col: Color = pd.get("color", Color(0.4, 1.0, 0.7)) as Color
 		fx_layer.draw_circle(pos, 7.0, Color(col.r, col.g, col.b, 0.28 * pulse))
 		fx_layer.draw_arc(pos, 11.0 + 2.5 * pulse, 0.0, TAU, 24, Color(col.r, col.g, col.b, 0.78), 1.8, true)

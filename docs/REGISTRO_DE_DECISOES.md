@@ -53,5 +53,24 @@
 
 ---
 
-## Próxima Etapa — Rodada 2 (P1 Pendentes)
-Aguardando especificações da **Tifa**, artes sequenciais da **Cora** e decisões do **Ed**: `L1`, `L5–L10`, `M2`, `M6–M16`, `A3–A8`, `G3–G5`, `I1–I4`, profissões definitivas de Daisy/Dylan, gatilhos do Trio 1/1/1, fechamento da porta sul (`C4-P12`) e reescrita dos diálogos antigos do prólogo (`BC-004`).
+## Decisões REV 1.1 — Safe Rooms, Save Points, Medkits, Bancada T08 & Protagonistas (08/12/2026)
+
+> *Regra de governança documental (Cora + Tifa):* Separação estrita entre **`[AUTOR]`** (decisões ratificadas pelo Ed) e **`[PROPOSTA]` / `[PENDENTE]`** (parâmetros experimentais ou conteúdos não fechados pelo Ed).
+
+| Ref. | Origem | Prioridade | Tema | Regra / Decisão Consolidada | Status |
+| :--- | :---: | :---: | :--- | :--- | :---: |
+| **SR-01 / TS-02** | `[AUTOR]` | P0 | Separação **Save Point (Relógio de Ponto)** vs. **Safe Room** | **Save Point (Relógio de Ponto)** permite apenas gravação manual gratuita, **sem** benefícios de Safe Room (sem pausa de Manna, sem recarga de `BAT`/`HEAT`, sem congelar `world_eligible_sec`, sem barreira de IA). Bloqueado sob dano recente ou inimigo hostil próximo com linha de visão limpa (`A01–A03`). Texto legado `"SAVE TO MEMORY CARD"` banido. | **Implementada com teste (`R-41`)** |
+| **SR-02 / A05** | `[AUTOR]` | P0 | **Autosave independente** restrito a Safe Rooms | O jogo grava em **slot de Autosave separado** (`bio_crisis_autosave.json`) **exclusivamente** na entrada assentada em Safe Room destrancada (`A05`). Nunca sobrescreve o save manual, nunca dispara em Save Points ou trocas normais de sala e não regrava em loop enquanto permanecer dentro (`A05b`). | **Implementada com teste (`R-41`)** |
+| **SR-03 / TS-01** | `[AUTOR]` | P0 | **Medkits `S / M / L`** & economia civil inicial | Campanha começa com **`0` Medkits** e **zero drop aleatório de Medkit em combate** (`campaign_random_drops_enabled = false`); reposição apenas via exploração/pickups autorais. Escala de cura física em `S / M / L` sem reduzir Manna (`A06–A08`). *`[PROPOSTA]` percentuais experimentais `30% / 60% / 100%` em `combat_balance.json` sujeitos a playtest.* | **Implementada com teste (`R-41`)** |
+| **SR-04 / A09 / A11** | `[AUTOR]` | P0 | Safe Room sem cura HP & **Estação de Purga por sala** | Fallback de `hp_regen_per_sec` corrigido para **`0.0`** (`A09`). Purga total (`MANNA → 0%`) exige **Cartucho de Purga + Estação de Descontaminação ativa** naquela sala (`A11`), nunca apenas `in_safe_room`. | **Implementada com teste (`R-41`)** |
+| **SR-05 / TS-03** | `[AUTOR]` | P0 | **Central de Segurança `T08` (Bancada)** — Gate de domínio | Upgrades (`CR`) e Modificação (`Kit de Armeiro` / `Kit de Precisão`) ficam **bloqueados no domínio (`GameState`)** fora da Bancada `T08` ou antes dos 3 requisitos (`shotgun_acquired` + `first_boss_resolved` + `t08_access_event_completed`), restritos à Elisabeth (`A15–A17`). Modo debug/protótipo mantém `debug_workbench_override` (`D-A5`). | **Implementada com teste (`R-41`)** |
+| **SR-07 / A16 / A27** | `[AUTOR]` | P0 | **Primeiro Chefe ≠ Mutante Alfa** | O **Mutante Alfa** (`cf_main_hall_alpha_01` / `main_hall_boss`, futuro Terraço per `G1`) **NUNCA** satisfaz `first_boss_resolved` nem libera `T08`. *`[PENDENTE]` identidade, arena e encontro do Primeiro Chefe aguardam criação autoral do Ed.* | **Implementada com teste (`R-41`)** |
+| **SR-06 / TM-01** | `[AUTOR]` | P1 | Cadeia `E01 ↔ R01 ↔ R03` & destrave de `S03` | Portas trancadas suportam `unlock_flag` genérica via `WorldState.story_flags` (ex.: `s03_unlocked`), persistida no Save v4 (`A19–A20`). | **Implementada com teste (`R-41`)** |
+| **SR-08 / TS-06** | `[AUTOR]` | P0 | **`active_character_id`** estável & isolamento Elisabeth vs. Felix | Migração explícita de `active_character_index` legado (`0=elisabeth, 1=agatha, 2=felix, 3=lucia, 4=emilly`, `A23`). Modo campanha rejeita saves com NPC ativo antes de `reset_run()` (`A24`), bloqueia o switcher de debug (`A25`) e isola HP/Manna/inventário/armas entre Elisabeth e Felix compartilhando `world_state` (`A26`). | **Implementada com teste (`R-41`)** |
+
+---
+
+## Próxima Etapa — Rodada 2 (P1 Pendentes / `[PENDENTE]` / `[PROPOSTA]`)
+Aguardando especificações da **Tifa**, artes sequenciais da **Cora** e decisões autorais do **Ed**:
+* **Narrativa & Mundo (`[PENDENTE]`):** identidade e arena do **Primeiro Chefe** (pré-requisito da `T08`), profissões definitivas de Daisy/Dylan, gatilhos do Trio 1/1/1, fechamento da porta sul (`C4-P12`), reescrita dos diálogos antigos do prólogo (`BC-004`) e itens `L1`, `L5–L10`.
+* **Sistemas & Tuning (`[PROPOSTA]`):** validação em playtest dos percentuais `30% / 60% / 100%` dos Medkits `S/M/L`, loadout inicial específico do Felix em campanha, `M2`, `M6–M16`, `A3–A8`, `G3–G5`, `I1–I4`.

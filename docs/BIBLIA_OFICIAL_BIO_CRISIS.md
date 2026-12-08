@@ -1,7 +1,7 @@
-# BIO CRISIS: DARK METROPOLIS — Bíblia Oficial de Alinhamento (v3.1)
+# BIO CRISIS: DARK METROPOLIS — Bíblia Oficial de Alinhamento (v3.2)
 
 > [!IMPORTANT]
-> **Documento Mestre de Alinhamento da Equipe:** Este documento consolida **todas** as decisões autorais, narrativas e de gameplay aprovadas pelo **Ed** para que **Cora (Arte)**, **Tifa (Auditoria & Specs)** e **Jill (Implementação Godot 4.3)** falem exatamente a mesma linguagem. Revisão `v3.1` alinhada a `L3` revisada, Auditoria 004 (Blocos 1–3) e Abertura Experimental `v0.2`.
+> **Documento Mestre de Alinhamento da Equipe:** Este documento consolida **todas** as decisões autorais, narrativas e de gameplay aprovadas pelo **Ed** para que **Cora (Arte)**, **Tifa (Auditoria & Specs)** e **Jill (Implementação Godot 4.3)** falem exatamente a mesma linguagem. Revisão `v3.2` alinhada a `L3` revisada, Auditoria 004 (Blocos 1–3), Abertura Experimental `v0.2` e **REV 1.1** (Safe Rooms, Save Points, Medkits `S/M/L`, Bancada `T08` e Protagonistas Isolados).
 
 ---
 
@@ -99,10 +99,13 @@ flowchart LR
    * `BAT` e `HEAT` são exibidos de forma integrada no HUD (`M3`), mantendo funções mecânicas separadas. Atingir `100%` de calor causa **Superaquecimento (`OVERHEAT 6s`)**.
    * **Uso Interno (`CRIO-AUTO`):** Pausa a multiplicação por `22s` e reduz parte da carga até o **piso residual de `5%`** (`D-M1`) — **nunca zera Manna sozinho** (exclusivo para uso interno da Elisabeth).
    * **Uso Ofensivo (`CRIO-SHOCK`):** Aplica **Shock Criogênico** + lentidão (`Slow`) e prepara o combo de **Choque Térmico (`+50%` dano com Taser)**.
-4. **Safe Rooms (Save Grátis, Purga Exclusiva, Barreira de IA e Relógio Congelado):**
-   * **Salvar o jogo é 100% GRÁTIS** no terminal de segurança (**Save v4**).
-   * **Safe Room não regenera HP automaticamente** (`hp_regen_per_sec = 0.0`, `D-M1`); pausa a proliferação de Manna, acelera recarga de `BAT` e resfriamento de `HEAT`, **congela o relógio complementar de mundo (`world_eligible_sec`)** e mantém barreira física/IA contra inimigos e projéteis (`C4-P13`).
-   * **Estação de Descontaminação + 1 Cartucho de Purga:** única forma de erradicar **100% da contaminação (`MANNA → 0%`)** e limpar todos os status negativos (sem curar HP).
+4. **Separação Estrita de Serviços — Relógio de Ponto, Safe Room & Bancada `T08` (`REV 1.1`):**
+   * **Save Point — Relógio de Ponto (`[AUTOR]`):** Gravação manual **100% GRÁTIS** (**Save v4**) sem conceder benefícios de Safe Room (Manna e `world_eligible_sec` continuam ativos; bloqueado sob dano recente ou inimigo hostil próximo com linha de visão limpa).
+   * **Safe Room (`[AUTOR]`):** **Não regenera HP automaticamente** (`hp_regen_per_sec = 0.0`, inclusive no fallback); pausa a proliferação de Manna, acelera recarga de `BAT` e resfriamento de `HEAT`, **congela o relógio complementar de mundo (`world_eligible_sec`)**, mantém barreira física/IA contra inimigos e projéteis (`C4-P13`) e dispara **Autosave em slot independente** exclusivamente na entrada assentada (sem sobrescrever o save manual).
+   * **Estação de Descontaminação por sala (`[AUTOR]`):** A purga total (`MANNA → 0%`, sem curar HP) exige **1 Cartucho de Purga + Estação de Descontaminação ativa** naquela Safe Room — nem toda Safe Room possui estação.
+   * **Medkits `S / M / L` (`[AUTOR]` + `[PROPOSTA]`):** Campanha inicia com **`0` Medkits** e **zero drop aleatório de Medkit em combate** (obtenção apenas por pickups autorais de exploração). Três tamanhos (`S / M / L`) curam apenas trauma físico (`HP`) sem reduzir Manna *(valores experimentais `30% / 60% / 100%` em `combat_balance.json`, sujeitos a playtest)*.
+   * **Bancada de Modificação — Central de Segurança `T08` (`[AUTOR]`):** Upgrades (`CR`) e Modificação (`Kit de Armeiro` / `Kit de Precisão`) exigem acesso presencial à Bancada `T08` (restrita à Elisabeth) após `Espingarda adquirida` + `Primeiro Chefe derrotado` + `evento de acesso à T08`. O **Mutante Alfa** (Children First / Terraço) **nunca** conta como o Primeiro Chefe *(identidade/arena do Primeiro Chefe em `[PENDENTE]` com o Ed)*. O modo protótipo/debug preserva `debug_workbench_override` (`D-A5`).
+   * **Protagonistas Isolados (`L3` / `REV 1.1` `[AUTOR]`):** **Elisabeth** e **Felix** mantêm perfis individuais isolados (HP, Manna, inventário, munição e armas sem referências compartilhadas), compartilhando o estado do mundo (`WorldState`, portas e eventos). Saves em modo campanha usam `active_character_id` estável e rejeitam NPCs (`Agatha`, `Lucia`, `Emilly`) como personagem ativo.
 
 ---
 

@@ -81,10 +81,28 @@ static func migrate_v2_to_v3(d: Dictionary) -> Dictionary:
 	return out
 
 
+const LEGACY_CHAR_INDEX_TO_ID: Array[String] = ["elisabeth", "agatha", "felix", "lucia", "emilly"]
+const CAMPAIGN_PLAYABLE_IDS: Array[String] = ["elisabeth", "felix"]
+
+
+static func resolve_legacy_char_index(idx: int) -> String:
+	if idx >= 0 and idx < LEGACY_CHAR_INDEX_TO_ID.size():
+		return LEGACY_CHAR_INDEX_TO_ID[idx]
+	return ""
+
+
 ## Explicit v3 -> v4 migration: maps legacy positional enemy keys (gala_hall_e_0, main_hall_boss, etc.)
-## into stable WorldState IDs without losing defeated enemies, pickups, dialogues, or hazards (C4-P09).
+## and legacy active_character_index (0..4) into stable IDs without reinterpreting indices (C4-P09, A23).
 static func migrate_v3_to_v4(d: Dictionary) -> Dictionary:
 	var out: Dictionary = d.duplicate(true)
+	if not out.has("active_character_id") and _is_finite_num(out.get("active_character_index", null)):
+		var resolved_cid: String = resolve_legacy_char_index(int(out["active_character_index"]))
+		if resolved_cid != "":
+			out["active_character_id"] = resolved_cid
+	if not out.has("medkits_s") and not out.has("medkits_m") and not out.has("medkits_l") and _is_finite_num(out.get("medkits", null)):
+		out["medkits_s"] = maxi(0, int(out["medkits"]))
+		out["medkits_m"] = 0
+		out["medkits_l"] = 0
 	if not out.has("world_state") or not (out["world_state"] is Dictionary):
 		var migrated_enemies: Dictionary = {}
 		if out.get("defeated_enemy_keys") is Dictionary:
@@ -117,24 +135,46 @@ static func migrate_v3_to_v4(d: Dictionary) -> Dictionary:
 	return out
 
 
-static func validate(raw: Dictionary, valid_rooms: Dictionary, known_weapons: Dictionary, known_armors: Dictionary) -> Dictionary:
+static func validate(raw: Dictionary, valid_rooms: Dictionary, known_weapons: Dictionary, known_armors: Dictionary, campaign_only: bool = false) -> Dictionary:
 	if not _is_finite_num(raw.get("version", null)):
 		return {}
 	var ver: int = int(raw["version"])
 	if ver < MIN_VERSION or ver > CURRENT_VERSION:
 		return {}
-	var d: Dictionary = raw
+	var d: Dictionary = raw.duplicate(true)
 	if ver == 2:
 		d = migrate_v2_to_v3(d)
 		ver = 3
 	if ver == 3:
 		d = migrate_v3_to_v4(d)
+	# Also backfill active_character_id on v4 saves that only wrote active_character_index (A23)
+	if not d.has("active_character_id") and _is_finite_num(d.get("active_character_index", null)):
+		var resolved_v4: String = resolve_legacy_char_index(int(d["active_character_index"]))
+		if resolved_v4 == "":
+			return {}
+		d["active_character_id"] = resolved_v4
+	if d.has("campaign_mode") and typeof(d["campaign_mode"]) != TYPE_BOOL:
+		return {}
+	if d.has("save_kind"):
+		var sk: String = str(d["save_kind"])
+		if sk != "manual" and sk != "autosave":
+			return {}
+	if d.has("active_character_id"):
+		if typeof(d["active_character_id"]) != TYPE_STRING:
+			return {}
+		var acid: String = str(d["active_character_id"]).strip_edges()
+		if acid == "" or not LEGACY_CHAR_INDEX_TO_ID.has(acid):
+			return {}
+		# A24: In campaign mode, reject saves whose active character is an NPC (Agatha/Lucia/Emilly)
+		if (campaign_only or bool(d.get("campaign_mode", false))) and not CAMPAIGN_PLAYABLE_IDS.has(acid):
+			return {}
 
-	# Core non-negative numeric fields (including Manna/Cryo timers in v4)
+	# Core non-negative numeric fields (including Manna/Cryo timers & Medkits S/M/L in v4)
 	var req_non_neg: Array[String] = [
-		"exp", "bp", "play_time_seconds", "medkits", "battery_cells",
-		"veggie_extracts", "purge_cartridges", "tools", "super_tools", "infection",
+		"exp", "bp", "play_time_seconds", "medkits", "medkits_s", "medkits_m", "medkits_l",
+		"battery_cells", "veggie_extracts", "purge_cartridges", "tools", "super_tools", "infection",
 		"infection_pause_timer", "veggie_slow_timer", "battery_heat", "battery_overheat_timer",
+		"saved_unix_time",
 	]
 	for k in req_non_neg:
 		if d.has(k):
@@ -241,11 +281,33 @@ static func validate(raw: Dictionary, valid_rooms: Dictionary, known_weapons: Di
 		return {}
 	if d.has("world_state") and not WorldState.validate_serialized(d["world_state"], valid_rooms):
 		return {}
+	if d.has("character_profiles"):
+		if not (d["character_profiles"] is Dictionary):
+			return {}
+		var cp_dict: Dictionary = d["character_profiles"] as Dictionary
+		for cpk in cp_dict.keys():
+			var cpid: String = str(cpk)
+			if not LEGACY_CHAR_INDEX_TO_ID.has(cpid) or not (cp_dict[cpk] is Dictionary):
+				return {}
+			var prof: Dictionary = cp_dict[cpk] as Dictionary
+			if prof.has("max_hp") and (not _is_finite_num(prof["max_hp"]) or int(prof["max_hp"]) <= 0):
+				return {}
+			if prof.has("hp"):
+				if not _is_finite_num(prof["hp"]) or int(prof["hp"]) <= 0:
+					return {}
+				if prof.has("max_hp") and int(prof["hp"]) > int(prof["max_hp"]):
+					return {}
+			if prof.has("infection"):
+				if not _is_finite_num(prof["infection"]) or float(prof["infection"]) < 0.0 or float(prof["infection"]) > 100.0:
+					return {}
+			for pmk in ["medkits_s", "medkits_m", "medkits_l", "veggie_extracts", "purge_cartridges", "battery_cells"]:
+				if prof.has(pmk) and (not _is_finite_num(prof[pmk]) or int(prof[pmk]) < 0):
+					return {}
 
 	return d
 
 
-static func load_validated_file(path: String, valid_rooms: Dictionary, known_weapons: Dictionary, known_armors: Dictionary) -> Dictionary:
+static func load_validated_file(path: String, valid_rooms: Dictionary, known_weapons: Dictionary, known_armors: Dictionary, campaign_only: bool = false) -> Dictionary:
 	if path == "" or not FileAccess.file_exists(path):
 		return {}
 	var f := FileAccess.open(path, FileAccess.READ)
@@ -258,14 +320,14 @@ static func load_validated_file(path: String, valid_rooms: Dictionary, known_wea
 	var parser := JSON.new()
 	if parser.parse(text) != OK or not (parser.data is Dictionary):
 		return {}
-	return validate(parser.data as Dictionary, valid_rooms, known_weapons, known_armors)
+	return validate(parser.data as Dictionary, valid_rooms, known_weapons, known_armors, campaign_only)
 
 
-static func load_best(paths: Dictionary, valid_rooms: Dictionary, known_weapons: Dictionary, known_armors: Dictionary) -> Dictionary:
-	var primary: Dictionary = load_validated_file(str(paths.get("primary", "")), valid_rooms, known_weapons, known_armors)
+static func load_best(paths: Dictionary, valid_rooms: Dictionary, known_weapons: Dictionary, known_armors: Dictionary, campaign_only: bool = false) -> Dictionary:
+	var primary: Dictionary = load_validated_file(str(paths.get("primary", "")), valid_rooms, known_weapons, known_armors, campaign_only)
 	if not primary.is_empty():
 		return primary
-	return load_validated_file(str(paths.get("bak", "")), valid_rooms, known_weapons, known_armors)
+	return load_validated_file(str(paths.get("bak", "")), valid_rooms, known_weapons, known_armors, campaign_only)
 
 
 static func write_atomic(payload: Dictionary, paths: Dictionary, valid_rooms: Dictionary, known_weapons: Dictionary, known_armors: Dictionary) -> Dictionary:
