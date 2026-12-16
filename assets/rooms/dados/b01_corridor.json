@@ -185,5 +185,22 @@
    "target_spawn": "padrao"
   }
  ],
- "itens": []
+ "itens": [
+  {
+   "id": "pickup_service_access_card",
+   "pos": [
+    455.0,
+    240.0
+   ],
+   "raio": 46.0,
+   "kind": "credential",
+   "credential_id": "service_access_card",
+   "label": "Examinar Objeto no Chão (Cartão de Acesso de Serviço)",
+   "color": [
+    1.0,
+    0.85,
+    0.3
+   ]
+  }
+ ]
 }

@@ -557,5 +557,36 @@ static func get_dialogue(dialogue_id: String) -> Array[Dictionary]:
 					"show_bust": false,
 				},
 			]
+		"boss3_felix_rescue_dialogue":
+			return [
+				{
+					"speaker": "Felix",
+					"text": "Você chegou bem na hora... Se demorasse mais um minuto, eu não teria saída aqui embaixo.",
+					"show_bust": false,
+				},
+				{
+					"speaker": "Felix",
+					"text": "Aquele equipamento ainda está funcionando bem?",
+					"show_bust": false,
+				},
+				{
+					"speaker": "Elisabeth Shelley",
+					"text": "Ainda está aguentando. Precisamos encontrar uma forma de sair deste bloco e ajudar os outros.",
+					"show_bust": true,
+				},
+				{
+					"speaker": "Felix",
+					"text": "Vou verificar a passagem acima e ver se o acesso ao corredor principal já está limpo. Nos falamos lá em cima.",
+					"show_bust": false,
+				},
+			]
+		"doc_service_access_card_pickup":
+			return [
+				{
+					"speaker": "Cartão de Acesso de Serviço",
+					"text": "Um cartão magnético de serviço encontrado no chão próximo ao corpo abatido. Autoriza somente as passagens externas de serviço (T09–X06 e T16–X06); o confinamento principal continua ativo.",
+					"show_bust": false,
+				},
+			]
 		_:
 			return []

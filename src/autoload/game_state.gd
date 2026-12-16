@@ -365,6 +365,10 @@ func mark_enemy_defeated(entity_id: String) -> bool:
 		defeated_enemy_keys[leg] = true
 	if cid == "cf_b04_gen_boss_01":
 		set_story_flag("generator_boss_defeated")
+	elif cid == PURSUER_ENEMY_ID:
+		set_story_flag("third_boss_defeated")
+		clear_story_flag("felix_rescue_active")
+		clear_story_flag("objective_save_felix_active")
 	return first_grant
 
 
@@ -1148,10 +1152,12 @@ func issue_t08_t14_release_command(char_id: String = "") -> Dictionary:
 	return {"ok": true, "already_open": already_open, "reason": ""}
 
 
-## J09-02 / J09-T11: T08 security cameras require power_extended and reflect real WorldState deaths & flags in B01.
+## J09-02 / J09-06 / J09-T11: T08 security cameras require power_extended, reflect real WorldState deaths & flags in B01,
+## and trigger the Save Felix rescue event on the very same visit even if this is the first T08 visit after generators.
 func inspect_t08_b01_camera_feed() -> Dictionary:
 	if not is_power_extended():
 		return {"online": false, "reason": "requires_power_extended", "room_id": "b01_corridor"}
+	var first_visit_post_power: bool = not has_story_flag("t08_cameras_inspected")
 	set_story_flag("t08_cameras_inspected")
 	var alive_ids: Array[String] = []
 	var dead_ids: Array[String] = []
@@ -1164,6 +1170,11 @@ func inspect_t08_b01_camera_feed() -> Dictionary:
 				dead_ids.append(str(eid_v))
 	alive_ids.sort()
 	dead_ids.sort()
+	var felix_present_now: bool = has_story_flag("felix_trapped_b01") and not has_story_flag("felix_departed_after_boss3")
+	var rescue_needed: bool = felix_present_now and not has_story_flag("third_boss_defeated")
+	if rescue_needed:
+		set_story_flag("felix_rescue_active")
+		set_story_flag("objective_save_felix_active")
 	return {
 		"online": true,
 		"reason": "",
@@ -1172,7 +1183,11 @@ func inspect_t08_b01_camera_feed() -> Dictionary:
 		"alive_enemy_ids": alive_ids,
 		"dead_enemy_ids": dead_ids,
 		"alive_count": alive_ids.size(),
-		"felix_present": has_story_flag("felix_trapped_b01"),
+		"felix_present": felix_present_now,
+		"pursuer_active_in_b01": alive_ids.has(PURSUER_ENEMY_ID),
+		"first_visit_post_power": first_visit_post_power,
+		"rescue_event_triggered": rescue_needed,
+		"objective": "Save Felix" if rescue_needed else "",
 		"power_extended": true,
 		"external_network_online": false,
 	}
@@ -1732,7 +1747,7 @@ func trigger_felix_pursuer_capture(world_pos: Vector2 = Vector2.ZERO) -> Diction
 
 
 ## J09-05 / §3.8: Ends Felix's chase cornered in B01, arms rescue objective for Lis (J09-06),
-## clears volatile session checkpoints, and hands control back to Elisabeth cleanly.
+## registers npc_felix safely in B01 (zero invisible death timer), clears volatile checkpoints, and returns to Elisabeth.
 func complete_felix_chase_trapped_in_b01(player_world_pos: Vector2 = Vector2(360.0, 220.0)) -> Dictionary:
 	if active_character_id != "felix" or not is_felix_chase_active():
 		return {"ok": false, "reason": "not_felix_chase"}
@@ -1741,6 +1756,21 @@ func complete_felix_chase_trapped_in_b01(player_world_pos: Vector2 = Vector2(360
 	set_story_flag("felix_rescue_active")
 	pursuer_delay_timer = 0.0
 	_ensure_unique_pursuer_record("b01_corridor", Vector2(455.0, 240.0))
+	if not world_state.npcs.has("npc_felix"):
+		world_state.register_npc({
+			"id": "npc_felix",
+			"display_name": "Felix",
+			"atlas_id": "felix",
+			"room_id": "b01_corridor",
+			"mission_state": "safe",
+			"bio_grade": "none",
+			"hp": 400,
+			"max_hp": 400,
+			"escorted_to_safe": true,
+			"pos": [225.0, 240.0],
+		})
+	else:
+		world_state.move_npc_to_room("npc_felix", "b01_corridor", Vector2(225.0, 240.0), true)
 	clear_chase_session_checkpoints()
 	switch_protagonist("elisabeth", player_world_pos)
 	return {
@@ -1805,6 +1835,88 @@ func restore_latest_chase_session_checkpoint() -> Dictionary:
 		"room_id": current_room_id,
 		"active_character_id": active_character_id,
 		"hp": hp,
+	}
+
+
+# --- J09-06: T08 RESCUE, 3RD BOSS [B], VERBATIM DIALOGUE, FELIX DEPARTURE & ACCIDENTAL SERVICE ACCESS CARD ---
+
+const THIRD_BOSS_PROTO_B_HP: int = 340
+
+
+func get_active_objective_label() -> String:
+	if has_story_flag("objective_save_felix_active") and not has_story_flag("third_boss_defeated"):
+		return "Save Felix"
+	return ""
+
+
+## J09-06 / J09-T12: Prepares cf_pursuer_01 as a winnable Prototype [B] 3rd Boss encounter in B01 for Elisabeth.
+## Winnable with mandatory equipment (does NOT require T14, Piercing, S02 Purge, or optional T09 pistol).
+func prepare_third_boss_b01_encounter() -> Dictionary:
+	if active_character_id != "elisabeth":
+		return {"ok": false, "reason": "elisabeth_only"}
+	if not has_story_flag("felix_trapped_b01") or has_story_flag("third_boss_defeated") or is_enemy_defeated(PURSUER_ENEMY_ID):
+		return {"ok": false, "reason": "encounter_not_active"}
+	var rec: Dictionary = _ensure_unique_pursuer_record("b01_corridor", Vector2(455.0, 240.0))
+	if not bool(rec.get("alive", true)):
+		return {"ok": false, "reason": "already_defeated"}
+	# Transition from Felix's unkillable chase placeholder HP (9999) to Prototype [B] winnable Boss 3 stats
+	if int(rec.get("max_hp", 9999)) > 1000:
+		rec["max_hp"] = THIRD_BOSS_PROTO_B_HP
+		rec["hp"] = THIRD_BOSS_PROTO_B_HP
+	rec["display_name"] = "Deformado Perseguidor (Chefe 3 — PROTO B)"
+	rec["attack_damage"] = 42
+	rec["move_speed"] = 82.0
+	rec["exp_reward"] = 35
+	rec["bp_reward"] = 120
+	world_state.enemies[PURSUER_ENEMY_ID] = rec
+	if not world_state.npcs.has("npc_felix") and not has_story_flag("felix_departed_after_boss3"):
+		world_state.register_npc({
+			"id": "npc_felix",
+			"display_name": "Felix",
+			"atlas_id": "felix",
+			"room_id": "b01_corridor",
+			"mission_state": "safe",
+			"bio_grade": "none",
+			"hp": 400,
+			"max_hp": 400,
+			"escorted_to_safe": true,
+			"pos": [225.0, 240.0],
+		})
+	return {
+		"ok": true,
+		"reason": "",
+		"boss_id": PURSUER_ENEMY_ID,
+		"max_hp": int(rec["max_hp"]),
+		"hp": int(rec["hp"]),
+	}
+
+
+## J09-06 / Adendo §4 / J09-T12: Step 2 of strict post-Boss-3 order (AFTER permanent death, BEFORE Felix departure).
+## Service Access Card MUST STILL be unavailable here!
+func complete_boss3_post_dialogue() -> Dictionary:
+	if not has_story_flag("third_boss_defeated"):
+		return {"ok": false, "reason": "boss3_not_defeated", "card_available": false}
+	set_story_flag("boss3_post_dialogue_seen")
+	return {
+		"ok": true,
+		"reason": "",
+		"card_available": is_service_access_card_available(),
+	}
+
+
+## J09-06 / Adendo §4 / J09-T12: Step 3 of strict post-Boss-3 order (AFTER death + dialogue).
+## Removes Felix from B01 WITHOUT any falling-card animation/hint; ONLY NOW does Service Access Card appear near the corpse.
+func complete_felix_departure_after_boss3() -> Dictionary:
+	if not has_story_flag("third_boss_defeated"):
+		return {"ok": false, "reason": "boss3_not_defeated", "card_available": false}
+	if not has_story_flag("boss3_post_dialogue_seen"):
+		return {"ok": false, "reason": "dialogue_not_seen", "card_available": false}
+	world_state.npcs.erase("npc_felix")
+	set_story_flag("felix_departed_after_boss3")
+	return {
+		"ok": true,
+		"reason": "",
+		"card_available": is_service_access_card_available(),
 	}
 
 

@@ -86,6 +86,7 @@ func _initialize() -> void:
 	await _test_r44_j09_03_laura_emilly_agatha_a01_a03_el01_and_s01_s02(gs, lvl)
 	await _test_r45_j09_04_celestial_order_s02_purge_and_lis_micro_lines(gs, lvl)
 	await _test_r46_j09_05_felix_segment2_manifest_pursuer_and_gameover(gs, eb, lvl)
+	await _test_r47_j09_06_t08_rescue_boss3_felix_departure_and_service_card(gs, lvl)
 	await _test_bc009_r23_multitouch_focus_and_canceled(gs, lvl)
 	await _test_bc006_r22_end_run_idempotent(gs, eb, lvl)
 
@@ -2962,6 +2963,149 @@ func _test_r46_j09_05_felix_segment2_manifest_pursuer_and_gameover(gs: Node, eb:
 		and bool(gs.world_state.get_enemy(gs.PURSUER_ENEMY_ID).get("alive", false)))
 	_check(mid_cp_ok and b01_handback_ok and save_post_ok and load_post_ok,
 		"R-46/J09-05/B01: escape reaches B01, arms rescue_active, hands back to Elisabeth with Cryo HUD restored & survives Save v4 round-trip")
+
+	_cleanup_test_saves(gs)
+	lvl.load_room("gala_hall", "padrao", Vector2(-1, -1), true)
+	await process_frame
+
+
+func _test_r47_j09_06_t08_rescue_boss3_felix_departure_and_service_card(gs: Node, lvl: Node) -> void:
+	# J09-06: T08 rescue (late first visit + B01 camera coherence + Save Felix + zero invisible timer),
+	# 3rd Boss [B] winnable with mandatory gear, verbatim dialogue, Felix departure & accidental Service Access Card (Adendo §4).
+	_cleanup_test_saves(gs)
+	gs.reset_run(true)
+	gs.is_dialogue_open = false
+	gs.is_menu_open = false
+	var dlg_box: Node = lvl.get_node_or_null("DialogueBox")
+	var close_dlg: Callable = func() -> void:
+		gs.is_dialogue_open = false
+		if dlg_box != null and dlg_box.has_method("_close"):
+			dlg_box.call("_close")
+
+	# Preconditions: power_extended ON, NEVER visited T08 before, NO T14/Piercing/S02 Purge/T09 pistol;
+	# cf_b01_patrol_01 killed earlier, and Felix finished chase trapped in B01.
+	gs.set_story_flag("generator_boss_defeated")
+	gs.activate_power_extended()
+	lvl.load_room("b01_corridor", "padrao", Vector2(360.0, 120.0), true)
+	await process_frame
+	gs.mark_enemy_defeated("cf_b01_patrol_01")
+	gs.start_felix_segment_2("a01_executive", Vector2(425.0, 205.0))
+	gs.inspect_felix_a03_shipment_reference()
+	gs.collect_felix_equipment_manifest()
+	gs.on_felix_exit_a01_to_a09(Vector2(110.0, 224.0))
+	gs.complete_felix_chase_trapped_in_b01(Vector2(360.0, 120.0))
+
+	# --- 1. J09-T11: Late first visit to T08 displays functionality + Save Felix in SAME visit; zero invisible death timer ---
+	var no_optional_gates: bool = (not gs.has_story_flag("t08_t14_release_command") and not gs.has_story_flag("piercing_unlocked")
+		and not gs.is_s02_purge_available() and not gs.has_weapon_id("secondary_pistol_proto"))
+	var feed: Dictionary = gs.inspect_t08_b01_camera_feed()
+	var t08_feed_ok: bool = (bool(feed.get("online", false)) and bool(feed.get("first_visit_post_power", false))
+		and bool(feed.get("rescue_event_triggered", false)) and str(feed.get("objective", "")) == "Save Felix"
+		and gs.get_active_objective_label() == "Save Felix"
+		and bool(feed.get("felix_present", false)) and bool(feed.get("pursuer_active_in_b01", false))
+		and (feed.get("dead_enemy_ids", []) as Array).has("cf_b01_patrol_01")
+		and (feed.get("alive_enemy_ids", []) as Array).has(gs.PURSUER_ENEMY_ID))
+
+	# Advance world_eligible_sec by 900s (15 min) off-screen -> Felix MUST NOT die from any hidden timer!
+	gs.world_state.tick_eligible_clock(900.0, "t08_security")
+	gs.world_state.evaluate_evolutions("t08_security")
+	gs.world_state.evaluate_npc_progressions("t08_security")
+	var felix_still_alive: bool = gs.world_state.npcs.has("npc_felix") and int((gs.world_state.get_npc("npc_felix")).get("hp", 0)) > 0
+	_check(no_optional_gates and t08_feed_ok and felix_still_alive,
+		"R-47/J09-T11: T08 first late visit shows coherent B01 feed & arms Save Felix without T14/Piercing/Purge/T09; zero invisible death timer")
+
+	# --- 2. J09-T12 (Boss 3 [B]): Elisabeth enters B01 with mandatory gear, card hidden pre-defeat, Boss 3 winnable & dies permanently ---
+	lvl.load_room("b01_corridor", "vindo_de_e01", Vector2(455.0, 240.0), true)
+	await process_frame
+	lvl._update_nearby_interactable()
+	var card_hidden_pre_death: bool = lvl.nearby_interactable.is_empty() and not gs.is_service_access_card_available()
+	var boss3_node: Node = null
+	for n in get_nodes_in_group("enemies"):
+		if str(n.get("enemy_key")) == gs.PURSUER_ENEMY_ID:
+			boss3_node = n
+			break
+	var boss3_winnable_stats: bool = boss3_node != null and int(boss3_node.get("max_hp")) == gs.THIRD_BOSS_PROTO_B_HP and int(boss3_node.get("max_hp")) <= 400
+	# Defeat Boss 3 permanently (mandatory equipment damage simulation)
+	boss3_node.call("take_damage", 500, false, "body")
+	await process_frame
+	var post_boss3_armed: bool = lvl.pending_boss3_felix_departure
+	# Pause auto-departure so step 3 explicitly tests each intermediate gate (Death -> Dialogue -> Departure -> Card)
+	lvl.pending_boss3_felix_departure = false
+	close_dlg.call()
+	var boss3_dead_perm: bool = post_boss3_armed and gs.is_enemy_defeated(gs.PURSUER_ENEMY_ID) and gs.has_story_flag("third_boss_defeated") and gs.get_active_objective_label() == ""
+	# Reload B01 -> Boss 3 MUST NOT respawn!
+	lvl.load_room("b01_corridor", "vindo_de_e01", Vector2(455.0, 240.0), true)
+	await process_frame
+	var boss3_respawned: bool = false
+	for n in get_nodes_in_group("enemies"):
+		if str(n.get("enemy_key")) == gs.PURSUER_ENEMY_ID:
+			boss3_respawned = true
+	_check(card_hidden_pre_death and boss3_winnable_stats and boss3_dead_perm and not boss3_respawned,
+		"R-47/J09-T12/Boss3: 3rd Boss [B] is winnable with mandatory gear, dies permanently & never respawns")
+
+	# --- 3. J09-T12 / Adendo §4: Strict order Death -> Verbatim Dialogue -> Felix Departure -> Accidental Card (never attributed to Deformed or shown falling) ---
+	lvl._update_nearby_interactable()
+	var hidden_before_dialogue: bool = not gs.is_service_access_card_available() and lvl.nearby_interactable.is_empty()
+	var dlg_lines: Array[Dictionary] = RoomDatabase.get_dialogue("boss3_felix_rescue_dialogue")
+	var has_verbatim_q: bool = false
+	var dlg_no_card_leak: bool = true
+	for dl in dlg_lines:
+		var dt: String = str(dl.get("text", ""))
+		if dt == "Aquele equipamento ainda está funcionando bem?":
+			has_verbatim_q = true
+		var dl_low: String = dt.to_lower()
+		if dl_low.contains("cartão") or dl_low.contains("card") or dl_low.contains("aurelia") or dl_low.contains("partner"):
+			dlg_no_card_leak = false
+	var step2: Dictionary = gs.complete_boss3_post_dialogue()
+	lvl._update_nearby_interactable()
+	var hidden_before_departure: bool = bool(step2.get("ok", false)) and not bool(step2.get("card_available", true)) and not gs.is_service_access_card_available() and lvl.nearby_interactable.is_empty()
+	var step3: Dictionary = gs.complete_felix_departure_after_boss3()
+	lvl._update_nearby_interactable()
+	var card_now_visible: bool = (bool(step3.get("ok", false)) and bool(step3.get("card_available", false))
+		and gs.is_service_access_card_available() and not gs.world_state.npcs.has("npc_felix")
+		and str(lvl.nearby_interactable.get("data", {}).get("id", "")) == "pickup_service_access_card")
+	# Check neutral description (does NOT attribute ownership to Deformed or say Felix dropped it)
+	var card_doc_lines: Array[Dictionary] = RoomDatabase.get_dialogue("doc_service_access_card_pickup")
+	var card_desc_txt: String = str(card_doc_lines[0].get("text", "")).to_lower() if not card_doc_lines.is_empty() else ""
+	var card_desc_neutral: bool = (card_desc_txt.contains("t09–x06") and card_desc_txt.contains("t16–x06")
+		and not card_desc_txt.contains("felix") and not card_desc_txt.contains("pertencia ao deformado")
+		and not card_desc_txt.contains("proprietário"))
+	# Collect uniquely via real trigger_interact()
+	var t09_blocked_pre: bool = not gs.can_pass_portal("t09_x06", "elisabeth")
+	var t16_blocked_pre: bool = not gs.can_pass_portal("t16_x06", "elisabeth")
+	lvl.trigger_interact()
+	close_dlg.call()
+	var card_collected_once: bool = (gs.has_credential("service_access_card", "elisabeth")
+		and not gs.has_credential("service_access_card", "felix")
+		and not gs.collect_service_access_card("elisabeth")
+		and not gs.is_service_access_card_available())
+	_check(hidden_before_dialogue and has_verbatim_q and dlg_no_card_leak and hidden_before_departure
+		and card_now_visible and card_desc_neutral and t09_blocked_pre and t16_blocked_pre and card_collected_once,
+		"R-47/J09-T12/Adendo§4: strict Death->Verbatim Dialogue->Felix Departure->Accidental Card order, neutral description & unique pickup")
+
+	# --- 4. J09-T13: Service Access Card opens ONLY T09-X06 & T16-X06 bidirectionally; global lockdown & 3 social exits stay sealed; Save v4 round-trip ---
+	var t09_unlock: Dictionary = gs.attempt_unlock_portal("t09_x06", "elisabeth")
+	var t16_unlock: Dictionary = gs.attempt_unlock_portal("t16_x06", "elisabeth")
+	var both_service_open: bool = (bool(t09_unlock.get("allowed", false)) and bool(t16_unlock.get("allowed", false))
+		and bool(gs.world_state.get_portal_state("t09_x06").get("unlocked_physical", false))
+		and bool(gs.world_state.get_portal_state("t16_x06").get("unlocked_physical", false))
+		and gs.can_pass_portal("t09_x06", "elisabeth") and gs.can_pass_portal("t16_x06", "elisabeth"))
+	var social_and_lockdown_sealed: bool = (not bool(gs.attempt_unlock_portal("t02_x03", "elisabeth").get("allowed", true))
+		and not bool(gs.attempt_unlock_portal("t01_east", "elisabeth").get("allowed", true))
+		and not bool(gs.attempt_unlock_portal("t03_north", "elisabeth").get("allowed", true))
+		and not bool(gs.attempt_unlock_portal("a06_entry", "elisabeth").get("allowed", true))
+		and not bool(gs.attempt_unlock_portal("s03_entry", "elisabeth").get("allowed", true)))
+
+	_cleanup_test_saves(gs)
+	var save_ok: bool = gs.save_game(Vector2(455.0, 240.0))
+	gs.reset_run(true)
+	var load_ok: bool = (gs.load_game(true) and gs.has_story_flag("third_boss_defeated")
+		and gs.has_story_flag("boss3_post_dialogue_seen") and gs.has_story_flag("felix_departed_after_boss3")
+		and gs.has_credential("service_access_card", "elisabeth") and not gs.has_credential("service_access_card", "felix")
+		and gs.can_pass_portal("t09_x06", "elisabeth") and gs.can_pass_portal("t16_x06", "elisabeth")
+		and not gs.can_pass_portal("t02_x03", "elisabeth") and not gs.can_pass_portal("a06_entry", "elisabeth"))
+	_check(both_service_open and social_and_lockdown_sealed and save_ok and load_ok,
+		"R-47/J09-T13/Adendo§4: Service Access Card opens ONLY T09-X06 & T16-X06 bidirectionally, keeps global lockdown/3 social exits/A06 sealed & survives Save v4")
 
 	_cleanup_test_saves(gs)
 	lvl.load_room("gala_hall", "padrao", Vector2(-1, -1), true)

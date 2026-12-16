@@ -46,6 +46,7 @@ var enemy_projectiles: Array[Dictionary] = []
 var pending_burst_shots: Array[Dictionary] = []
 var emergency_time: float = 0.0
 var pending_victory_after_dialogue: bool = false
+var pending_boss3_felix_departure: bool = false
 var locked_target: EnemyBase = null
 var _room_generation: int = 0
 var _loaded_room_id: String = ""
@@ -257,11 +258,15 @@ func load_room(room_id: String, spawn_name: String = "padrao", custom_world_pos:
 		var target_walk: Vector2 = _arr_to_vec2(walk_in_map[chosen_spawn_key] as Array, spawn_pos)
 		player.start_auto_walk(target_walk, 1.05)
 
+	pending_boss3_felix_departure = false
 	var p13_event_dialogue: String = ""
 	if room_id == "p13_meeting" and GameState.active_character_id == "elisabeth":
 		var ag_res: Dictionary = GameState.on_elisabeth_enter_p13()
 		if bool(ag_res.get("triggered", false)):
 			p13_event_dialogue = str(ag_res.get("dialogue_id", ""))
+	elif room_id == "b01_corridor" and GameState.active_character_id == "elisabeth":
+		if GameState.is_felix_trapped_in_b01() and not GameState.has_story_flag("third_boss_defeated"):
+			GameState.prepare_third_boss_b01_encounter()
 
 	var felix_event_dialogue: String = ""
 	if GameState.active_character_id == "felix":
@@ -974,8 +979,10 @@ func _update_nearby_interactable() -> void:
 		# REV 1.1 (A25): Debug character switcher is hidden/inactive in campaign mode.
 		if pkind == "char_switcher" and GameState.campaign_mode:
 			continue
-		# Adendo §1: Hidden key items (e.g. Equipment Manifest for Elisabeth) emit zero prompt or highlight.
+		# Adendo §1 & §4: Hidden key items & credentials emit zero prompt or highlight until authorized.
 		if pkind == "key_item" and not GameState.is_item_visible_to_character(str(pd.get("key_item_id", ""))):
+			continue
+		if pkind == "credential" and not GameState.is_item_visible_to_character(str(pd.get("credential_id", ""))):
 			continue
 		if pkind == "felix_shipment_ref" and GameState.active_character_id != "felix":
 			continue
@@ -1227,11 +1234,33 @@ func trigger_interact() -> void:
 				AudioManager.play_sfx("atb_ready", -3.0, 0.0)
 				var alive_n: int = int(feed.get("alive_count", 0))
 				var dead_n: int = (feed.get("dead_enemy_ids", []) as Array).size()
-				EventBus.toast_message.emit("CFTV B01 ONLINE: %d ameaça(s) ativa(s), %d abatida(s). Rede externa offline." % [alive_n, dead_n], Color(0.45, 0.92, 1.0))
+				if bool(feed.get("rescue_event_triggered", false)):
+					EventBus.toast_message.emit("CFTV B01 ONLINE: Felix encurralado no subsolo (%d ameaça(s))! Objetivo: Save Felix." % alive_n, Color(1.0, 0.85, 0.28))
+				else:
+					EventBus.toast_message.emit("CFTV B01 ONLINE: %d ameaça(s) ativa(s), %d abatida(s). Rede externa offline." % [alive_n, dead_n], Color(0.45, 0.92, 1.0))
 			else:
 				AudioManager.play_sfx("player_hurt", -6.0, 0.1)
 				EventBus.toast_message.emit("Monitores CFTV offline: exige energia ampliada (geradores B04).", Color(1.0, 0.55, 0.35))
 			return
+		elif kind == "credential":
+			var cred_id: String = str(data.get("credential_id", ""))
+			if cred_id == "" or not GameState.is_item_visible_to_character(cred_id):
+				return
+			var granted_ok: bool = false
+			if cred_id == "service_access_card":
+				granted_ok = GameState.collect_service_access_card(GameState.active_character_id)
+			else:
+				granted_ok = GameState.grant_credential(cred_id)
+			if granted_ok:
+				GameState.collected_pickups[pid] = true
+				active_pickups.erase(data)
+				AudioManager.play_sfx("level_up", -2.5, 0.0)
+				player.play_action_anim("collect", 1.65)
+				if cred_id == "service_access_card":
+					EventBus.toast_message.emit("Cartão de Acesso de Serviço recolhido (T09–X06 / T16–X06).", Color(1.0, 0.88, 0.28))
+					_trigger_dialogue_by_id("doc_service_access_card_pickup")
+				else:
+					EventBus.toast_message.emit("Credencial obtida: %s" % str(data.get("label", cred_id)), Color(1.0, 0.88, 0.28))
 		elif kind == "key_cabinet":
 			var kres: Dictionary = GameState.claim_a04_meeting_room_key()
 			if bool(kres.get("ok", false)):
@@ -2584,6 +2613,10 @@ func _on_enemy_defeated(e_name: String, exp_r: int, bp_r: int, pos: Vector2) -> 
 				"super_tools": 1, "color": Color(1.0, 0.45, 0.95),
 			})
 
+	if GameState.current_room_id == "b01_corridor" and GameState.is_enemy_defeated(GameState.PURSUER_ENEMY_ID) and not GameState.has_story_flag("boss3_post_dialogue_seen") and not pending_boss3_felix_departure:
+		pending_boss3_felix_departure = true
+		call_deferred("_trigger_dialogue_by_id", "boss3_felix_rescue_dialogue")
+
 	call_deferred("_check_room_cleared")
 
 
@@ -2608,6 +2641,17 @@ func _on_dialogue_finished() -> void:
 		pending_victory_after_dialogue = false
 		GameState.is_victory = true
 		EventBus.victory_triggered.emit()
+	if pending_boss3_felix_departure:
+		pending_boss3_felix_departure = false
+		GameState.complete_boss3_post_dialogue()
+		GameState.complete_felix_departure_after_boss3()
+		# Remove live npc_felix cleanly with ZERO falling-card animation, sound, or text hint (Adendo §4)
+		for npc_v in get_tree().get_nodes_in_group("npcs"):
+			var npc: SurvivorNPC = npc_v as SurvivorNPC
+			if npc != null and is_instance_valid(npc) and npc.npc_id == "npc_felix":
+				npc.remove_from_group("npcs")
+				npc.queue_free()
+		fx_layer.queue_redraw()
 
 
 func _draw() -> void:
@@ -2665,6 +2709,8 @@ func draw_fx_layer() -> void:
 		if kind == "char_switcher" and GameState.campaign_mode:
 			continue
 		if kind == "key_item" and not GameState.is_item_visible_to_character(str(pd.get("key_item_id", ""))):
+			continue
+		if kind == "credential" and not GameState.is_item_visible_to_character(str(pd.get("credential_id", ""))):
 			continue
 		if kind == "felix_shipment_ref" and GameState.active_character_id != "felix":
 			continue
