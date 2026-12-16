@@ -1,0 +1,91 @@
+{
+ "id": "b02_servers",
+ "plan_code": "B02",
+ "greybox": true,
+ "ma_mode": "anticipatory",
+ "allow_auto_spawn": false,
+ "tamanho_logico": [
+  520,
+  400
+ ],
+ "y_scale_movimento": 0.8,
+ "raio_corpo_teste": 8,
+ "retangulos_andaveis": [
+  [
+   48,
+   64,
+   472,
+   344
+  ]
+ ],
+ "props_greybox": [
+  {
+   "rect": [
+    90,
+    96,
+    170,
+    210
+   ],
+   "label": "RACKS B02-A",
+   "color": [
+    0.16,
+    0.3,
+    0.42
+   ]
+  },
+  {
+   "rect": [
+    350,
+    96,
+    430,
+    210
+   ],
+   "label": "RACKS B02-B",
+   "color": [
+    0.16,
+    0.3,
+    0.42
+   ]
+  }
+ ],
+ "spawns": {
+  "padrao": [
+   260.0,
+   305.0
+  ]
+ },
+ "inimigos": [],
+ "portas": [
+  {
+   "id": "b02_to_b01",
+   "rect": [
+    220.0,
+    316.0,
+    300.0,
+    344.0
+   ],
+   "dir": "down",
+   "label": "Voltar a B01 (Corredor Técnico)",
+   "target_room": "b01_corridor",
+   "target_spawn": "vindo_de_b02"
+  }
+ ],
+ "itens": [
+  {
+   "id": "b02_intranet_terminal",
+   "pos": [
+    260.0,
+    145.0
+   ],
+   "raio": 42.0,
+   "kind": "dialogue",
+   "dialogue_id": "doc_b02_intranet",
+   "label": "Consultar Terminal de Servidores (B02)",
+   "color": [
+    0.35,
+    0.85,
+    1.0
+   ]
+  }
+ ]
+}

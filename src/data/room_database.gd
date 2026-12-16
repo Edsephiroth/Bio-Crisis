@@ -19,6 +19,57 @@ const ROOM_META: Dictionary = {
 		"intro_dialogue": "boss_intro",
 		"ambient_color": Color(0.90, 0.89, 0.94, 1.0),
 	},
+	# J09-02 [B]: Playable Greybox rooms (Basement B01-B06, T08, A04, T14, T09)
+	"b01_corridor": {
+		"title": "Basement [B01] — Corredor Técnico [GREYBOX]",
+		"intro_dialogue": "",
+		"ambient_color": Color(0.84, 0.88, 0.94, 1.0),
+	},
+	"b02_servers": {
+		"title": "Basement [B02] — Sala de Servidores [GREYBOX]",
+		"intro_dialogue": "",
+		"ambient_color": Color(0.82, 0.89, 0.96, 1.0),
+	},
+	"b03_electrical": {
+		"title": "Basement [B03] — Central Elétrica [GREYBOX]",
+		"intro_dialogue": "",
+		"ambient_color": Color(0.88, 0.88, 0.82, 1.0),
+	},
+	"b04_generators": {
+		"title": "Basement [B04] — Central de Máquinas / Geradores [GREYBOX]",
+		"intro_dialogue": "",
+		"ambient_color": Color(0.86, 0.84, 0.82, 1.0),
+	},
+	"b05_laundry": {
+		"title": "Basement [B05] — Lavanderia / Rouparia [GREYBOX]",
+		"intro_dialogue": "",
+		"ambient_color": Color(0.86, 0.90, 0.92, 1.0),
+	},
+	"b06_storage": {
+		"title": "Basement [B06] — Depósito do Subsolo [GREYBOX]",
+		"intro_dialogue": "",
+		"ambient_color": Color(0.85, 0.85, 0.88, 1.0),
+	},
+	"t08_security": {
+		"title": "1st Floor [T08] — Central de Segurança [GREYBOX]",
+		"intro_dialogue": "",
+		"ambient_color": Color(0.86, 0.91, 0.96, 1.0),
+	},
+	"a04_communications": {
+		"title": "3rd Floor [A04] — Comunicações [GREYBOX]",
+		"intro_dialogue": "",
+		"ambient_color": Color(0.88, 0.91, 0.96, 1.0),
+	},
+	"t14_workshop": {
+		"title": "1st Floor [T14] — Oficina de Manutenção [GREYBOX]",
+		"intro_dialogue": "",
+		"ambient_color": Color(0.88, 0.87, 0.84, 1.0),
+	},
+	"t09_receiving": {
+		"title": "1st Floor [T07/T09] — Recebimento & Arsenal Opcional [GREYBOX]",
+		"intro_dialogue": "",
+		"ambient_color": Color(0.86, 0.88, 0.90, 1.0),
+	},
 }
 
 const ITEM_REWARDS: Dictionary = {
@@ -67,6 +118,16 @@ const ROOM_ID_TO_PLAN_CODE: Dictionary = {
 	"gala_hall": "T02",
 	"corridor": "T04",
 	"main_hall": "T03",
+	"b01_corridor": "B01",
+	"b02_servers": "B02",
+	"b03_electrical": "B03",
+	"b04_generators": "B04",
+	"b05_laundry": "B05",
+	"b06_storage": "B06",
+	"t08_security": "T08",
+	"a04_communications": "A04",
+	"t14_workshop": "T14",
+	"t09_receiving": "T09",
 }
 
 ## Canonical Planta Integrada v6.6 + Adendo PDF alias catalog (data keys/aliases only; unbuilt rooms stay out of ROOM_META).
@@ -79,12 +140,12 @@ const PLAN_CODE_REGISTRY: Dictionary = {
 	"T05": {"name": "Kitchen", "floor": "1st Floor", "prefix": "T"},
 	"T06": {"name": "Cafeteria", "floor": "1st Floor", "prefix": "T"},
 	"T07": {"name": "Food Storage", "floor": "1st Floor", "prefix": "T"},
-	"T08": {"name": "Security Central (Workbench & Controls)", "floor": "1st Floor", "prefix": "T"},
-	"T09": {"name": "Receiving Zone (integrated with T07)", "floor": "1st Floor", "prefix": "T", "integrated_with": "T07"},
+	"T08": {"name": "Security Central (Workbench & Controls)", "floor": "1st Floor", "prefix": "T", "room_id": "t08_security"},
+	"T09": {"name": "Receiving Zone (integrated with T07)", "floor": "1st Floor", "prefix": "T", "integrated_with": "T07", "room_id": "t09_receiving"},
 	"T10": {"name": "Vertical Vestibule", "floor": "1st Floor", "prefix": "T"},
 	"T11": {"name": "Operational Office", "floor": "1st Floor", "prefix": "T"},
 	"T13": {"name": "Restrooms", "floor": "1st Floor", "prefix": "T"},
-	"T14": {"name": "Maintenance Workshop", "floor": "1st Floor", "prefix": "T"},
+	"T14": {"name": "Maintenance Workshop", "floor": "1st Floor", "prefix": "T", "room_id": "t14_workshop"},
 	"T15": {"name": "Technical Storage", "floor": "1st Floor", "prefix": "T"},
 	"T16": {"name": "Technical Circulation", "floor": "1st Floor", "prefix": "T"},
 	"S01": {"name": "Sensory Room S01 (Safe Room)", "floor": "1st Floor", "prefix": "T", "safe_room_id": "s01_sensory"},
@@ -110,19 +171,19 @@ const PLAN_CODE_REGISTRY: Dictionary = {
 	"A01": {"name": "Executive Office", "floor": "3rd Floor", "prefix": "A"},
 	"A02": {"name": "Executive Secretariat (Agatha Initial Refuge)", "floor": "3rd Floor", "prefix": "A"},
 	"A03": {"name": "Finance", "floor": "3rd Floor", "prefix": "A"},
-	"A04": {"name": "Communications (Key Cabinet)", "floor": "3rd Floor", "prefix": "A"},
+	"A04": {"name": "Communications (Key Cabinet)", "floor": "3rd Floor", "prefix": "A", "room_id": "a04_communications"},
 	"A05": {"name": "Memorial / Gallery", "floor": "3rd Floor", "prefix": "A"},
 	"A06": {"name": "Historical Archive", "floor": "3rd Floor", "prefix": "A", "closed_in_v09": true},
 	"A07": {"name": "Pantry / Restrooms", "floor": "3rd Floor", "prefix": "A"},
 	"A09": {"name": "Administrative Circulation", "floor": "3rd Floor", "prefix": "A"},
 	"P13": {"name": "Meeting Room", "floor": "3rd Floor", "prefix": "A", "legacy_code": true},
 	# Basement (B)
-	"B01": {"name": "Technical Corridor (Basement)", "floor": "Basement", "prefix": "B"},
-	"B02": {"name": "Server Room", "floor": "Basement", "prefix": "B"},
-	"B03": {"name": "Electrical Central", "floor": "Basement", "prefix": "B"},
-	"B04": {"name": "Machine Room / Generators (2nd Boss Arena)", "floor": "Basement", "prefix": "B"},
-	"B05": {"name": "Laundry / Linen Room", "floor": "Basement", "prefix": "B"},
-	"B06": {"name": "Basement Storage (Emergency Crank)", "floor": "Basement", "prefix": "B"},
+	"B01": {"name": "Technical Corridor (Basement)", "floor": "Basement", "prefix": "B", "room_id": "b01_corridor"},
+	"B02": {"name": "Server Room", "floor": "Basement", "prefix": "B", "room_id": "b02_servers"},
+	"B03": {"name": "Electrical Central", "floor": "Basement", "prefix": "B", "room_id": "b03_electrical"},
+	"B04": {"name": "Machine Room / Generators (2nd Boss Arena)", "floor": "Basement", "prefix": "B", "room_id": "b04_generators"},
+	"B05": {"name": "Laundry / Linen Room", "floor": "Basement", "prefix": "B", "room_id": "b05_laundry"},
+	"B06": {"name": "Basement Storage (Emergency Crank)", "floor": "Basement", "prefix": "B", "room_id": "b06_storage"},
 	# Rooftop (R)
 	"R01": {"name": "Main Rooftop", "floor": "Rooftop", "prefix": "R"},
 	"R02": {"name": "Skylight Axis", "floor": "Rooftop", "prefix": "R"},
@@ -215,11 +276,15 @@ static func get_room(room_id: String) -> Dictionary:
 	data["intro_dialogue"] = str(meta["intro_dialogue"])
 	data["ambient_color"] = meta["ambient_color"]
 
-	# Normalize asset paths to res://assets/rooms/...
-	var bg_rel: String = str(data.get("fundo", "fundos/%s_bg.png" % safe_id))
-	var col_rel: String = str(data.get("colisao_mascara", "colisao/%s_colisao.png" % safe_id))
-	data["bg_path"] = "res://assets/rooms/%s" % bg_rel
-	data["collision_path"] = "res://assets/rooms/%s" % col_rel
+	# Normalize asset paths to res://assets/rooms/... (greybox rooms synthesize mask & blueprint procedurally)
+	if bool(data.get("greybox", false)):
+		data["bg_path"] = ""
+		data["collision_path"] = ""
+	else:
+		var bg_rel: String = str(data.get("fundo", "fundos/%s_bg.png" % safe_id))
+		var col_rel: String = str(data.get("colisao_mascara", "colisao/%s_colisao.png" % safe_id))
+		data["bg_path"] = "res://assets/rooms/%s" % bg_rel
+		data["collision_path"] = "res://assets/rooms/%s" % col_rel
 
 	# Enrich items with reward quantities & highlight colors
 	var items_arr: Array = data.get("itens", []) as Array
@@ -304,6 +369,38 @@ static func get_dialogue(dialogue_id: String) -> Array[Dictionary]:
 					"speaker": "Elisabeth Shelley",
 					"text": "Preciso sair deste prédio agora e descobrir quem era aquele desconhecido.",
 					"show_bust": true,
+				},
+			]
+		"doc_b02_intranet":
+			return [
+				{
+					"speaker": "Terminal de Servidores (B02)",
+					"text": "Rede institucional interna ativa em modo isolado. Link externo indisponível — a ampliação energética não restabelece conexão com a cidade.",
+					"show_bust": false,
+				},
+			]
+		"doc_b03_panels":
+			return [
+				{
+					"speaker": "Central Elétrica (B03)",
+					"text": "Painéis de distribuição integrados. Para ampliar a energia para T08, A04 e televisores internos, reative os geradores principais em B04. Saídas externas e EL01 permanecem sob protocolos independentes.",
+					"show_bust": false,
+				},
+			]
+		"doc_b05_laundry":
+			return [
+				{
+					"speaker": "Registros da Lavanderia (B05)",
+					"text": "Etiquetas de uniformes e lotes internos da ONG Children First e prestadores da Aurelia Services. Antecedentes arquivados para revisão documental.",
+					"show_bust": false,
+				},
+			]
+		"a04_tv_broadcast":
+			return [
+				{
+					"speaker": "Transmissão Local (TV — A04)",
+					"text": "Sinal aberto recebido por antena interna (independe da rede externa). Noticiário noturno segue sem alertas de evacuação na cidade.",
+					"show_bust": false,
 				},
 			]
 		_:

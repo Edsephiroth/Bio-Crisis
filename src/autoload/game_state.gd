@@ -353,6 +353,8 @@ func mark_enemy_defeated(entity_id: String) -> bool:
 	var leg: String = WorldState.get_legacy_alias_for(cid)
 	if leg != "":
 		defeated_enemy_keys[leg] = true
+	if cid == "cf_b04_gen_boss_01":
+		set_story_flag("generator_boss_defeated")
 	return first_grant
 
 
@@ -1044,6 +1046,133 @@ func can_open_t09_arsenal(char_id: String = "") -> bool:
 
 func attempt_open_t09_arsenal(char_id: String = "") -> Dictionary:
 	return attempt_unlock_portal("t09_arsenal_cabinet", char_id)
+
+
+# --- J09-02: POWER EXTENDED, A04 KEY CABINET, T08 TERMINAL/CAMERAS, T14 PIERCING & T09 ARSENAL ---
+
+func has_weapon_id(weapon_id: String) -> bool:
+	for w in weapons:
+		if w.id == weapon_id:
+			return true
+	return false
+
+
+func grant_weapon_by_id(weapon_id: String) -> bool:
+	if weapon_id == "" or has_weapon_id(weapon_id):
+		return false
+	var cat: Dictionary = BioDatabase.get_weapon_catalog_by_id()
+	if not cat.has(weapon_id):
+		return false
+	var tmpl: WeaponData = cat[weapon_id] as WeaponData
+	if tmpl == null:
+		return false
+	var w := WeaponData.new()
+	w.id = tmpl.id
+	w.display_name = tmpl.display_name
+	w.caliber = tmpl.caliber
+	w.attack_bonus = tmpl.attack_bonus
+	w.range_px = tmpl.range_px
+	w.rate_of_fire = tmpl.rate_of_fire
+	w.capacity = tmpl.capacity
+	w.mag_current = tmpl.capacity
+	w.fire_pattern = tmpl.fire_pattern
+	w.shot_interval = tmpl.shot_interval
+	w.loaded_ammo_type = tmpl.loaded_ammo_type
+	w.attachment_id = tmpl.attachment_id
+	w.supports_attachment = tmpl.supports_attachment
+	w.is_melee = tmpl.is_melee
+	w.max_perks = tmpl.max_perks
+	w.perks = tmpl.perks.duplicate()
+	w.icon_path = tmpl.icon_path
+	w.description = tmpl.description
+	weapons.append(w)
+	EventBus.player_stats_changed.emit()
+	return true
+
+
+## J09-02 / J09-T03: A04 Key Cabinet unlocks under power_extended (NO T08 visit required) and grants unique Meeting Room Key.
+func claim_a04_meeting_room_key(char_id: String = "") -> Dictionary:
+	var cid: String = _resolve_actor_id(char_id)
+	if has_story_flag("meeting_key_acquired") or has_key_item("meeting_room_key", cid):
+		return {"ok": false, "reason": "already_collected"}
+	var pres: Dictionary = attempt_unlock_portal("a04_key_cabinet", cid)
+	if not bool(pres.get("allowed", false)):
+		return {"ok": false, "reason": str(pres.get("reason", "locked"))}
+	grant_key_item("meeting_room_key", cid)
+	set_story_flag("meeting_key_acquired")
+	return {"ok": true, "reason": ""}
+
+
+## J09-02 / J09-T03: T08 terminal command under extended power unlocks T14 Maintenance Workshop (never EL01 or external exits).
+func issue_t08_t14_release_command(char_id: String = "") -> Dictionary:
+	var cid: String = _resolve_actor_id(char_id)
+	if not is_power_extended():
+		return {"ok": false, "reason": "requires_power_extended"}
+	var already_open: bool = bool(world_state.get_portal_state("t14_workshop").get("unlocked_physical", false))
+	set_story_flag("t08_t14_release_command")
+	var pres: Dictionary = attempt_unlock_portal("t14_workshop", cid)
+	if not bool(pres.get("allowed", false)):
+		return {"ok": false, "reason": str(pres.get("reason", "blocked"))}
+	return {"ok": true, "already_open": already_open, "reason": ""}
+
+
+## J09-02 / J09-T11: T08 security cameras require power_extended and reflect real WorldState deaths & flags in B01.
+func inspect_t08_b01_camera_feed() -> Dictionary:
+	if not is_power_extended():
+		return {"online": false, "reason": "requires_power_extended", "room_id": "b01_corridor"}
+	set_story_flag("t08_cameras_inspected")
+	var alive_ids: Array[String] = []
+	var dead_ids: Array[String] = []
+	for eid_v in world_state.enemies.keys():
+		var rec: Dictionary = world_state.enemies[eid_v] as Dictionary
+		if str(rec.get("room_id", "")) == "b01_corridor":
+			if bool(rec.get("alive", true)):
+				alive_ids.append(str(eid_v))
+			else:
+				dead_ids.append(str(eid_v))
+	alive_ids.sort()
+	dead_ids.sort()
+	return {
+		"online": true,
+		"reason": "",
+		"room_id": "b01_corridor",
+		"plan_code": "B01",
+		"alive_enemy_ids": alive_ids,
+		"dead_enemy_ids": dead_ids,
+		"alive_count": alive_ids.size(),
+		"felix_present": has_story_flag("felix_trapped_b01"),
+		"power_extended": true,
+		"external_network_online": false,
+	}
+
+
+## J09-02 / J09-T14: Piercing availability after T14 is strictly independent of T09 optional arsenal and never duplicates.
+func unlock_piercing_after_t14(char_id: String = "") -> Dictionary:
+	var cid: String = _resolve_actor_id(char_id)
+	if cid != "elisabeth":
+		return {"ok": false, "reason": "elisabeth_only"}
+	if not bool(world_state.get_portal_state("t14_workshop").get("unlocked_physical", false)):
+		return {"ok": false, "reason": "t14_locked"}
+	if has_story_flag("piercing_unlocked"):
+		return {"ok": false, "reason": "already_unlocked"}
+	set_story_flag("piercing_unlocked")
+	set_story_flag("piercing_mod_available")
+	add_ammo("9mm_spartan", 12)
+	return {"ok": true, "reason": ""}
+
+
+## J09-02 / J09-T14: Opens T09 optional arsenal compartment once when all 3 items are held (any order).
+## Never consumes items prematurely and NEVER unlocks external exit T09->X06.
+func claim_t09_arsenal_reward(char_id: String = "") -> Dictionary:
+	var cid: String = _resolve_actor_id(char_id)
+	if has_story_flag("t09_arsenal_claimed"):
+		return {"ok": false, "reason": "already_claimed"}
+	var pres: Dictionary = attempt_open_t09_arsenal(cid)
+	if not bool(pres.get("allowed", false)):
+		return {"ok": false, "reason": str(pres.get("reason", "missing_key_item"))}
+	var granted_w: bool = grant_weapon_by_id("secondary_pistol_proto")
+	set_story_flag("t09_arsenal_claimed")
+	return {"ok": true, "weapon_id": "secondary_pistol_proto", "weapon_granted": granted_w, "reason": ""}
 
 
 func get_ammo_for_type(ammo_type: String) -> int:

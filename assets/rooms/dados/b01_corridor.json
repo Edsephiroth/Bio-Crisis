@@ -1,0 +1,189 @@
+{
+ "id": "b01_corridor",
+ "plan_code": "B01",
+ "greybox": true,
+ "tamanho_logico": [
+  720,
+  420
+ ],
+ "y_scale_movimento": 0.8,
+ "raio_corpo_teste": 8,
+ "retangulos_andaveis": [
+  [
+   40,
+   60,
+   680,
+   360
+  ]
+ ],
+ "props_greybox": [
+  {
+   "rect": [
+    300,
+    62,
+    420,
+    96
+   ],
+   "label": "E01 ESCADA (1ST FLOOR)",
+   "color": [
+    0.22,
+    0.44,
+    0.56
+   ]
+  },
+  {
+   "rect": [
+    520,
+    66,
+    610,
+    94
+   ],
+   "label": "CAM B01-A",
+   "color": [
+    0.35,
+    0.52,
+    0.35
+   ]
+  }
+ ],
+ "spawns": {
+  "padrao": [
+   360.0,
+   120.0
+  ],
+  "vindo_de_e01": [
+   360.0,
+   120.0
+  ],
+  "vindo_de_b02": [
+   140.0,
+   115.0
+  ],
+  "vindo_de_b03": [
+   105.0,
+   210.0
+  ],
+  "vindo_de_b04": [
+   615.0,
+   210.0
+  ],
+  "vindo_de_b05": [
+   210.0,
+   315.0
+  ],
+  "vindo_de_b06": [
+   510.0,
+   315.0
+  ]
+ },
+ "inimigos": [
+  {
+   "id": "cf_b01_patrol_01",
+   "pos": [
+    440.0,
+    230.0
+   ],
+   "archetype_id": "executiva_d01",
+   "grade": "D-01",
+   "display_name": "Deformado do Subsolo (B01)",
+   "max_hp": 110,
+   "move_speed": 76.0,
+   "sensory_profile": "standard",
+   "evolution_eligible": false
+  }
+ ],
+ "portas": [
+  {
+   "id": "b01_to_e01_t08",
+   "rect": [
+    315.0,
+    60.0,
+    405.0,
+    88.0
+   ],
+   "dir": "up",
+   "label": "E01 ↑ Subir ao 1st Floor (T08)",
+   "target_room": "t08_security",
+   "target_spawn": "vindo_de_b01"
+  },
+  {
+   "id": "b01_to_e01_a04",
+   "rect": [
+    425.0,
+    60.0,
+    505.0,
+    88.0
+   ],
+   "dir": "up",
+   "label": "E01 ↑ Subir ao 3rd Floor (A04)",
+   "target_room": "a04_communications",
+   "target_spawn": "vindo_de_e01"
+  },
+  {
+   "id": "b01_to_b02",
+   "rect": [
+    100.0,
+    60.0,
+    180.0,
+    88.0
+   ],
+   "dir": "up",
+   "label": "Entrar em B02 (Servidores)",
+   "target_room": "b02_servers",
+   "target_spawn": "padrao"
+  },
+  {
+   "id": "b01_to_b03",
+   "rect": [
+    40.0,
+    175.0,
+    72.0,
+    245.0
+   ],
+   "dir": "left",
+   "label": "Entrar em B03 (Central Elétrica)",
+   "target_room": "b03_electrical",
+   "target_spawn": "padrao"
+  },
+  {
+   "id": "b01_to_b04",
+   "rect": [
+    648.0,
+    175.0,
+    680.0,
+    245.0
+   ],
+   "dir": "right",
+   "label": "Entrar em B04 (Geradores)",
+   "target_room": "b04_generators",
+   "target_spawn": "padrao"
+  },
+  {
+   "id": "b01_to_b05",
+   "rect": [
+    170.0,
+    332.0,
+    250.0,
+    360.0
+   ],
+   "dir": "down",
+   "label": "Entrar em B05 (Lavanderia)",
+   "target_room": "b05_laundry",
+   "target_spawn": "padrao"
+  },
+  {
+   "id": "b01_to_b06",
+   "rect": [
+    470.0,
+    332.0,
+    550.0,
+    360.0
+   ],
+   "dir": "down",
+   "label": "Entrar em B06 (Depósito)",
+   "target_room": "b06_storage",
+   "target_spawn": "padrao"
+  }
+ ],
+ "itens": []
+}

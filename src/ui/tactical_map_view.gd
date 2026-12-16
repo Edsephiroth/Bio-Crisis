@@ -40,7 +40,7 @@ func _draw() -> void:
 		var dd: Dictionary = door as Dictionary
 		var dr: Rect2 = level_ref._arr_to_rect2(dd.get("rect", []) as Array)
 		var mapped := Rect2(origin + dr.position * s, Vector2(maxf(8.0, dr.size.x * s), maxf(6.0, dr.size.y * s)))
-		var is_locked: bool = (bool(dd.get("requires_keycard", false)) and not GameState.has_keycard) or (bool(dd.get("locked", false)) and not GameState.gala_south_door_unlocked) or bool(dd.get("sealed", false))
+		var is_locked: bool = level_ref._is_door_locked(dd) or (bool(dd.get("requires_keycard", false)) and not GameState.has_keycard) or bool(dd.get("sealed", false))
 		var col: Color = Color(1.0, 0.32, 0.32) if is_locked else Color(0.2, 0.92, 1.0)
 		draw_rect(mapped, col)
 

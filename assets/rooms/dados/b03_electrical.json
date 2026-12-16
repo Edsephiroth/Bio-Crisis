@@ -1,0 +1,77 @@
+{
+ "id": "b03_electrical",
+ "plan_code": "B03",
+ "greybox": true,
+ "ma_mode": "anticipatory",
+ "allow_auto_spawn": false,
+ "tamanho_logico": [
+  520,
+  400
+ ],
+ "y_scale_movimento": 0.8,
+ "raio_corpo_teste": 8,
+ "retangulos_andaveis": [
+  [
+   48,
+   64,
+   472,
+   344
+  ]
+ ],
+ "props_greybox": [
+  {
+   "rect": [
+    120,
+    82,
+    400,
+    134
+   ],
+   "label": "PAINÉIS ELÉTRICOS INTEGRADOS (B03)",
+   "color": [
+    0.42,
+    0.38,
+    0.18
+   ]
+  }
+ ],
+ "spawns": {
+  "padrao": [
+   415.0,
+   210.0
+  ]
+ },
+ "inimigos": [],
+ "portas": [
+  {
+   "id": "b03_to_b01",
+   "rect": [
+    440.0,
+    175.0,
+    472.0,
+    245.0
+   ],
+   "dir": "right",
+   "label": "Voltar a B01 (Corredor Técnico)",
+   "target_room": "b01_corridor",
+   "target_spawn": "vindo_de_b03"
+  }
+ ],
+ "itens": [
+  {
+   "id": "b03_panel_check",
+   "pos": [
+    260.0,
+    165.0
+   ],
+   "raio": 44.0,
+   "kind": "dialogue",
+   "dialogue_id": "doc_b03_panels",
+   "label": "Inspecionar Painéis Elétricos (B03)",
+   "color": [
+    1.0,
+    0.84,
+    0.32
+   ]
+  }
+ ]
+}

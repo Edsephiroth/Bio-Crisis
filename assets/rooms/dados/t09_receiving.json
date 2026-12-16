@@ -1,0 +1,104 @@
+{
+ "id": "t09_receiving",
+ "plan_code": "T09",
+ "greybox": true,
+ "ma_mode": "anticipatory",
+ "allow_auto_spawn": false,
+ "tamanho_logico": [
+  620,
+  440
+ ],
+ "y_scale_movimento": 0.8,
+ "raio_corpo_teste": 8,
+ "retangulos_andaveis": [
+  [
+   48,
+   64,
+   572,
+   384
+  ]
+ ],
+ "props_greybox": [
+  {
+   "rect": [
+    210,
+    92,
+    410,
+    148
+   ],
+   "label": "COMPARTIMENTO ARSENAL OPCIONAL (T09)",
+   "color": [
+    0.46,
+    0.3,
+    0.22
+   ]
+  },
+  {
+   "rect": [
+    48,
+    70,
+    118,
+    128
+   ],
+   "label": "DOCA X06 (LOCKDOWN)",
+   "color": [
+    0.48,
+    0.18,
+    0.18
+   ]
+  }
+ ],
+ "spawns": {
+  "padrao": [
+   515.0,
+   220.0
+  ]
+ },
+ "inimigos": [],
+ "portas": [
+  {
+   "id": "t09_to_t08",
+   "rect": [
+    540.0,
+    185.0,
+    572.0,
+    255.0
+   ],
+   "dir": "right",
+   "label": "Voltar a T08 (Central de Segurança)",
+   "target_room": "t08_security",
+   "target_spawn": "vindo_de_t09"
+  },
+  {
+   "id": "t09_to_x06_sealed",
+   "rect": [
+    48.0,
+    185.0,
+    80.0,
+    255.0
+   ],
+   "dir": "left",
+   "portal_id": "t09_x06",
+   "label": "Saída de Serviço T09 → X06",
+   "locked_message": "LOCKDOWN: saída T09→X06 selada (exige autorização excepcional).",
+   "target_room": null
+  }
+ ],
+ "itens": [
+  {
+   "id": "t09_arsenal_cabinet_interact",
+   "pos": [
+    310.0,
+    178.0
+   ],
+   "raio": 48.0,
+   "kind": "arsenal_cabinet",
+   "label": "Compartimento de Arsenal Opcional (T09)",
+   "color": [
+    1.0,
+    0.72,
+    0.25
+   ]
+  }
+ ]
+}

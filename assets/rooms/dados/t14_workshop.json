@@ -1,0 +1,106 @@
+{
+ "id": "t14_workshop",
+ "plan_code": "T14",
+ "greybox": true,
+ "ma_mode": "anticipatory",
+ "allow_auto_spawn": false,
+ "tamanho_logico": [
+  560,
+  420
+ ],
+ "y_scale_movimento": 0.8,
+ "raio_corpo_teste": 8,
+ "retangulos_andaveis": [
+  [
+   48,
+   64,
+   512,
+   360
+  ]
+ ],
+ "props_greybox": [
+  {
+   "rect": [
+    110,
+    92,
+    260,
+    150
+   ],
+   "label": "BANCADA MECÂNICA T14",
+   "color": [
+    0.4,
+    0.34,
+    0.24
+   ]
+  },
+  {
+   "rect": [
+    320,
+    92,
+    460,
+    150
+   ],
+   "label": "MUNIÇÃO / PIERCING",
+   "color": [
+    0.24,
+    0.42,
+    0.5
+   ]
+  }
+ ],
+ "spawns": {
+  "padrao": [
+   105.0,
+   220.0
+  ]
+ },
+ "inimigos": [],
+ "portas": [
+  {
+   "id": "t14_to_t08",
+   "rect": [
+    48.0,
+    185.0,
+    80.0,
+    255.0
+   ],
+   "dir": "left",
+   "label": "Voltar a T08 (Central de Segurança)",
+   "target_room": "t08_security",
+   "target_spawn": "vindo_de_t14"
+  }
+ ],
+ "itens": [
+  {
+   "id": "pickup_mechanical_adapter",
+   "pos": [
+    185.0,
+    180.0
+   ],
+   "raio": 44.0,
+   "kind": "key_item",
+   "key_item_id": "mechanical_adapter",
+   "label": "Pegar Mechanical Adapter (T14)",
+   "color": [
+    1.0,
+    0.85,
+    0.28
+   ]
+  },
+  {
+   "id": "pickup_piercing_kit",
+   "pos": [
+    390.0,
+    180.0
+   ],
+   "raio": 44.0,
+   "kind": "piercing_unlock",
+   "label": "Recolher Kit Perfurante (Piercing — T14)",
+   "color": [
+    0.45,
+    0.95,
+    1.0
+   ]
+  }
+ ]
+}

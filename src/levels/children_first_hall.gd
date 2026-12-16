@@ -135,7 +135,8 @@ func load_room(room_id: String, spawn_name: String = "padrao", custom_world_pos:
 	var bg_scale: float = float(current_room.get("escala_sprite_fundo", 0.5))
 	player.y_scale_movimento = float(current_room.get("y_scale_movimento", 0.8))
 
-	bg_tex = load(str(current_room["bg_path"])) as Texture2D
+	var bg_p: String = str(current_room.get("bg_path", ""))
+	bg_tex = (load(bg_p) as Texture2D) if bg_p != "" else null
 	bg_sprite.texture = bg_tex
 	bg_sprite.scale = Vector2(bg_scale, bg_scale)
 	bg_sprite.position = Vector2.ZERO
@@ -297,11 +298,27 @@ func _configure_camera() -> void:
 func _build_collision_from_mask(mask_path: String) -> void:
 	debug_collision_polys.clear()
 	collision_img = null
-	var mask_tex: Texture2D = load(mask_path) as Texture2D
-	if mask_tex == null:
-		push_warning("Collision mask not found: %s" % mask_path)
-		return
-	collision_img = mask_tex.get_image()
+	if mask_path == "" or bool(current_room.get("greybox", false)):
+		var gw: int = maxi(64, int(round(room_size.x)))
+		var gh: int = maxi(64, int(round(room_size.y)))
+		var img := Image.create(gw, gh, false, Image.FORMAT_RGBA8)
+		img.fill(Color(0.0, 0.0, 0.0, 1.0)) # opaque = wall
+		var walk_rects: Array = current_room.get("retangulos_andaveis", []) as Array
+		for r_var in walk_rects:
+			var r: Rect2 = _arr_to_rect2(r_var as Array)
+			var rx0: int = clampi(int(floor(r.position.x)), 0, gw)
+			var ry0: int = clampi(int(floor(r.position.y)), 0, gh)
+			var rx1: int = clampi(int(ceil(r.end.x)), 0, gw)
+			var ry1: int = clampi(int(ceil(r.end.y)), 0, gh)
+			if rx1 > rx0 and ry1 > ry0:
+				img.fill_rect(Rect2i(rx0, ry0, rx1 - rx0, ry1 - ry0), Color(0.0, 0.0, 0.0, 0.0))
+		collision_img = img
+	else:
+		var mask_tex: Texture2D = load(mask_path) as Texture2D
+		if mask_tex == null:
+			push_warning("Collision mask not found: %s" % mask_path)
+			return
+		collision_img = mask_tex.get_image()
 	var w: int = collision_img.get_width()
 	var h: int = collision_img.get_height()
 	var bm := BitMap.new()
@@ -874,6 +891,9 @@ func _update_nearby_interactable() -> void:
 		# REV 1.1 (A25): Debug character switcher is hidden/inactive in campaign mode.
 		if pkind == "char_switcher" and GameState.campaign_mode:
 			continue
+		# Adendo §1: Hidden key items (e.g. Equipment Manifest for Elisabeth) emit zero prompt or highlight.
+		if pkind == "key_item" and not GameState.is_item_visible_to_character(str(pd.get("key_item_id", ""))):
+			continue
 		var pos: Vector2 = _arr_to_vec2(pd.get("interact_from", pd.get("pos", [0, 0])) as Array)
 		var radius: float = float(pd.get("raio", 36.0))
 		var d: float = player.global_position.distance_to(pos)
@@ -1045,6 +1065,100 @@ func trigger_interact() -> void:
 			EventBus.player_stats_changed.emit()
 			EventBus.floating_text_requested.emit("KEYCARD OBTIDO!", player.global_position + Vector2(0, -56), Color(1.0, 0.88, 0.25))
 			_trigger_dialogue_by_id(str(data.get("dialogue_id", "")))
+		elif kind == "key_item":
+			var ki_id: String = str(data.get("key_item_id", ""))
+			if ki_id == "" or not GameState.is_item_visible_to_character(ki_id):
+				return
+			if GameState.grant_key_item(ki_id):
+				GameState.collected_pickups[pid] = true
+				active_pickups.erase(data)
+				AudioManager.play_sfx("level_up", -3.0, 0.0)
+				player.play_action_anim("collect", 1.65)
+				EventBus.toast_message.emit("Item-chave obtido: %s" % str(data.get("label", ki_id)), Color(1.0, 0.88, 0.3))
+		elif kind == "generator_console":
+			if GameState.is_power_extended():
+				EventBus.toast_message.emit("Energia ampliada já está ativa (A04, T08 e TVs energizados).", Color(0.45, 0.92, 1.0))
+				return
+			if GameState.activate_power_extended():
+				AudioManager.play_sfx("level_up", -2.0, 0.0)
+				EventBus.floating_text_requested.emit("ENERGIA AMPLIADA ATIVA!", player.global_position + Vector2(0, -56), Color(1.0, 0.88, 0.25))
+				EventBus.toast_message.emit("Geradores reativados! A04, T08 e TVs energizados (EL01 e saídas permanecem selados).", Color(0.4, 1.0, 0.72))
+			else:
+				AudioManager.play_sfx("player_hurt", -6.0, 0.1)
+				EventBus.toast_message.emit("Ameaça ativa na sala dos geradores! Derrote o chefe antes de reativar.", Color(1.0, 0.5, 0.3))
+			return
+		elif kind == "t14_terminal":
+			var tres: Dictionary = GameState.issue_t08_t14_release_command()
+			if bool(tres.get("ok", false)):
+				AudioManager.play_sfx("atb_ready", -2.5, 0.0)
+				EventBus.toast_message.emit("Terminal T08: trava da Oficina de Manutenção (T14) liberada!", Color(0.4, 1.0, 0.72))
+			else:
+				AudioManager.play_sfx("player_hurt", -6.0, 0.1)
+				EventBus.toast_message.emit("Terminal T08 sem energia ampliada! Reative os geradores em B04.", Color(1.0, 0.55, 0.35))
+			return
+		elif kind == "camera_console":
+			var feed: Dictionary = GameState.inspect_t08_b01_camera_feed()
+			if bool(feed.get("online", false)):
+				AudioManager.play_sfx("atb_ready", -3.0, 0.0)
+				var alive_n: int = int(feed.get("alive_count", 0))
+				var dead_n: int = (feed.get("dead_enemy_ids", []) as Array).size()
+				EventBus.toast_message.emit("CFTV B01 ONLINE: %d ameaça(s) ativa(s), %d abatida(s). Rede externa offline." % [alive_n, dead_n], Color(0.45, 0.92, 1.0))
+			else:
+				AudioManager.play_sfx("player_hurt", -6.0, 0.1)
+				EventBus.toast_message.emit("Monitores CFTV offline: exige energia ampliada (geradores B04).", Color(1.0, 0.55, 0.35))
+			return
+		elif kind == "key_cabinet":
+			var kres: Dictionary = GameState.claim_a04_meeting_room_key()
+			if bool(kres.get("ok", false)):
+				GameState.collected_pickups[pid] = true
+				active_pickups.erase(data)
+				AudioManager.play_sfx("level_up", -2.5, 0.0)
+				player.play_action_anim("collect", 1.65)
+				EventBus.toast_message.emit("Meeting Room Key (P13) obtida no armário de A04!", Color(1.0, 0.88, 0.28))
+			else:
+				AudioManager.play_sfx("player_hurt", -6.0, 0.1)
+				var kr: String = str(kres.get("reason", ""))
+				if kr == "already_collected":
+					EventBus.toast_message.emit("O armário de chaves de A04 já está vazio.", Color(0.75, 0.85, 0.95))
+				else:
+					EventBus.toast_message.emit("Armário de chaves A04 bloqueado: exige energia ampliada (B04).", Color(1.0, 0.55, 0.35))
+				return
+		elif kind == "tv_monitor":
+			if not GameState.is_power_extended():
+				AudioManager.play_sfx("player_hurt", -6.0, 0.1)
+				EventBus.toast_message.emit("Televisor sem energia elétrica (reative os geradores em B04).", Color(1.0, 0.55, 0.35))
+				return
+			AudioManager.play_sfx("atb_ready", -4.0, 0.02)
+			_trigger_dialogue_by_id("a04_tv_broadcast")
+			return
+		elif kind == "piercing_unlock":
+			var pures: Dictionary = GameState.unlock_piercing_after_t14()
+			if bool(pures.get("ok", false)):
+				GameState.collected_pickups[pid] = true
+				active_pickups.erase(data)
+				AudioManager.play_sfx("level_up", -2.5, 0.0)
+				player.play_action_anim("collect", 1.65)
+				EventBus.toast_message.emit("Kit Perfurante (T14) obtido: +12x 9mm Spartan & Piercing disponível!", Color(0.45, 0.95, 1.0))
+			else:
+				AudioManager.play_sfx("player_hurt", -6.0, 0.1)
+				EventBus.toast_message.emit("Kit Perfurante indisponível.", Color(1.0, 0.55, 0.35))
+				return
+		elif kind == "arsenal_cabinet":
+			var ares: Dictionary = GameState.claim_t09_arsenal_reward()
+			if bool(ares.get("ok", false)):
+				GameState.collected_pickups[pid] = true
+				active_pickups.erase(data)
+				AudioManager.play_sfx("level_up", -2.0, 0.0)
+				player.play_action_anim("collect", 1.65)
+				EventBus.toast_message.emit("Compartimento T09 aberto! Pistola Secundária 9mm [PROTO B] adicionada ao arsenal.", Color(1.0, 0.85, 0.28))
+			else:
+				AudioManager.play_sfx("player_hurt", -6.0, 0.1)
+				var ar: String = str(ares.get("reason", ""))
+				if ar == "already_claimed":
+					EventBus.toast_message.emit("Compartimento do arsenal T09 já foi aberto.", Color(0.75, 0.85, 0.95))
+				else:
+					EventBus.toast_message.emit("Atuador avariado: exige Emergency Crank (B06) + Mechanical Adapter (T14) + Security Cabinet Key (P13).", Color(1.0, 0.55, 0.35))
+				return
 		elif kind == "supply":
 			GameState.collected_pickups[pid] = true
 			active_pickups.erase(data)
@@ -2325,6 +2439,41 @@ func _draw() -> void:
 	draw_rect(Rect2(-600, -400, room_size.x + 1200, room_size.y + 800), Color(0.04, 0.04, 0.06, 1.0))
 	if bg_tex != null:
 		draw_texture_rect(bg_tex, Rect2(Vector2.ZERO, room_size), false)
+	elif bool(current_room.get("greybox", false)):
+		# J09-02 [B]: Crisp architectural greybox blueprint (placeholder geometry until Cora delivers painted PNGs)
+		draw_rect(Rect2(Vector2.ZERO, room_size), Color(0.10, 0.11, 0.14, 1.0))
+		draw_rect(Rect2(Vector2.ZERO, room_size), Color(0.28, 0.34, 0.42, 0.9), false, 2.0)
+		var gfont: Font = ThemeDB.fallback_font
+		for r_var in (current_room.get("retangulos_andaveis", []) as Array):
+			var wr: Rect2 = _arr_to_rect2(r_var as Array)
+			draw_rect(wr, Color(0.17, 0.19, 0.23, 1.0))
+			var gx: float = wr.position.x + 32.0
+			while gx < wr.end.x:
+				draw_line(Vector2(gx, wr.position.y), Vector2(gx, wr.end.y), Color(0.23, 0.27, 0.33, 0.45), 1.0)
+				gx += 32.0
+			var gy: float = wr.position.y + 32.0
+			while gy < wr.end.y:
+				draw_line(Vector2(wr.position.x, gy), Vector2(wr.end.x, gy), Color(0.23, 0.27, 0.33, 0.45), 1.0)
+				gy += 32.0
+			draw_rect(wr, Color(0.45, 0.56, 0.68, 0.9), false, 2.0)
+		for pr_v in (current_room.get("props_greybox", []) as Array):
+			if pr_v is Dictionary:
+				var pd: Dictionary = pr_v as Dictionary
+				var pr: Rect2 = _arr_to_rect2(pd.get("rect", []) as Array)
+				var pc_arr: Array = pd.get("color", [0.28, 0.36, 0.44]) as Array
+				var pcol := Color(float(pc_arr[0]), float(pc_arr[1]), float(pc_arr[2]), 0.88) if pc_arr.size() >= 3 else Color(0.28, 0.36, 0.44, 0.88)
+				draw_rect(pr, pcol)
+				draw_rect(pr, Color(0.75, 0.85, 0.95, 0.75), false, 1.2)
+				draw_string(gfont, pr.position + Vector2(4.0, pr.size.y * 0.5 + 4.0), str(pd.get("label", "")), HORIZONTAL_ALIGNMENT_CENTER, pr.size.x - 8.0, 10, Color(0.92, 0.96, 1.0, 0.92))
+		for d_var in active_doors:
+			var dd: Dictionary = d_var as Dictionary
+			var dr: Rect2 = _arr_to_rect2(dd.get("rect", []) as Array)
+			var d_locked: bool = _is_door_locked(dd) or bool(dd.get("sealed", false))
+			var dcol: Color = Color(0.85, 0.25, 0.22, 0.65) if d_locked else Color(0.22, 0.78, 0.92, 0.55)
+			draw_rect(dr, dcol)
+			draw_rect(dr, Color(0.92, 0.96, 1.0, 0.85), false, 1.4)
+		var hdr: String = "[GREYBOX %s] %s" % [str(current_room.get("plan_code", "")), str(current_room.get("title", ""))]
+		draw_string(gfont, Vector2(14.0, 22.0), hdr, HORIZONTAL_ALIGNMENT_LEFT, room_size.x - 28.0, 12, Color(0.65, 0.88, 1.0, 0.9))
 
 
 func draw_fx_layer() -> void:
@@ -2339,8 +2488,16 @@ func draw_fx_layer() -> void:
 		var kind: String = str(pd.get("kind", ""))
 		if kind == "char_switcher" and GameState.campaign_mode:
 			continue
+		if kind == "key_item" and not GameState.is_item_visible_to_character(str(pd.get("key_item_id", ""))):
+			continue
 		var pos: Vector2 = _arr_to_vec2(pd.get("pos", [0, 0]) as Array)
-		var col: Color = pd.get("color", Color(0.4, 1.0, 0.7)) as Color
+		var col_raw: Variant = pd.get("color", Color(0.4, 1.0, 0.7))
+		var col: Color = Color(0.4, 1.0, 0.7)
+		if col_raw is Color:
+			col = col_raw as Color
+		elif col_raw is Array and (col_raw as Array).size() >= 3:
+			var ca: Array = col_raw as Array
+			col = Color(float(ca[0]), float(ca[1]), float(ca[2]), 1.0)
 		fx_layer.draw_circle(pos, 7.0, Color(col.r, col.g, col.b, 0.28 * pulse))
 		fx_layer.draw_arc(pos, 11.0 + 2.5 * pulse, 0.0, TAU, 24, Color(col.r, col.g, col.b, 0.78), 1.8, true)
 		if kind == "char_switcher":

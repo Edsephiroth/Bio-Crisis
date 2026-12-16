@@ -1,0 +1,91 @@
+{
+ "id": "b05_laundry",
+ "plan_code": "B05",
+ "greybox": true,
+ "ma_mode": "contemplative",
+ "allow_auto_spawn": false,
+ "tamanho_logico": [
+  540,
+  400
+ ],
+ "y_scale_movimento": 0.8,
+ "raio_corpo_teste": 8,
+ "retangulos_andaveis": [
+  [
+   48,
+   64,
+   492,
+   344
+  ]
+ ],
+ "props_greybox": [
+  {
+   "rect": [
+    90,
+    110,
+    220,
+    260
+   ],
+   "label": "MÁQUINAS LAVANDERIA",
+   "color": [
+    0.24,
+    0.34,
+    0.38
+   ]
+  },
+  {
+   "rect": [
+    340,
+    110,
+    450,
+    260
+   ],
+   "label": "ROUPARIA / ETIQUETAS",
+   "color": [
+    0.3,
+    0.34,
+    0.36
+   ]
+  }
+ ],
+ "spawns": {
+  "padrao": [
+   270.0,
+   110.0
+  ]
+ },
+ "inimigos": [],
+ "portas": [
+  {
+   "id": "b05_to_b01",
+   "rect": [
+    230.0,
+    64.0,
+    310.0,
+    92.0
+   ],
+   "dir": "up",
+   "label": "Voltar a B01 (Corredor Técnico)",
+   "target_room": "b01_corridor",
+   "target_spawn": "vindo_de_b05"
+  }
+ ],
+ "itens": [
+  {
+   "id": "b05_laundry_records",
+   "pos": [
+    385.0,
+    285.0
+   ],
+   "raio": 44.0,
+   "kind": "dialogue",
+   "dialogue_id": "doc_b05_laundry",
+   "label": "Examinar Registros e Etiquetas (B05)",
+   "color": [
+    0.55,
+    0.9,
+    1.0
+   ]
+  }
+ ]
+}

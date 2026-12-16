@@ -201,12 +201,24 @@ static func create_rifle_556() -> WeaponData:
 	)
 
 
+## J09-02 [B]: Optional T09 Arsenal secondary pistol placeholder (attributes & final sheet awaiting Ed's ratification).
+static func create_secondary_pistol_proto() -> WeaponData:
+	return _make_weapon(
+		"secondary_pistol_proto", "Pistola Secundária 9mm [PROTO B]", "9mm", 20, 245.0, 1, 12, "semi", 0.16,
+		"9mm_pb", "laser_sight", true, false, 4, PackedStringArray([]),
+		"res://assets/icons/Pe1_icon_inv_pistol.png",
+		"Protótipo reversível [B] de arma opcional do compartimento T09 (atributos finais em deliberação)."
+	)
+
+
 static func get_weapon_catalog_by_id() -> Dictionary:
 	var by_id: Dictionary = {}
 	for sw in create_starter_weapons():
 		by_id[sw.id] = sw
 	var rifle: WeaponData = create_rifle_556()
 	by_id[rifle.id] = rifle
+	var sec_pistol: WeaponData = create_secondary_pistol_proto()
+	by_id[sec_pistol.id] = sec_pistol
 	return by_id
 
 

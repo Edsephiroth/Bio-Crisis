@@ -82,6 +82,7 @@ func _initialize() -> void:
 	await _test_r40_bloco3_ma_rooms_and_survivor_npcs(gs, lvl)
 	await _test_r41_bloco4_rev11_services_medkits_autosave_and_gates(gs, eb, lvl)
 	await _test_r42_j09_01_contracts_nomenclature_portals_services_and_save_v4(gs, lvl)
+	await _test_r43_j09_02_greybox_power_t08_a04_t14_and_arsenal(gs, lvl)
 	await _test_bc009_r23_multitouch_focus_and_canceled(gs, lvl)
 	await _test_bc006_r22_end_run_idempotent(gs, eb, lvl)
 
@@ -2390,6 +2391,159 @@ func _test_r42_j09_01_contracts_nomenclature_portals_services_and_save_v4(gs: No
 		"R-42/Save v4: tampered v4 saves (sealed A06 unlock, Felix service_access_card, Lis equipment_manifest, bad service) rejected BEFORE reset_run")
 
 	_cleanup_test_saves(gs)
+	await process_frame
+
+
+func _test_r43_j09_02_greybox_power_t08_a04_t14_and_arsenal(gs: Node, lvl: Node) -> void:
+	gs.reset_run(true)
+	gs.is_dialogue_open = false
+	gs.is_menu_open = false
+
+	# --- 1. All 10 J09-02 greybox rooms load cleanly with synthesized collision masks & explicit door 'dir' ---
+	var j09_02_rooms: Dictionary = {
+		"b01_corridor": "B01",
+		"b02_servers": "B02",
+		"b03_electrical": "B03",
+		"b04_generators": "B04",
+		"b05_laundry": "B05",
+		"b06_storage": "B06",
+		"t08_security": "T08",
+		"a04_communications": "A04",
+		"t14_workshop": "T14",
+		"t09_receiving": "T09",
+	}
+	var all_loaded_ok: bool = true
+	var all_doors_have_dir: bool = true
+	var all_masks_valid: bool = true
+	for rid in j09_02_rooms.keys():
+		lvl.load_room(rid, "padrao", Vector2(-1, -1), true)
+		await process_frame
+		if gs.current_room_id != rid or RoomDatabase.get_plan_code_for_room(rid) != str(j09_02_rooms[rid]):
+			all_loaded_ok = false
+		if lvl.collision_img == null:
+			all_masks_valid = false
+		else:
+			# Outer corner (5,5) must be solid wall; player spawn must be walkable
+			var wall_blocked: bool = bool(lvl._is_point_blocked_by_mask(Vector2(5.0, 5.0)))
+			var spawn_free: bool = not bool(lvl._is_point_blocked_by_mask(lvl.player.global_position))
+			if not wall_blocked or not spawn_free:
+				all_masks_valid = false
+		for d_v in lvl.active_doors:
+			var dd: Dictionary = d_v as Dictionary
+			var ddir: String = str(dd.get("dir", "")).to_lower()
+			if not ["up", "down", "left", "right"].has(ddir):
+				all_doors_have_dir = false
+	_check(all_loaded_ok and all_doors_have_dir and all_masks_valid,
+		"R-43/J09-02: all 10 greybox rooms (B01-B06, T08, A04, T14, T09) load with valid aliases, procedural collision masks & explicit door dirs")
+
+	# --- 2. B04 2nd Boss [B] & generator reactivation -> power_extended (without releasing EL01/T14/5 exits) ---
+	gs.reset_run(true)
+	lvl.load_room("b04_generators", "padrao", Vector2(-1, -1), true)
+	await process_frame
+	var gen_boss_rec: Dictionary = gs.world_state.get_enemy("cf_b04_gen_boss_01")
+	var boss2_spawned: bool = bool(gen_boss_rec.get("is_boss", false)) and bool(gen_boss_rec.get("alive", false)) and int(gen_boss_rec.get("max_hp", 0)) == 360
+	var power_before_boss: bool = gs.activate_power_extended()
+	var cam_offline: bool = not bool(gs.inspect_t08_b01_camera_feed().get("online", false))
+	var t14_cmd_offline: bool = not bool(gs.issue_t08_t14_release_command().get("ok", false))
+	# Defeat 2nd Boss (must set generator_boss_defeated, NEVER first_boss_resolved)
+	gs.mark_enemy_defeated("cf_b04_gen_boss_01")
+	var boss2_flag_ok: bool = gs.has_story_flag("generator_boss_defeated") and not gs.has_story_flag("first_boss_resolved")
+	var power_after_boss: bool = gs.activate_power_extended()
+	_check(boss2_spawned and not power_before_boss and cam_offline and t14_cmd_offline and boss2_flag_ok and power_after_boss and gs.is_power_extended(),
+		"R-43/J09-T03: B04 2nd boss spawns, sets generator_boss_defeated (not first_boss_resolved), and enables power_extended")
+
+	# --- 3. A04 Key Cabinet works immediately after power_extended WITHOUT visiting T08 first (unique Meeting Room Key) ---
+	var no_t08_visit_yet: bool = not gs.has_story_flag("t08_cameras_inspected") and not gs.has_story_flag("t08_t14_release_command")
+	var a04_claim_1: Dictionary = gs.claim_a04_meeting_room_key("elisabeth")
+	var a04_claim_2: Dictionary = gs.claim_a04_meeting_room_key("elisabeth")
+	_check(no_t08_visit_yet and bool(a04_claim_1.get("ok", false)) and not bool(a04_claim_2.get("ok", false)) and gs.has_key_item("meeting_room_key", "elisabeth") and gs.has_story_flag("meeting_key_acquired"),
+		"R-43/J09-T03: A04 Key Cabinet grants unique Meeting Room Key under power_extended WITHOUT requiring T08 visit")
+
+	# --- 4. T08 live B01 camera feed respects real enemy deaths & external_network_online == false (J09-T11) ---
+	var feed_alive: Dictionary = gs.inspect_t08_b01_camera_feed()
+	var alive_ok: bool = bool(feed_alive.get("online", false)) and int(feed_alive.get("alive_count", -1)) == 1 and not bool(feed_alive.get("external_network_online", true))
+	gs.mark_enemy_defeated("cf_b01_patrol_01")
+	var feed_dead: Dictionary = gs.inspect_t08_b01_camera_feed()
+	var dead_ok: bool = int(feed_dead.get("alive_count", -1)) == 0 and (feed_dead.get("dead_enemy_ids", []) as Array).has("cf_b01_patrol_01")
+	_check(alive_ok and dead_ok,
+		"R-43/J09-T11: T08 B01 camera feed comes online under power_extended, reports external network offline, and reflects live B01 deaths")
+
+	# --- 5. T14 locked before T08 command (and in Felix branch), unlocks via T08 terminal; Piercing independent & non-duplicating ---
+	lvl.load_room("t08_security", "padrao", Vector2(-1, -1), true)
+	await process_frame
+	var t14_door: Dictionary = {}
+	for d_v in lvl.active_doors:
+		if str((d_v as Dictionary).get("id", "")) == "t08_to_t14":
+			t14_door = d_v as Dictionary
+			break
+	var t14_locked_pre: bool = (not t14_door.is_empty()) and bool(lvl._is_door_locked(t14_door))
+	var piercing_pre_t14: bool = bool(gs.unlock_piercing_after_t14("elisabeth").get("ok", false))
+	gs.switch_protagonist("felix", Vector2(200.0, 200.0))
+	var felix_t14_blocked: bool = not gs.can_pass_portal("t14_workshop")
+	gs.switch_protagonist("elisabeth", Vector2(200.0, 200.0))
+	var t08_cmd_ok: bool = bool(gs.issue_t08_t14_release_command("elisabeth").get("ok", false))
+	var t14_unlocked_post: bool = not bool(lvl._is_door_locked(t14_door))
+	var el01_still_locked: bool = not gs.can_pass_portal("el01_lift")
+	var exits_still_locked: bool = not gs.can_pass_portal("t09_x06") and not gs.can_pass_portal("t16_x06") and not gs.can_pass_portal("t02_x03") and not gs.can_pass_portal("t01_east") and not gs.can_pass_portal("t03_north")
+	var spartan_before: int = gs.get_ammo_for_type("9mm_spartan")
+	var piercing_1: bool = bool(gs.unlock_piercing_after_t14("elisabeth").get("ok", false))
+	var piercing_2: bool = bool(gs.unlock_piercing_after_t14("elisabeth").get("ok", false))
+	var spartan_after: int = gs.get_ammo_for_type("9mm_spartan")
+	_check(t14_locked_pre and not piercing_pre_t14 and felix_t14_blocked and t08_cmd_ok and t14_unlocked_post and el01_still_locked and exits_still_locked and piercing_1 and not piercing_2 and spartan_after == spartan_before + 12 and not gs.has_story_flag("t09_arsenal_claimed"),
+		"R-43/J09-T03/T14: T14 opens strictly via powered T08 command (not EL01/exits), and Piercing unlocks once independently of T09 Arsenal")
+
+	# --- 6. Optional T09 Arsenal: all 6 collection orders succeed once without premature consumption or opening T09->X06 ---
+	var perms: Array[Array] = [
+		["emergency_crank", "mechanical_adapter", "security_cabinet_key"],
+		["emergency_crank", "security_cabinet_key", "mechanical_adapter"],
+		["mechanical_adapter", "emergency_crank", "security_cabinet_key"],
+		["mechanical_adapter", "security_cabinet_key", "emergency_crank"],
+		["security_cabinet_key", "emergency_crank", "mechanical_adapter"],
+		["security_cabinet_key", "mechanical_adapter", "emergency_crank"],
+	]
+	var all_6_orders_ok: bool = true
+	for perm in perms:
+		gs.reset_run(true)
+		gs.grant_key_item(str(perm[0]), "elisabeth")
+		if bool(gs.claim_t09_arsenal_reward("elisabeth").get("ok", false)):
+			all_6_orders_ok = false
+		gs.grant_key_item(str(perm[1]), "elisabeth")
+		if bool(gs.claim_t09_arsenal_reward("elisabeth").get("ok", false)):
+			all_6_orders_ok = false
+		# Must NOT consume items prematurely when incomplete
+		if not gs.has_key_item(str(perm[0]), "elisabeth") or not gs.has_key_item(str(perm[1]), "elisabeth"):
+			all_6_orders_ok = false
+		gs.grant_key_item(str(perm[2]), "elisabeth")
+		var c1: Dictionary = gs.claim_t09_arsenal_reward("elisabeth")
+		var c2: Dictionary = gs.claim_t09_arsenal_reward("elisabeth")
+		if not bool(c1.get("ok", false)) or bool(c2.get("ok", false)):
+			all_6_orders_ok = false
+		if not gs.has_weapon_id("secondary_pistol_proto") or gs.can_pass_portal("t09_x06"):
+			all_6_orders_ok = false
+	_check(all_6_orders_ok,
+		"R-43/J09-T14: T09 optional arsenal opens in all 6 item collection orders, never consumes prematurely, grants secondary_pistol_proto once & keeps T09->X06 sealed")
+
+	# --- 7. Save v4 round-trip in greybox room t09_receiving with J09-02 progression & secondary_pistol_proto ---
+	gs.mark_enemy_defeated("cf_b04_gen_boss_01")
+	gs.mark_enemy_defeated("cf_b01_patrol_01")
+	gs.activate_power_extended()
+	gs.claim_a04_meeting_room_key("elisabeth")
+	gs.issue_t08_t14_release_command("elisabeth")
+	gs.unlock_piercing_after_t14("elisabeth")
+	lvl.load_room("t09_receiving", "padrao", Vector2(-1, -1), true)
+	await process_frame
+	_cleanup_test_saves(gs)
+	_check(gs.save_game(Vector2(310.0, 220.0)), "R-43/Save v4: save inside greybox room t09_receiving with secondary_pistol_proto succeeds")
+	gs.reset_run(true)
+	_check(gs.load_game(true) and gs.current_room_id == "t09_receiving" and gs.is_power_extended()
+		and gs.has_weapon_id("secondary_pistol_proto") and gs.has_story_flag("piercing_unlocked")
+		and gs.has_key_item("meeting_room_key", "elisabeth") and gs.can_pass_portal("t14_workshop")
+		and gs.is_enemy_defeated("cf_b04_gen_boss_01") and gs.is_enemy_defeated("cf_b01_patrol_01")
+		and not gs.can_pass_portal("t09_x06"),
+		"R-43/Save v4: reload cleanly restores t09_receiving greybox state, power_extended, T14 unlock, Piercing, secondary_pistol_proto & boss/B01 deaths")
+
+	_cleanup_test_saves(gs)
+	lvl.load_room("gala_hall", "padrao", Vector2(-1, -1), true)
 	await process_frame
 
 

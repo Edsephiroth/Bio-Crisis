@@ -1,0 +1,122 @@
+{
+ "id": "a04_communications",
+ "plan_code": "A04",
+ "greybox": true,
+ "ma_mode": "anticipatory",
+ "allow_auto_spawn": false,
+ "tamanho_logico": [
+  560,
+  420
+ ],
+ "y_scale_movimento": 0.8,
+ "raio_corpo_teste": 8,
+ "retangulos_andaveis": [
+  [
+   48,
+   64,
+   512,
+   360
+  ]
+ ],
+ "props_greybox": [
+  {
+   "rect": [
+    96,
+    92,
+    236,
+    148
+   ],
+   "label": "ARMÁRIO DE CHAVES (A04)",
+   "color": [
+    0.46,
+    0.36,
+    0.2
+   ]
+  },
+  {
+   "rect": [
+    330,
+    92,
+    464,
+    148
+   ],
+   "label": "TELEVISOR / COMUNICAÇÕES",
+   "color": [
+    0.22,
+    0.36,
+    0.5
+   ]
+  }
+ ],
+ "spawns": {
+  "padrao": [
+   280.0,
+   315.0
+  ],
+  "vindo_de_e01": [
+   280.0,
+   315.0
+  ]
+ },
+ "inimigos": [],
+ "portas": [
+  {
+   "id": "a04_to_b01",
+   "rect": [
+    150.0,
+    332.0,
+    250.0,
+    360.0
+   ],
+   "dir": "down",
+   "label": "E01 ↓ Descer ao Subsolo (B01)",
+   "target_room": "b01_corridor",
+   "target_spawn": "vindo_de_e01"
+  },
+  {
+   "id": "a04_to_t08",
+   "rect": [
+    310.0,
+    332.0,
+    410.0,
+    360.0
+   ],
+   "dir": "down",
+   "label": "E01 ↓ Descer ao 1st Floor (T08)",
+   "target_room": "t08_security",
+   "target_spawn": "vindo_de_a04"
+  }
+ ],
+ "itens": [
+  {
+   "id": "a04_key_cabinet_pickup",
+   "pos": [
+    166.0,
+    175.0
+   ],
+   "raio": 46.0,
+   "kind": "key_cabinet",
+   "label": "Armário de Chaves A04 (Meeting Room Key)",
+   "color": [
+    1.0,
+    0.88,
+    0.28
+   ]
+  },
+  {
+   "id": "a04_tv_monitor",
+   "pos": [
+    396.0,
+    175.0
+   ],
+   "raio": 46.0,
+   "kind": "tv_monitor",
+   "label": "Assistir TV (Sinal Aberto)",
+   "color": [
+    0.45,
+    0.9,
+    1.0
+   ]
+  }
+ ]
+}

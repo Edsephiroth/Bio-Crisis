@@ -1,0 +1,105 @@
+{
+ "id": "b04_generators",
+ "plan_code": "B04",
+ "greybox": true,
+ "tamanho_logico": [
+  720,
+  500
+ ],
+ "y_scale_movimento": 0.8,
+ "raio_corpo_teste": 8,
+ "retangulos_andaveis": [
+  [
+   48,
+   64,
+   672,
+   440
+  ]
+ ],
+ "props_greybox": [
+  {
+   "rect": [
+    490,
+    90,
+    640,
+    190
+   ],
+   "label": "GERADOR PRINCIPAL B04",
+   "color": [
+    0.44,
+    0.34,
+    0.18
+   ]
+  },
+  {
+   "rect": [
+    490,
+    310,
+    640,
+    410
+   ],
+   "label": "BOMBAS / HIDRÁULICA",
+   "color": [
+    0.22,
+    0.36,
+    0.42
+   ]
+  }
+ ],
+ "spawns": {
+  "padrao": [
+   110.0,
+   250.0
+  ]
+ },
+ "inimigos": [],
+ "chefe": {
+  "id": "cf_b04_gen_boss_01",
+  "pos": [
+   380.0,
+   250.0
+  ],
+  "grade": "D-02",
+  "archetype_id": "generator_boss_proto",
+  "display_name": "DEFORMADO DOS GERADORES [CHEFE 2 PROTO]",
+  "max_hp": 360,
+  "move_speed": 80.0,
+  "attack_damage": 44,
+  "detection_range": 620.0,
+  "exp_reward": 18,
+  "bp_reward": 80,
+  "sensory_profile": "standard"
+ },
+ "portas": [
+  {
+   "id": "b04_to_b01",
+   "rect": [
+    48.0,
+    215.0,
+    80.0,
+    285.0
+   ],
+   "dir": "left",
+   "label": "Voltar a B01 (Corredor Técnico)",
+   "target_room": "b01_corridor",
+   "target_spawn": "vindo_de_b04"
+  }
+ ],
+ "itens": [
+  {
+   "id": "b04_generator_console",
+   "pos": [
+    555.0,
+    235.0
+   ],
+   "raio": 48.0,
+   "kind": "generator_console",
+   "label": "Reativar Geradores (Energia Ampliada)",
+   "color": [
+    1.0,
+    0.78,
+    0.24
+   ]
+  }
+ ]
+}

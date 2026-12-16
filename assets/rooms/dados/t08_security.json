@@ -1,0 +1,204 @@
+{
+ "id": "t08_security",
+ "plan_code": "T08",
+ "greybox": true,
+ "ma_mode": "anticipatory",
+ "allow_auto_spawn": false,
+ "tamanho_logico": [
+  620,
+  440
+ ],
+ "y_scale_movimento": 0.8,
+ "raio_corpo_teste": 8,
+ "retangulos_andaveis": [
+  [
+   48,
+   64,
+   572,
+   384
+  ]
+ ],
+ "props_greybox": [
+  {
+   "rect": [
+    80,
+    90,
+    220,
+    140
+   ],
+   "label": "BANCADA T08 (UPGRADES)",
+   "color": [
+    0.22,
+    0.45,
+    0.36
+   ]
+  },
+  {
+   "rect": [
+    250,
+    90,
+    390,
+    140
+   ],
+   "label": "MONITORES CFTV (B01)",
+   "color": [
+    0.2,
+    0.38,
+    0.54
+   ]
+  },
+  {
+   "rect": [
+    420,
+    90,
+    540,
+    140
+   ],
+   "label": "TERMINAL T14",
+   "color": [
+    0.46,
+    0.34,
+    0.2
+   ]
+  }
+ ],
+ "spawns": {
+  "padrao": [
+   310.0,
+   330.0
+  ],
+  "vindo_de_b01": [
+   120.0,
+   330.0
+  ],
+  "vindo_de_t14": [
+   510.0,
+   220.0
+  ],
+  "vindo_de_t09": [
+   105.0,
+   220.0
+  ],
+  "vindo_de_a04": [
+   240.0,
+   330.0
+  ]
+ },
+ "inimigos": [],
+ "portas": [
+  {
+   "id": "t08_to_corridor",
+   "rect": [
+    270.0,
+    356.0,
+    350.0,
+    384.0
+   ],
+   "dir": "down",
+   "label": "Sair para Corredor Leste (T04)",
+   "target_room": "corridor",
+   "target_spawn": "padrao"
+  },
+  {
+   "id": "t08_to_b01",
+   "rect": [
+    80.0,
+    356.0,
+    160.0,
+    384.0
+   ],
+   "dir": "down",
+   "label": "E01 ↓ Descer ao Subsolo (B01)",
+   "target_room": "b01_corridor",
+   "target_spawn": "vindo_de_e01"
+  },
+  {
+   "id": "t08_to_a04",
+   "rect": [
+    185.0,
+    356.0,
+    255.0,
+    384.0
+   ],
+   "dir": "down",
+   "label": "E01 ↑ Subir ao 3rd Floor (A04)",
+   "target_room": "a04_communications",
+   "target_spawn": "vindo_de_e01"
+  },
+  {
+   "id": "t08_to_t14",
+   "rect": [
+    540.0,
+    185.0,
+    572.0,
+    255.0
+   ],
+   "dir": "right",
+   "portal_id": "t14_workshop",
+   "label": "Entrar em T14 (Oficina de Manutenção)",
+   "locked_message": "T14 trancada! Reative os geradores (B04) e libere pelo terminal de T08.",
+   "target_room": "t14_workshop",
+   "target_spawn": "padrao"
+  },
+  {
+   "id": "t08_to_t09",
+   "rect": [
+    48.0,
+    185.0,
+    80.0,
+    255.0
+   ],
+   "dir": "left",
+   "label": "Ir para T07/T09 (Recebimento)",
+   "target_room": "t09_receiving",
+   "target_spawn": "padrao"
+  }
+ ],
+ "itens": [
+  {
+   "id": "t08_workbench_station",
+   "pos": [
+    150.0,
+    165.0
+   ],
+   "raio": 44.0,
+   "kind": "workbench",
+   "label": "Usar Bancada de Modificação (T08)",
+   "color": [
+    0.35,
+    1.0,
+    0.72
+   ]
+  },
+  {
+   "id": "t08_camera_console",
+   "pos": [
+    320.0,
+    165.0
+   ],
+   "raio": 44.0,
+   "kind": "camera_console",
+   "label": "Ver Câmeras de Segurança (B01)",
+   "color": [
+    0.35,
+    0.85,
+    1.0
+   ]
+  },
+  {
+   "id": "t08_t14_terminal",
+   "pos": [
+    480.0,
+    165.0
+   ],
+   "raio": 44.0,
+   "kind": "t14_terminal",
+   "label": "Terminal T08: Liberar Porta T14",
+   "color": [
+    1.0,
+    0.78,
+    0.25
+   ]
+  }
+ ]
+}
