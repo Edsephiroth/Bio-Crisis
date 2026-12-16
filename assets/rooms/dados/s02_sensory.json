@@ -117,6 +117,68 @@
     0.92,
     1.0
    ]
+  },
+  {
+   "id": "s02_purge_console",
+   "pos": [
+    408.0,
+    168.0
+   ],
+   "raio": 46.0,
+   "kind": "s02_purge_console",
+   "label": "Usar Estação de Purga Celular (S02)",
+   "color": [
+    0.35,
+    1.0,
+    0.85
+   ]
+  },
+  {
+   "id": "s02_anthony_scene82_trigger",
+   "pos": [
+    175.0,
+    225.0
+   ],
+   "raio": 42.0,
+   "kind": "dialogue",
+   "dialogue_id": "s02_anthony_scene82",
+   "label": "Conversar com Anthony sobre a Purga (Cena 82)",
+   "color": [
+    0.55,
+    0.92,
+    1.0
+   ]
+  }
+ ],
+ "sobreviventes": [
+  {
+   "id": "npc_anthony",
+   "display_name": "Anthony",
+   "atlas_id": "felix",
+   "mission_state": "safe",
+   "bio_grade": "D-00",
+   "stabilized": true,
+   "hp": 140,
+   "max_hp": 140,
+   "escorted_to_safe": true,
+   "pos": [
+    175.0,
+    195.0
+   ]
+  },
+  {
+   "id": "npc_oscar",
+   "display_name": "Oscar",
+   "atlas_id": "felix",
+   "mission_state": "safe",
+   "bio_grade": "none",
+   "hp": 140,
+   "max_hp": 140,
+   "escorted_to_safe": true,
+   "pos": [
+    225.0,
+    195.0
+   ]
   }
  ]
 }

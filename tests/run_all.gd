@@ -84,6 +84,7 @@ func _initialize() -> void:
 	await _test_r42_j09_01_contracts_nomenclature_portals_services_and_save_v4(gs, lvl)
 	await _test_r43_j09_02_greybox_power_t08_a04_t14_and_arsenal(gs, lvl)
 	await _test_r44_j09_03_laura_emilly_agatha_a01_a03_el01_and_s01_s02(gs, lvl)
+	await _test_r45_j09_04_celestial_order_s02_purge_and_lis_micro_lines(gs, lvl)
 	await _test_bc009_r23_multitouch_focus_and_canceled(gs, lvl)
 	await _test_bc006_r22_end_run_idempotent(gs, eb, lvl)
 
@@ -2662,7 +2663,8 @@ func _test_r44_j09_03_laura_emilly_agatha_a01_a03_el01_and_s01_s02(gs: Node, lvl
 	_check(t08_dlg_seen and bool(trip_s02.get("ok", false)) and bool(trip_s02.get("inaugural", false))
 		and str(trip_s02.get("arrival_dialogue_id", "")) == "agatha_arrived_s02"
 		and gs.get_agatha_arrived_destination() == "s02_sensory"
-		and s02_npcs_b.size() == 1 and s01_npcs_b.size() == 2
+		and s02_npcs_b.size() == 3 and s01_npcs_b.size() == 2
+		and str(gs.world_state.get_npc("npc_agatha").get("room_id", "")) == "s02_sensory"
 		and bool(shuttle_back.get("ok", false)) and not bool(shuttle_back.get("inaugural", true))
 		and str(shuttle_back.get("target_room", "")) == "a09_admin_hall"
 		and bool(trip_s02.get("administrative_card_valid", false)),
@@ -2676,12 +2678,108 @@ func _test_r44_j09_03_laura_emilly_agatha_a01_a03_el01_and_s01_s02(gs: Node, lvl
 	gs.reset_run(true)
 	_check(gs.load_game(true) and gs.current_room_id == "s02_sensory"
 		and gs.get_agatha_arrived_destination() == "s02_sensory"
-		and gs.world_state.get_active_npcs_for_room("s02_sensory").size() == 1
+		and gs.world_state.get_active_npcs_for_room("s02_sensory").size() == 3
 		and gs.world_state.get_active_npcs_for_room("s01_sensory").size() == 2
+		and str(gs.world_state.get_npc("npc_agatha").get("room_id", "")) == "s02_sensory"
 		and gs.has_credential("administrative_access_card", "elisabeth")
 		and bool(gs.world_state.get_portal_state("a03_entry").get("unlocked_physical", false))
 		and not gs.can_pass_portal("a06_entry", "elisabeth"),
-		"R-44/Save v4: reload preserves Agatha in S02, Laura+Emilly in S01, Admin Card, open A03 & sealed A06 with zero duplication")
+		"R-44/Save v4: reload preserves Agatha+Anthony+Oscar in S02, Laura+Emilly in S01, Admin Card, open A03 & sealed A06 with zero duplication")
+
+	_cleanup_test_saves(gs)
+	lvl.load_room("gala_hall", "padrao", Vector2(-1, -1), true)
+	await process_frame
+
+
+func _test_r45_j09_04_celestial_order_s02_purge_and_lis_micro_lines(gs: Node, lvl: Node) -> void:
+	gs.reset_run(true)
+	gs.is_dialogue_open = false
+	gs.is_menu_open = false
+
+	# --- 1. The Celestial Order (A01): solvable without reading clues, unlimited retries, zero resource penalty, never unlocks A06/lockdown (J09-T05) ---
+	lvl.load_room("a01_executive", "padrao", Vector2(-1, -1), true)
+	await process_frame
+	gs.hp = 310
+	gs.battery = 68.0
+	gs.purge_cartridges = 2
+	var ammo_pre: int = gs.get_ammo_for_type("9mm_pb")
+	var no_clues_read: bool = not gs.has_document("doc_a01_orbital_clues")
+	# Wrong attempts via real CelestialOrderPanel UI must NOT consume resources or lock retries
+	lvl.celestial_panel.open_panel()
+	var panel_opened_menu: bool = gs.is_menu_open and lvl.celestial_panel.visible
+	lvl.celestial_panel.press_planet("saturn")
+	lvl.celestial_panel.press_planet("mars")
+	lvl.celestial_panel.press_planet("venus")
+	var wrong_res: Dictionary = lvl.celestial_panel.press_planet("mercury")
+	var zero_penalty: bool = (not bool(wrong_res.get("ok", true))) and gs.hp == 310 and is_equal_approx(gs.battery, 68.0) and gs.purge_cartridges == 2 and gs.get_ammo_for_type("9mm_pb") == ammo_pre and not gs.is_celestial_order_solved()
+	# Solve with canonical orbital order: Mercury -> Venus -> Mars -> Saturn
+	lvl.celestial_panel.press_planet("mercury")
+	lvl.celestial_panel.press_planet("venus")
+	lvl.celestial_panel.press_planet("mars")
+	var solve_res: Dictionary = lvl.celestial_panel.press_planet("saturn")
+	var panel_closed_ok: bool = not gs.is_menu_open and not lvl.celestial_panel.visible
+	var lockdown_intact: bool = not gs.can_pass_portal("a06_entry", "elisabeth") and not gs.can_pass_portal("t02_x03", "elisabeth") and not gs.can_pass_portal("t09_x06", "elisabeth")
+	# Persists open into Felix's segment without repeating puzzle
+	gs.switch_protagonist("felix", Vector2(210.0, 188.0))
+	var felix_sees_solved: bool = gs.is_celestial_order_solved() and gs.has_story_flag("a01_compartment_open")
+	var repeat_no_reset: Dictionary = gs.submit_celestial_order_sequence(["saturn", "mars", "venus", "mercury"])
+	gs.switch_protagonist("elisabeth", Vector2(210.0, 188.0))
+	_check(no_clues_read and panel_opened_menu and zero_penalty and bool(solve_res.get("ok", false))
+		and gs.is_celestial_order_solved() and panel_closed_ok and lockdown_intact and felix_sees_solved
+		and bool(repeat_no_reset.get("already_solved", false)),
+		"R-45/J09-T05: The Celestial Order solves via UI without reading clues, zero resource penalty on wrong order, keeps A06/lockdown sealed & stays open for Felix")
+
+	# --- 2. S02 Local Purge (works even when Agatha is in S01!), zero-load tutorial, contaminated purge (0%, no free HP) & Anthony Scene 82 verbatim (J09-T08, Adendo §6) ---
+	gs.set_story_flag("agatha_arrived_s01") # Agatha is NOT in S02!
+	var s02_ready_agatha_s01: bool = gs.is_s02_purge_available() and gs.has_safe_room_service("s02_sensory", "purge") and not gs.has_safe_room_service("s01_sensory", "purge")
+	# Zero-load tutorial (infection == 0.0 -> does NOT waste cartridge, does NOT heal HP)
+	gs.infection = 0.0
+	gs.hp = 200
+	gs.purge_cartridges = 2
+	var tut_res: Dictionary = gs.interact_s02_purge_station(Vector2(408.0, 168.0))
+	var tut_ok: bool = bool(tut_res.get("ok", false)) and str(tut_res.get("mode", "")) == "zero_load_tutorial" and not bool(tut_res.get("cartridge_consumed", true)) and gs.purge_cartridges == 2 and gs.hp == 200 and gs.has_story_flag("s02_purge_tutorial_seen")
+	# Contaminated purge (infection == 48.0 -> consumes 1 cartridge, drops to 0.0%, zero free HP!)
+	gs.infection = 48.0
+	var purge_res: Dictionary = gs.interact_s02_purge_station(Vector2(408.0, 168.0))
+	var purge_ok: bool = bool(purge_res.get("ok", false)) and str(purge_res.get("mode", "")) == "purged" and bool(purge_res.get("cartridge_consumed", false)) and is_zero_approx(gs.infection) and gs.purge_cartridges == 1 and gs.hp == 200
+	# Anthony remains alive, D-00 stabilized, untreated until post-Annex, with verbatim Adendo §6 Scene 82 reply
+	var anth_rec: Dictionary = gs.world_state.get_npc("npc_anthony")
+	var anth_ok: bool = str(anth_rec.get("mission_state", "")) == "safe" and str(anth_rec.get("bio_grade", "")) == "D-00" and gs.has_story_flag("anthony_purge_postponed_post_annex")
+	var sc82: Array[Dictionary] = RoomDatabase.get_dialogue("s02_anthony_scene82")
+	var verbatim_sc82: bool = false
+	for ln in sc82:
+		if str(ln.get("text", "")) == "— Espero que sim. Mas precisamos ter certeza de que funcionará no meu caso.":
+			verbatim_sc82 = true
+	_check(s02_ready_agatha_s01 and tut_ok and purge_ok and anth_ok and verbatim_sc82,
+		"R-45/J09-T08/Adendo§6: S02 Purge works independently of Agatha route, handles 0% tutorial without wasting cartridge, purges to 0% with no free HP & preserves Anthony verbatim Scene 82")
+
+	# --- 3. Elisabeth micro-lines: conditioned on real state, suppressed in combat, non-blocking, fired once, Elisabeth-only, never fixes friend fates (J09-T18) ---
+	var pre_cond: Dictionary = gs.try_trigger_lis_micro_line("power_restored", false)
+	gs.set_story_flag("generator_boss_defeated")
+	gs.activate_power_extended()
+	var blocked_combat: Dictionary = gs.try_trigger_lis_micro_line("power_restored", true)
+	gs.switch_protagonist("felix", Vector2(200.0, 200.0))
+	var blocked_felix: Dictionary = gs.try_trigger_lis_micro_line("power_restored", false)
+	gs.switch_protagonist("elisabeth", Vector2(200.0, 200.0))
+	var fired_once: Dictionary = gs.try_trigger_lis_micro_line("power_restored", false)
+	var fired_twice: Dictionary = gs.try_trigger_lis_micro_line("power_restored", false)
+	gs.set_story_flag("el01_inaugural_trip_completed")
+	var friends_line: Dictionary = gs.try_trigger_lis_micro_line("friends_wonder", false)
+	var no_trio_fixed: bool = not gs.has_story_flag("trio_dylan_dead") and not gs.has_story_flag("trio_tommy_dead") and not gs.has_story_flag("trio_marco_dead")
+	_check(not bool(pre_cond.get("triggered", true)) and not bool(blocked_combat.get("triggered", true))
+		and not bool(blocked_felix.get("triggered", true)) and bool(fired_once.get("triggered", false))
+		and not bool(fired_once.get("blocking_dialogue", true)) and not gs.is_dialogue_open
+		and not bool(fired_twice.get("triggered", true)) and bool(friends_line.get("triggered", false)) and no_trio_fixed,
+		"R-45/J09-T18: Lis micro-lines require real state, never fire in combat or as Felix, stay non-blocking, fire once & never fix friend outcomes")
+
+	# --- 4. Save v4 round-trip preserves Celestial Order solved, S02 Purge service & Lis micro-line flags ---
+	_cleanup_test_saves(gs)
+	_check(gs.save_game(Vector2(210.0, 188.0)), "R-45/Save v4: save after Celestial Order, S02 Purge & micro-lines succeeds")
+	gs.reset_run(true)
+	_check(gs.load_game(true) and gs.is_celestial_order_solved() and gs.is_s02_purge_available()
+		and gs.has_safe_room_service("s02_sensory", "purge") and gs.has_story_flag("anthony_purge_postponed_post_annex")
+		and not bool(gs.try_trigger_lis_micro_line("power_restored", false).get("triggered", true)),
+		"R-45/Save v4: reload restores Celestial Order solved, S02 Purge local service, Anthony postponement & one-shot micro-lines")
 
 	_cleanup_test_saves(gs)
 	lvl.load_room("gala_hall", "padrao", Vector2(-1, -1), true)

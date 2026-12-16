@@ -49,8 +49,11 @@ var pending_victory_after_dialogue: bool = false
 var locked_target: EnemyBase = null
 var _room_generation: int = 0
 var _loaded_room_id: String = ""
+const CELESTIAL_ORDER_PANEL_SCRIPT: Script = preload("res://src/ui/celestial_order_panel.gd")
+
 var current_safe_room_id: String = ""
 var current_purge_station_id: String = ""
+var celestial_panel: CanvasLayer = null
 
 
 
@@ -75,6 +78,10 @@ func _ready() -> void:
 	bg_sprite.z_index = 0
 	add_child(bg_sprite)
 	move_child(bg_sprite, 0)
+
+	celestial_panel = CELESTIAL_ORDER_PANEL_SCRIPT.new() as CanvasLayer
+	celestial_panel.name = "CelestialOrderPanel"
+	add_child(celestial_panel)
 
 	AudioManager.start_ambient_bgm()
 	EventBus.enemy_defeated.connect(_on_enemy_defeated)
@@ -270,6 +277,9 @@ func load_room(room_id: String, spawn_name: String = "padrao", custom_world_pos:
 	var title: String = str(current_room.get("title", room_id))
 	EventBus.room_changed.emit(title)
 	EventBus.toast_message.emit(title, Color(0.75, 0.92, 1.0))
+
+	if room_id == "s02_sensory" and not has_threats and GameState.is_s02_purge_available():
+		GameState.try_trigger_lis_micro_line("s02_purge_ready", false)
 
 	if p13_event_dialogue != "" and not GameState.seen_dialogues.has(p13_event_dialogue):
 		GameState.seen_dialogues[p13_event_dialogue] = true
@@ -1195,6 +1205,21 @@ func trigger_interact() -> void:
 			else:
 				AudioManager.play_sfx("player_hurt", -6.0, 0.1)
 				EventBus.toast_message.emit("EL01 indisponível: exige energia ampliada (B04) e Cartão Administrativo de Agatha (paradas: 1st/2nd/3rd Floor).", Color(1.0, 0.55, 0.35))
+			return
+		elif kind == "celestial_order":
+			if GameState.is_celestial_order_solved():
+				EventBus.toast_message.emit("Compartimento A01 aberto (The Celestial Order já resolvido).", Color(0.45, 0.92, 1.0))
+				return
+			if celestial_panel != null and celestial_panel.has_method("open_panel"):
+				celestial_panel.call("open_panel")
+			return
+		elif kind == "s02_purge_console":
+			var pres_s02: Dictionary = GameState.interact_s02_purge_station(player.global_position)
+			if not bool(pres_s02.get("ok", false)):
+				AudioManager.play_sfx("player_hurt", -6.0, 0.1)
+				var s02r: String = str(pres_s02.get("reason", ""))
+				if s02r == "purge_milestone_missing":
+					EventBus.toast_message.emit("Estação de Purga (S02) ainda indisponível: exige marco administrativo (A01).", Color(1.0, 0.55, 0.35))
 			return
 		elif kind == "supply":
 			GameState.collected_pickups[pid] = true

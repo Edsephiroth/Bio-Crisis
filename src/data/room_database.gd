@@ -504,5 +504,26 @@ static func get_dialogue(dialogue_id: String) -> Array[Dictionary]:
 					"show_bust": false,
 				},
 			]
+		"doc_a01_orbital_clues":
+			return [
+				{
+					"speaker": "Anotações Astronômicas (A01)",
+					"text": "Registro de períodos orbitais: do mais curto ao mais longo — Mercúrio (88 dias), Vênus (225 dias), Marte (687 dias), Saturno (29,5 anos).",
+					"show_bust": false,
+				},
+			]
+		"s02_anthony_scene82":
+			return [
+				{
+					"speaker": "Elisabeth Shelley",
+					"text": "A estação de purga em S02 está pronta. Quando voltarmos do anexo com mais dados, vamos descobrir se ela serve para você também.",
+					"show_bust": true,
+				},
+				{
+					"speaker": "Anthony",
+					"text": "— Espero que sim. Mas precisamos ter certeza de que funcionará no meu caso.",
+					"show_bust": false,
+				},
+			]
 		_:
 			return []

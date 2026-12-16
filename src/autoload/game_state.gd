@@ -1376,6 +1376,125 @@ func execute_el01_trip(target_floor: String) -> Dictionary:
 	}
 
 
+# --- J09-04: THE CELESTIAL ORDER (A01), S02 PURGE + ANTHONY SCENE 82 & LIS MICRO-LINES ---
+
+const CELESTIAL_ORDER_SOLUTION: Array[String] = ["mercury", "venus", "mars", "saturn"]
+const CELESTIAL_ORDER_PLANETS: Array[String] = ["mercury", "venus", "mars", "saturn"]
+
+## CF09-14 / J09-T18: Subtle Elisabeth micro-lines conditioned on real state, fired once,
+## NEVER interrupting combat and NEVER fixing friend 1/1/1 outcomes.
+const LIS_MICRO_LINES: Dictionary = {
+	"power_restored": {
+		"required_flag": "power_extended",
+		"text": "Elisabeth: \"A energia voltou em parte do prédio... mas as saídas continuam seladas.\"",
+	},
+	"celestial_solved": {
+		"required_flag": "celestial_order_solved",
+		"text": "Elisabeth: \"O compartimento abriu... Os registros daqui ligam tudo diretamente à diretoria.\"",
+	},
+	"s02_purge_ready": {
+		"required_flag": "s02_purge_milestone_reached",
+		"text": "Elisabeth: \"A estação de purga em S02 está pronta. Precisamos ter certeza absoluta antes de arriscar com o Anthony.\"",
+	},
+	"friends_wonder": {
+		"required_flag": "el01_inaugural_trip_completed",
+		"text": "Elisabeth: \"Daisy, Dylan, Tommy, Marco... espero que ainda estejam em algum lugar seguro.\"",
+	},
+}
+
+
+func is_celestial_order_solved() -> bool:
+	return has_story_flag("celestial_order_solved")
+
+
+## J09-04 / §4.1 / J09-T05: Solvable without reading clues, unlimited attempts, zero resource penalty on error.
+## Persists open into Felix's segment without repeating; enables S02 Purge milestone (never unlocks A06 or lockdown).
+func submit_celestial_order_sequence(sequence: Array) -> Dictionary:
+	if is_celestial_order_solved():
+		return {"ok": true, "already_solved": true, "reason": "already_solved", "compartment_open": true}
+	var normalized: Array[String] = []
+	for item_v in sequence:
+		normalized.append(str(item_v).strip_edges().to_lower())
+	if normalized != CELESTIAL_ORDER_SOLUTION:
+		return {"ok": false, "already_solved": false, "reason": "wrong_sequence", "compartment_open": false}
+	set_story_flag("celestial_order_solved")
+	set_story_flag("a01_compartment_open")
+	# Administrative milestone activates S02 Purge in BOTH S01 and S02 Agatha routes (CF09-10)
+	set_story_flag("s02_purge_milestone_reached")
+	set_safe_room_service("s02_sensory", "purge", true)
+	return {
+		"ok": true,
+		"already_solved": false,
+		"reason": "",
+		"compartment_open": true,
+		"s02_purge_available": is_s02_purge_available(),
+	}
+
+
+## J09-04 / CF09-10 / Adendo §6 / J09-T08: S02 Purge Station handles both contaminated purge (1 cartridge -> 0%, no free HP)
+## AND zero-load tutorial/diagnostic cleanly without wasting a cartridge. Anthony stays untreated until after Annex.
+func interact_s02_purge_station(world_pos: Vector2 = Vector2.ZERO) -> Dictionary:
+	if not is_s02_purge_available():
+		return {"ok": false, "mode": "locked", "reason": "purge_milestone_missing", "cartridge_consumed": false}
+	set_story_flag("anthony_purge_postponed_post_annex")
+	if infection <= 0.0:
+		set_story_flag("s02_purge_tutorial_seen")
+		EventBus.toast_message.emit(
+			"Estação de Purga (S02) pronta: carga atual 0%. Use 1 Cartucho de Purga aqui quando contaminada (não cura HP).",
+			Color(0.45, 0.95, 1.0)
+		)
+		return {
+			"ok": true,
+			"mode": "zero_load_tutorial",
+			"reason": "",
+			"cartridge_consumed": false,
+			"infection": infection,
+			"hp": hp,
+		}
+	var prev_in_safe: bool = in_safe_room
+	var prev_sr_id: String = active_safe_room_id
+	var prev_ps_id: String = active_purge_station_id
+	in_safe_room = true
+	active_safe_room_id = "s02_sensory"
+	active_purge_station_id = "s02_purge"
+	var purged: bool = use_purge_station(world_pos, "s02_purge")
+	in_safe_room = prev_in_safe
+	active_safe_room_id = prev_sr_id
+	active_purge_station_id = prev_ps_id
+	if not purged:
+		return {"ok": false, "mode": "no_cartridge", "reason": "no_cartridge", "cartridge_consumed": false}
+	return {
+		"ok": true,
+		"mode": "purged",
+		"reason": "",
+		"cartridge_consumed": true,
+		"infection": infection,
+		"hp": hp,
+	}
+
+
+## J09-04 / CF09-14 / J09-T18: Non-blocking, one-time Elisabeth micro-lines conditioned on real state.
+## Strictly suppressed during active combat and never opens a modal dialogue or fixes friend fates.
+func try_trigger_lis_micro_line(moment_id: String, in_combat: bool = false) -> Dictionary:
+	if active_character_id != "elisabeth":
+		return {"triggered": false, "reason": "elisabeth_only", "text": ""}
+	if in_combat:
+		return {"triggered": false, "reason": "in_combat", "text": ""}
+	if not LIS_MICRO_LINES.has(moment_id):
+		return {"triggered": false, "reason": "unknown_moment", "text": ""}
+	var flag_key: String = "lis_micro_" + moment_id
+	if has_story_flag(flag_key):
+		return {"triggered": false, "reason": "already_shown", "text": ""}
+	var entry: Dictionary = LIS_MICRO_LINES[moment_id] as Dictionary
+	var req_flag: String = str(entry.get("required_flag", ""))
+	if req_flag != "" and not has_story_flag(req_flag):
+		return {"triggered": false, "reason": "condition_not_met", "text": ""}
+	set_story_flag(flag_key)
+	var line_txt: String = str(entry.get("text", ""))
+	EventBus.toast_message.emit(line_txt, Color(0.78, 0.92, 1.0))
+	return {"triggered": true, "reason": "", "text": line_txt, "blocking_dialogue": false}
+
+
 func get_ammo_for_type(ammo_type: String) -> int:
 	return int(ammo_by_type.get(ammo_type, 0))
 
