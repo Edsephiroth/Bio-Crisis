@@ -45,6 +45,7 @@ var _fs_sync_timer: float = 0.0
 var btn_rt_fire: Button = null
 var btn_attachment: Button = null
 var btn_ammo_cycle: Button = null
+var btn_retry_checkpoint: Button = null
 var heat_track: ColorRect = null
 var heat_fill: ColorRect = null
 var _last_icon_path: String = ""
@@ -68,6 +69,15 @@ func _ready() -> void:
 	btn_fullscreen.pressed.connect(_on_btn_fullscreen_pressed)
 	btn_menu.pressed.connect(func() -> void: inventory_menu.open_menu())
 	btn_restart.pressed.connect(_on_restart_pressed)
+
+	# J09-05 [B]: Reversible session-only checkpoint retry button (hidden unless Felix chase capture + enabled)
+	if btn_restart != null and btn_restart.get_parent() != null:
+		btn_retry_checkpoint = Button.new()
+		btn_retry_checkpoint.name = "BtnRetryChaseCheckpoint"
+		btn_retry_checkpoint.text = "RETOMAR CHECKPOINT [PROTO B]"
+		btn_retry_checkpoint.visible = false
+		btn_retry_checkpoint.pressed.connect(_on_retry_checkpoint_pressed)
+		btn_restart.get_parent().add_child(btn_retry_checkpoint)
 
 	_create_unified_bat_heat_strip()
 	_create_realtime_action_buttons()
@@ -200,14 +210,16 @@ func _process(delta: float) -> void:
 		_fs_sync_timer = 0.0
 		_sync_fullscreen_btn()
 	var controls_visible: bool = not GameState.is_dialogue_open and not GameState.is_menu_open and not GameState.is_game_over and not GameState.is_victory
+	var has_cryo: bool = GameState.has_cryo_belt_equipped()
+	var has_guns: bool = GameState.can_use_firearms()
 	if btn_rt_fire != null:
-		btn_rt_fire.visible = controls_visible
+		btn_rt_fire.visible = controls_visible and has_guns
 	if btn_attachment != null:
-		btn_attachment.visible = controls_visible
+		btn_attachment.visible = controls_visible and has_guns
 	btn_dash.visible = controls_visible
-	btn_reload.visible = controls_visible
-	btn_tactical.visible = controls_visible
-	if not controls_visible and tactical_panel.visible:
+	btn_reload.visible = controls_visible and has_guns
+	btn_tactical.visible = controls_visible and has_cryo
+	if (not controls_visible or not has_cryo) and tactical_panel.visible:
 		tactical_panel.visible = false
 
 	var lvl: ChildrenFirstHall = _get_level()
@@ -224,73 +236,82 @@ func _get_level() -> ChildrenFirstHall:
 
 
 func _refresh_hud() -> void:
+	var has_cryo: bool = GameState.has_cryo_belt_equipped()
+	var has_guns: bool = GameState.can_use_firearms()
 	hp_bar.max_value = GameState.max_hp
 	hp_bar.value = GameState.hp
 	hp_label.text = "HP %d / %d" % [GameState.hp, GameState.max_hp]
 
-	# Unified BAT + HEAT component (Cora's M3 design)
-	pe_bar.max_value = GameState.max_battery
-	pe_bar.value = GameState.battery
-	if heat_fill != null:
-		var heat_ratio: float = clampf(GameState.battery_heat / 100.0, 0.0, 1.0)
-		heat_fill.anchor_right = heat_ratio
-		if GameState.battery_overheat_timer > 0.0 or heat_ratio >= 0.75:
-			heat_fill.color = Color(1.0, 0.25, 0.2, 1.0)
+	# Unified BAT + HEAT component (Cora's M3 design) — hidden when active character has no Cryo Belt (Felix, J09-05 §5)
+	pe_bar.visible = has_cryo
+	pe_label.visible = has_cryo
+	if has_cryo:
+		pe_bar.max_value = GameState.max_battery
+		pe_bar.value = GameState.battery
+		if heat_fill != null:
+			var heat_ratio: float = clampf(GameState.battery_heat / 100.0, 0.0, 1.0)
+			heat_fill.anchor_right = heat_ratio
+			if GameState.battery_overheat_timer > 0.0 or heat_ratio >= 0.75:
+				heat_fill.color = Color(1.0, 0.25, 0.2, 1.0)
+			else:
+				heat_fill.color = Color(0.92, 0.56, 0.22, 0.95)
+		if GameState.battery_overheat_timer > 0.0:
+			pe_bar.modulate = Color(1.0, 0.32, 0.2)
+			pe_label.text = "OVERHEAT! (%.1fs)" % GameState.battery_overheat_timer
+		elif GameState.battery_heat >= 45.0:
+			pe_bar.modulate = Color(0.95, 0.70, 0.32)
+			pe_label.text = "BAT %d%%  |  CALOR %d%%" % [int(GameState.battery), int(GameState.battery_heat)]
 		else:
-			heat_fill.color = Color(0.92, 0.56, 0.22, 0.95)
-	if GameState.battery_overheat_timer > 0.0:
-		pe_bar.modulate = Color(1.0, 0.32, 0.2)
-		pe_label.text = "OVERHEAT! (%.1fs)" % GameState.battery_overheat_timer
-	elif GameState.battery_heat >= 45.0:
-		pe_bar.modulate = Color(0.95, 0.70, 0.32)
-		pe_label.text = "BAT %d%%  |  CALOR %d%%" % [int(GameState.battery), int(GameState.battery_heat)]
-	else:
-		pe_bar.modulate = Color(0.25, 0.85, 1.0)
-		pe_label.text = "BAT %d%%" % int(GameState.battery)
+			pe_bar.modulate = Color(0.25, 0.85, 1.0)
+			pe_label.text = "BAT %d%%" % int(GameState.battery)
 
 	var eq_weapon: WeaponData = GameState.get_equipped_weapon()
 	var eq_cls: String = GameState.get_weapon_class_key(eq_weapon)
-	if GameState.is_reloading and GameState.reload_duration > 0.01:
-		atb_bar.max_value = 100.0
-		atb_bar.value = clampf((1.0 - GameState.reload_timer / GameState.reload_duration) * 100.0, 0.0, 100.0)
-		atb_bar.modulate = Color(0.35, 0.92, 1.0)
-		atb_label.text = "RECARGA %.1fs (CUIDADO!)" % GameState.reload_timer
-	elif not eq_weapon.is_melee and GameState.weapon_cooldown > 0.12 and GameState.weapon_cooldown_max > 0.35:
-		atb_bar.max_value = 100.0
-		atb_bar.value = clampf((1.0 - GameState.weapon_cooldown / GameState.weapon_cooldown_max) * 100.0, 0.0, 100.0)
-		atb_bar.modulate = Color(0.96, 0.68, 0.28)
-		if eq_cls == "shotgun":
-			atb_label.text = "PUMP / RECUO %.1fs" % GameState.weapon_cooldown
-		elif eq_cls == "rifle":
-			atb_label.text = "RECUO PESADO %.1fs" % GameState.weapon_cooldown
+	atb_bar.visible = has_guns
+	atb_label.visible = has_guns
+	if has_guns:
+		if GameState.is_reloading and GameState.reload_duration > 0.01:
+			atb_bar.max_value = 100.0
+			atb_bar.value = clampf((1.0 - GameState.reload_timer / GameState.reload_duration) * 100.0, 0.0, 100.0)
+			atb_bar.modulate = Color(0.35, 0.92, 1.0)
+			atb_label.text = "RECARGA %.1fs (CUIDADO!)" % GameState.reload_timer
+		elif not eq_weapon.is_melee and GameState.weapon_cooldown > 0.12 and GameState.weapon_cooldown_max > 0.35:
+			atb_bar.max_value = 100.0
+			atb_bar.value = clampf((1.0 - GameState.weapon_cooldown / GameState.weapon_cooldown_max) * 100.0, 0.0, 100.0)
+			atb_bar.modulate = Color(0.96, 0.68, 0.28)
+			if eq_cls == "shotgun":
+				atb_label.text = "PUMP / RECUO %.1fs" % GameState.weapon_cooldown
+			elif eq_cls == "rifle":
+				atb_label.text = "RECUO PESADO %.1fs" % GameState.weapon_cooldown
+			else:
+				atb_label.text = "CADÊNCIA %.1fs" % GameState.weapon_cooldown
 		else:
-			atb_label.text = "CADÊNCIA %.1fs" % GameState.weapon_cooldown
-	else:
-		atb_bar.max_value = 100.0
-		atb_bar.value = GameState.focus_charge
-		var crit_ready: bool = GameState.focus_charge >= 85.0 or GameState.laser_crit_ready
-		atb_bar.modulate = Color(1.0, 0.88, 0.25) if crit_ready else Color(0.2, 0.92, 1.0)
-		atb_label.text = "FOCO CRÍTICO PRONTO!" if crit_ready else "FOCO MIRA %d%%" % int(GameState.focus_charge)
+			atb_bar.max_value = 100.0
+			atb_bar.value = GameState.focus_charge
+			var crit_ready: bool = GameState.focus_charge >= 85.0 or GameState.laser_crit_ready
+			atb_bar.modulate = Color(1.0, 0.88, 0.25) if crit_ready else Color(0.2, 0.92, 1.0)
+			atb_label.text = "FOCO CRÍTICO PRONTO!" if crit_ready else "FOCO MIRA %d%%" % int(GameState.focus_charge)
 
 	var ch_name: String = str(GameState.get_active_character().get("short_name", "ELISABETH"))
-	level_label.text = "%s  LV.%d  |  CRÉD %d" % [ch_name, GameState.level, GameState.bp]
+	level_label.text = "%s" % ch_name if not has_cryo else "%s  LV.%d  |  CRÉD %d" % [ch_name, GameState.level, GameState.bp]
 
 	var badges: PackedStringArray = PackedStringArray()
-	if GameState.infection > 0.0:
-		var inf_tag: String = "MANNA %d%%" % int(ceil(GameState.infection))
-		if GameState.infection_pause_timer > 0.0:
-			inf_tag += " [CRIO %ds]" % int(ceil(GameState.infection_pause_timer))
+	if has_cryo:
+		if GameState.infection > 0.0:
+			var inf_tag: String = "MANNA %d%%" % int(ceil(GameState.infection))
+			if GameState.infection_pause_timer > 0.0:
+				inf_tag += " [CRIO %ds]" % int(ceil(GameState.infection_pause_timer))
+			elif GameState.veggie_slow_timer > 0.0:
+				inf_tag += " [VEG %ds]" % int(ceil(GameState.veggie_slow_timer))
+			badges.append(inf_tag)
 		elif GameState.veggie_slow_timer > 0.0:
-			inf_tag += " [VEG %ds]" % int(ceil(GameState.veggie_slow_timer))
-		badges.append(inf_tag)
-	elif GameState.veggie_slow_timer > 0.0:
-		badges.append("VEGETAL %ds" % int(ceil(GameState.veggie_slow_timer)))
+			badges.append("VEGETAL %ds" % int(ceil(GameState.veggie_slow_timer)))
+		if GameState.battery_overheat_timer > 0.0:
+			badges.append("OVERHEAT %ds" % int(ceil(GameState.battery_overheat_timer)))
 	if GameState.in_safe_room:
 		badges.append("SAFE ROOM")
-	if GameState.has_keycard:
+	if has_cryo and GameState.has_keycard:
 		badges.append("KEYCARD")
-	if GameState.battery_overheat_timer > 0.0:
-		badges.append("OVERHEAT %ds" % int(ceil(GameState.battery_overheat_timer)))
 	if GameState.poison_timer > 0.0:
 		badges.append("POISON %ds" % int(ceil(GameState.poison_timer)))
 	if GameState.darkness_timer > 0.0:
@@ -298,9 +319,9 @@ func _refresh_hud() -> void:
 	if GameState.stiff_timer > 0.0:
 		badges.append("STIFF %ds" % int(ceil(GameState.stiff_timer)))
 	status_badge.text = "  •  ".join(badges)
-	if GameState.infection >= 70.0:
+	if has_cryo and GameState.infection >= 70.0:
 		status_badge.modulate = Color(1.0, 0.25, 0.3)
-	elif GameState.infection > 0.0 and GameState.infection_pause_timer <= 0.0:
+	elif has_cryo and GameState.infection > 0.0 and GameState.infection_pause_timer <= 0.0:
 		status_badge.modulate = Color(1.0, 0.58, 0.32)
 	else:
 		status_badge.modulate = Color(0.4, 1.0, 0.75)
@@ -311,21 +332,28 @@ func _refresh_hud() -> void:
 	var ammo_short: String = "FACA" if weapon.is_melee else str(ammo_info.get("short_name", weapon.caliber))
 	var att_short: String = str(att_info.get("short_name", "SLOT")) if weapon.supports_attachment else "SEM TRILHO"
 
-	weapon_label.text = "%s [%s]" % [weapon.display_name, ammo_short]
-	if weapon.is_melee:
-		ammo_label.text = "Corpo a Corpo (Sem Munição)"
-	else:
-		ammo_label.text = "Pente: %d/%d  |  Res %s: %d" % [weapon.mag_current, weapon.capacity, ammo_short, GameState.get_current_ammo()]
+	btn_switch_weapon.visible = has_guns
 	if btn_ammo_cycle != null:
-		btn_ammo_cycle.disabled = weapon.is_melee
+		btn_ammo_cycle.visible = has_guns
+	if not has_guns:
+		weapon_label.text = "Sem Arma de Fogo"
+		ammo_label.text = "Fuga / Exploração" if GameState.is_felix_chase_active() else "Exploração"
+	else:
+		weapon_label.text = "%s [%s]" % [weapon.display_name, ammo_short]
+		if weapon.is_melee:
+			ammo_label.text = "Corpo a Corpo (Sem Munição)"
+		else:
+			ammo_label.text = "Pente: %d/%d  |  Res %s: %d" % [weapon.mag_current, weapon.capacity, ammo_short, GameState.get_current_ammo()]
+	if btn_ammo_cycle != null:
+		btn_ammo_cycle.disabled = (not has_guns) or weapon.is_melee
 		btn_ammo_cycle.text = "Corpo a Corpo" if weapon.is_melee else "Mun: %s" % ammo_short
 
-	btn_reload.disabled = weapon.is_melee or GameState.is_reloading or weapon.mag_current >= weapon.capacity
+	btn_reload.disabled = (not has_guns) or weapon.is_melee or GameState.is_reloading or weapon.mag_current >= weapon.capacity
 	btn_reload.text = "SEM RECARGA" if weapon.is_melee else ("RECARG..." if GameState.is_reloading else "RECARREGAR")
 
 	if btn_rt_fire != null:
 		var w_cd: float = GameState.weapon_cooldown
-		btn_rt_fire.disabled = GameState.is_reloading or (not weapon.is_melee and w_cd > 0.06)
+		btn_rt_fire.disabled = (not has_guns) or GameState.is_reloading or (not weapon.is_melee and w_cd > 0.06)
 		if weapon.is_melee:
 			btn_rt_fire.text = "GOLPEAR\n[FACA]"
 		elif GameState.is_reloading:
@@ -339,14 +367,14 @@ func _refresh_hud() -> void:
 
 	if btn_attachment != null:
 		var acd: float = GameState.attachment_cooldown
-		if not weapon.supports_attachment or weapon.attachment_id == "":
+		if not has_guns or not weapon.supports_attachment or weapon.attachment_id == "":
 			btn_attachment.disabled = true
 			btn_attachment.text = "SLOT\nSEM TRILHO"
 		else:
 			btn_attachment.disabled = acd > 0.01 or GameState.is_world_paused()
 			btn_attachment.text = "%s\n(%.1fs)" % [att_short, acd] if acd > 0.01 else "SLOT (F)\n%s" % att_short
 
-	btn_boss_part.visible = boss_bar_panel.visible
+	btn_boss_part.visible = boss_bar_panel.visible and has_guns
 	var part_names: Dictionary = {"body": "CORPO", "arms": "BRAÇOS", "core": "NÚCLEO"}
 	btn_boss_part.text = "ALVO: %s" % str(part_names.get(GameState.selected_boss_part, "CORPO"))
 	if weapon.icon_path != _last_icon_path:
@@ -357,7 +385,7 @@ func _refresh_hud() -> void:
 	var remaining: int = get_tree().get_nodes_in_group("enemies").size()
 	enemies_label.text = "Ameaças: %d" % remaining
 
-	btn_tactical.disabled = false
+	btn_tactical.disabled = not has_cryo
 	btn_tactical.text = "FECHAR\nCINTO" if tactical_panel.visible else "CINTO\nCRIO"
 	var shock_cost: int = int(round(GameState.get_balance("cryo_belt", "cryo_shock_battery_cost", 30.0)))
 	var self_cost: int = int(round(GameState.get_balance("cryo_belt", "cryo_self_battery_cost", 35.0)))
@@ -428,12 +456,22 @@ func _on_game_over() -> void:
 	end_title.modulate = Color(1.0, 0.3, 0.35)
 	if GameState.last_end_reason == "manna":
 		end_subtitle.text = "A contaminação MANNA tomou o corpo de Elisabeth. Deformação irreversível."
+	elif GameState.last_end_reason == "felix_captured":
+		end_subtitle.text = "Felix foi alcançado pelo Perseguidor durante a fuga."
 	else:
 		end_subtitle.text = "Elisabeth caiu no Salão de Gala da ONG Children First."
+	if btn_retry_checkpoint != null:
+		btn_retry_checkpoint.visible = (
+			GameState.last_end_reason == "felix_captured"
+			and GameState.chase_session_checkpoints_enabled
+			and GameState.has_chase_session_checkpoint()
+		)
 
 
 func _on_victory() -> void:
 	end_overlay.visible = true
+	if btn_retry_checkpoint != null:
+		btn_retry_checkpoint.visible = false
 	end_title.text = "PRÓLOGO CONCLUÍDO!"
 	end_title.modulate = Color(0.35, 1.0, 0.65)
 	end_subtitle.text = "Elisabeth escapou da ONG Children First! LV.%d | %d Créditos acumulados." % [GameState.level, GameState.bp]
@@ -490,6 +528,18 @@ func _on_btn_fullscreen_pressed() -> void:
 
 func _on_restart_pressed() -> void:
 	get_tree().reload_current_scene()
+
+
+func _on_retry_checkpoint_pressed() -> void:
+	var lvl: ChildrenFirstHall = _get_level()
+	if lvl == null:
+		return
+	var res: Dictionary = lvl.restore_chase_checkpoint_in_level()
+	if bool(res.get("ok", false)):
+		end_overlay.visible = false
+		if btn_retry_checkpoint != null:
+			btn_retry_checkpoint.visible = false
+		_refresh_hud()
 
 
 

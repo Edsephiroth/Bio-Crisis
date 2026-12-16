@@ -200,6 +200,22 @@
     0.85,
     1.0
    ]
+  },
+  {
+   "id": "obs_a09_cart",
+   "pos": [
+    360.0,
+    265.0
+   ],
+   "raio": 46.0,
+   "kind": "chase_obstacle",
+   "delay_sec": 3.5,
+   "label": "Derrubar Carrinho Metálico (Atrasar Perseguidor)",
+   "color": [
+    1.0,
+    0.65,
+    0.22
+   ]
   }
  ]
 }

@@ -199,6 +199,22 @@
     0.78,
     0.25
    ]
+  },
+  {
+   "id": "obs_t08_door_bar",
+   "pos": [
+    360.0,
+    265.0
+   ],
+   "raio": 46.0,
+   "kind": "chase_obstacle",
+   "delay_sec": 4.0,
+   "label": "Travar Porta de Serviço (Atrasar Perseguidor)",
+   "color": [
+    1.0,
+    0.65,
+    0.22
+   ]
   }
  ]
 }

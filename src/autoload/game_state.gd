@@ -121,6 +121,13 @@ var triggered_hazards: Dictionary = {}
 var seen_dialogues: Dictionary = {}
 var world_state: WorldState = WorldState.new()
 
+## J09-05 [A]/[B]: Transient Felix chase timer & volatile in-memory Prototype [B] session checkpoints.
+## NEVER persisted to manual/autosave disk files; capture ALWAYS triggers standard Game Over [A].
+var pursuer_delay_timer: float = 0.0
+var chase_session_checkpoints_enabled: bool = true
+var _chase_session_checkpoints: Array[Dictionary] = []
+var _preserve_chase_checkpoints_on_reset: bool = false
+
 ## REV 1.1 (SR-07 / A16 / A27): Alpha Mutant at Children First is NEVER the First Boss that unlocks T08.
 const FIRST_BOSS_EXCLUDED_IDS: Array[String] = ["cf_main_hall_alpha_01", "main_hall_boss", "alpha_mutant"]
 
@@ -327,6 +334,9 @@ func reset_run(start_in_campaign_mode: bool = false) -> void:
 	last_end_reason = ""
 	_safe_heal_accum = 0.0
 	is_victory = false
+	pursuer_delay_timer = 0.0
+	if not _preserve_chase_checkpoints_on_reset:
+		_chase_session_checkpoints.clear()
 	current_room_id = "gala_hall"
 	saved_player_pos = Vector2(-1, -1)
 	pending_load_slot = "manual"
@@ -419,8 +429,23 @@ func get_equipped_armor() -> ArmorData:
 	return armors[equipped_armor_index]
 
 
+## J09-05 (§5 / J09-T09): Felix does NOT wear the Cryo Belt and does NOT use firearms in his segments.
+## Never implies immunity; simply reflects individual profile loadout without leaking secrets.
+func has_cryo_belt_equipped(char_id: String = "") -> bool:
+	var cid: String = _resolve_actor_id(char_id)
+	return cid != "felix"
+
+
+func can_use_firearms(char_id: String = "") -> bool:
+	var cid: String = _resolve_actor_id(char_id)
+	return cid != "felix"
+
+
 func equip_weapon(index: int) -> void:
 	if index < 0 or index >= weapons.size():
+		return
+	if not can_use_firearms() and not weapons[index].is_melee:
+		EventBus.toast_message.emit("Felix não porta armas de fogo neste segmento.", Color(0.82, 0.88, 0.96))
 		return
 	var prev_idx: int = equipped_weapon_index
 	if prev_idx >= 0 and prev_idx < weapons.size() and weapon_cooldown > 0.0:
@@ -465,6 +490,9 @@ func equip_armor(index: int) -> void:
 
 func cycle_weapon() -> void:
 	if weapons.is_empty():
+		return
+	if not can_use_firearms():
+		EventBus.toast_message.emit("Felix não porta armas de fogo neste segmento.", Color(0.82, 0.88, 0.96))
 		return
 	equip_weapon((equipped_weapon_index + 1) % weapons.size())
 
@@ -1495,6 +1523,291 @@ func try_trigger_lis_micro_line(moment_id: String, in_combat: bool = false) -> D
 	return {"triggered": true, "reason": "", "text": line_txt, "blocking_dialogue": false}
 
 
+# --- J09-05: FELIX SEGMENT 2, EQUIPMENT MANIFEST [B], PURSUER CHASE & GAME OVER [A] / ROLLBACK [B] ---
+
+## Adendo §1 & §4.2: Data-driven Prototype [B] task config ("Equipment Manifest" replaces "Service Record").
+## Swappable without rewriting Pursuer logic; zero leak of Felix's role, motives, CRIO, microcamera, or Service Access Card.
+const FELIX_TASK_PROTOTYPE_CONFIG: Dictionary = {
+	"prototype_tag": "B",
+	"item_id": "equipment_manifest",
+	"display_name": "Equipment Manifest",
+	"ref_code": "EM-17",
+	"ref_room_id": "a03_finance",
+	"collect_room_id": "a01_executive",
+	"trigger_exit_to_room": "a09_admin_hall",
+}
+const PURSUER_ENEMY_ID: String = "cf_pursuer_01"
+
+
+func is_felix_segment2_active() -> bool:
+	return has_story_flag("felix_segment2_started") and not has_story_flag("felix_trapped_b01")
+
+
+func is_felix_pursuer_intro_pending() -> bool:
+	return has_story_flag("felix_pursuer_intro_pending") and not has_story_flag("felix_pursuer_intro_triggered")
+
+
+func is_felix_chase_active() -> bool:
+	return has_story_flag("felix_chase_active") and not has_story_flag("felix_trapped_b01")
+
+
+func is_felix_trapped_in_b01() -> bool:
+	return has_story_flag("felix_trapped_b01")
+
+
+## J09-05 / §3.7 / J09-T09: Deterministic start of Felix's 2nd playable segment after EL01 inaugural trip.
+## Switches cleanly to Felix's isolated profile (no firearms, no Cryo Belt, shared world_state, no time rewind).
+func start_felix_segment_2(start_room: String = "a09_admin_hall", player_world_pos: Vector2 = Vector2(380.0, 224.0)) -> Dictionary:
+	if has_story_flag("felix_trapped_b01"):
+		return {"ok": false, "reason": "already_completed", "room_id": current_room_id}
+	if active_character_id != "felix":
+		if not switch_protagonist("felix", player_world_pos):
+			return {"ok": false, "reason": "switch_failed", "room_id": current_room_id}
+	# Ensure Felix has melee index equipped and never starts with a firearm active
+	if not weapons.is_empty() and not weapons[equipped_weapon_index].is_melee:
+		for i in range(weapons.size()):
+			if weapons[i].is_melee:
+				equipped_weapon_index = i
+				break
+	current_room_id = start_room
+	set_story_flag("felix_segment2_started")
+	if chase_session_checkpoints_enabled and _chase_session_checkpoints.is_empty():
+		capture_chase_session_checkpoint("pre_manifest", player_world_pos)
+	EventBus.player_stats_changed.emit()
+	return {
+		"ok": true,
+		"reason": "",
+		"active_character_id": active_character_id,
+		"room_id": current_room_id,
+		"has_cryo_belt": has_cryo_belt_equipped(),
+		"can_use_firearms": can_use_firearms(),
+	}
+
+
+## Adendo §1 / §4.2 / J09-T09: Felix identifies the shipment reference (EM-17) in Finance (A03).
+## Invisible to Elisabeth; strictly neutral wording with zero secret leak.
+func inspect_felix_a03_shipment_reference() -> Dictionary:
+	if active_character_id != "felix":
+		return {"ok": false, "reason": "felix_only", "already_found": false}
+	var already: bool = has_story_flag("felix_a03_shipment_ref_found")
+	set_story_flag("felix_a03_shipment_ref_found")
+	var ref_code: String = str(FELIX_TASK_PROTOTYPE_CONFIG.get("ref_code", "EM-17"))
+	return {
+		"ok": true,
+		"already_found": already,
+		"ref_code": ref_code,
+		"reason": "",
+	}
+
+
+## Adendo §1 / §4.2 / J09-T09: Felix collects Equipment Manifest in Executive Office (A01) ONCE after A03 ref check.
+## Arms felix_pursuer_intro_pending; Pursuer ONLY spawns on exiting A01 -> A09 (never on collect, reload, or menu open).
+func collect_felix_equipment_manifest() -> Dictionary:
+	if active_character_id != "felix":
+		return {"ok": false, "reason": "felix_only", "intro_pending": false}
+	if has_story_flag("felix_manifest_collected"):
+		return {"ok": false, "reason": "already_collected", "intro_pending": is_felix_pursuer_intro_pending()}
+	if not has_story_flag("felix_a03_shipment_ref_found"):
+		return {"ok": false, "reason": "missing_a03_ref", "intro_pending": false}
+	var item_id: String = str(FELIX_TASK_PROTOTYPE_CONFIG.get("item_id", "equipment_manifest"))
+	if not grant_key_item(item_id, "felix"):
+		return {"ok": false, "reason": "grant_failed", "intro_pending": false}
+	collected_pickups["pickup_equipment_manifest"] = true
+	set_story_flag("felix_manifest_collected")
+	set_story_flag("felix_pursuer_intro_pending")
+	return {
+		"ok": true,
+		"reason": "",
+		"item_id": item_id,
+		"intro_pending": true,
+	}
+
+
+func _ensure_unique_pursuer_record(room_id: String, pos: Vector2) -> Dictionary:
+	if world_state.enemies.has(PURSUER_ENEMY_ID):
+		var existing: Dictionary = world_state.enemies[PURSUER_ENEMY_ID] as Dictionary
+		existing["room_id"] = room_id
+		existing["pos_x"] = pos.x
+		existing["pos_y"] = pos.y
+		existing["spawn_x"] = pos.x
+		existing["spawn_y"] = pos.y
+		world_state.enemies[PURSUER_ENEMY_ID] = existing
+		return existing
+	var rec: Dictionary = {
+		"id": PURSUER_ENEMY_ID,
+		"alive": true,
+		"is_boss": true,
+		"grade": "D-02",
+		"archetype_id": "mutante_alfa",
+		"display_name": "Deformado Perseguidor [PROTO B]",
+		"room_id": room_id,
+		"home_room_id": room_id,
+		"hp": 9999,
+		"max_hp": 9999,
+		"pos_x": pos.x,
+		"pos_y": pos.y,
+		"spawn_x": pos.x,
+		"spawn_y": pos.y,
+		"move_speed": 96.0,
+		"attack_damage": 999,
+		"detection_range": 620.0,
+		"exp_reward": 0,
+		"bp_reward": 0,
+		"sensory_profile": "acute",
+		"can_spit": false,
+		"evolution_eligible": false,
+		"eligible_elapsed_sec": 0.0,
+		"applied_event_ids": [],
+		"reward_granted": false,
+		"is_visual_placeholder": true,
+	}
+	world_state.enemies[PURSUER_ENEMY_ID] = rec
+	return rec
+
+
+## Adendo §1 / §4.2 / J09-T09 / J09-T10: Triggered ONCE when Felix exits A01 into A09 after collecting Equipment Manifest.
+## Captures volatile Prototype [B] checkpoint BEFORE activating chase; never re-triggers or duplicates Pursuer.
+func on_felix_exit_a01_to_a09(player_world_pos: Vector2 = Vector2(110.0, 224.0)) -> Dictionary:
+	if active_character_id != "felix":
+		return {"triggered": false, "reason": "felix_only"}
+	if not is_felix_pursuer_intro_pending():
+		return {"triggered": false, "reason": "not_pending"}
+	clear_story_flag("felix_pursuer_intro_pending")
+	set_story_flag("felix_pursuer_intro_triggered")
+	set_story_flag("felix_chase_active")
+	pursuer_delay_timer = 0.0
+	_ensure_unique_pursuer_record("a09_admin_hall", Vector2(260.0, 224.0))
+	if chase_session_checkpoints_enabled:
+		capture_chase_session_checkpoint("chase_start", player_world_pos)
+	return {
+		"triggered": true,
+		"reason": "",
+		"pursuer_id": PURSUER_ENEMY_ID,
+		"room_id": "a09_admin_hall",
+	}
+
+
+func advance_pursuer_to_room(room_id: String, pos: Vector2) -> Dictionary:
+	if not is_felix_chase_active():
+		return {}
+	return _ensure_unique_pursuer_record(room_id, pos)
+
+
+## J09-05 / §5 [A]: Environmental obstacles (cart, fire extinguisher, service door) DELAY the Pursuer — NEVER kill it.
+func trigger_chase_obstacle(obstacle_id: String, delay_sec: float = 3.5) -> Dictionary:
+	if active_character_id != "felix" or not is_felix_chase_active():
+		return {"ok": false, "reason": "chase_not_active", "delay_sec": 0.0}
+	if obstacle_id == "" or bool(triggered_hazards.get(obstacle_id, false)):
+		return {"ok": false, "reason": "already_triggered", "delay_sec": 0.0}
+	triggered_hazards[obstacle_id] = true
+	var eff_delay: float = maxf(1.0, delay_sec)
+	pursuer_delay_timer = maxf(pursuer_delay_timer, eff_delay)
+	# Pursuer remains strictly alive (obstacles only delay, never kill)
+	var rec: Dictionary = world_state.get_enemy(PURSUER_ENEMY_ID)
+	return {
+		"ok": true,
+		"reason": "",
+		"obstacle_id": obstacle_id,
+		"delay_sec": eff_delay,
+		"pursuer_alive": bool(rec.get("alive", true)),
+	}
+
+
+## J09-05 / Adendo §2 / CF09-08 / J09-T10 [A]: Capture of playable Felix ALWAYS triggers standard Game Over.
+## Does NOT revoke D-P2 for NPCs and NEVER writes any persistent save/autosave file.
+func trigger_felix_pursuer_capture(world_pos: Vector2 = Vector2.ZERO) -> Dictionary:
+	if active_character_id != "felix" or not is_felix_chase_active():
+		return {"triggered": false, "reason": "not_felix_chase"}
+	if is_game_over or is_victory:
+		return {"triggered": false, "reason": "already_ended"}
+	hp = 0
+	end_run("felix_captured", world_pos)
+	return {
+		"triggered": true,
+		"reason": "",
+		"is_game_over": is_game_over,
+		"last_end_reason": last_end_reason,
+		"checkpoint_available": chase_session_checkpoints_enabled and has_chase_session_checkpoint(),
+	}
+
+
+## J09-05 / §3.8: Ends Felix's chase cornered in B01, arms rescue objective for Lis (J09-06),
+## clears volatile session checkpoints, and hands control back to Elisabeth cleanly.
+func complete_felix_chase_trapped_in_b01(player_world_pos: Vector2 = Vector2(360.0, 220.0)) -> Dictionary:
+	if active_character_id != "felix" or not is_felix_chase_active():
+		return {"ok": false, "reason": "not_felix_chase"}
+	clear_story_flag("felix_chase_active")
+	set_story_flag("felix_trapped_b01")
+	set_story_flag("felix_rescue_active")
+	pursuer_delay_timer = 0.0
+	_ensure_unique_pursuer_record("b01_corridor", Vector2(455.0, 240.0))
+	clear_chase_session_checkpoints()
+	switch_protagonist("elisabeth", player_world_pos)
+	return {
+		"ok": true,
+		"reason": "",
+		"active_character_id": active_character_id,
+		"felix_trapped_b01": true,
+		"felix_rescue_active": true,
+	}
+
+
+## J09-05 / Adendo §2 / §5 [B]: Reversible in-memory session checkpoint prototype (NEVER writes disk saves).
+func capture_chase_session_checkpoint(label: String, player_world_pos: Vector2 = Vector2(-1, -1)) -> bool:
+	if not chase_session_checkpoints_enabled:
+		return false
+	var snap: Dictionary = _build_save_payload(player_world_pos, "manual")
+	_chase_session_checkpoints.append({
+		"label": label,
+		"snapshot": snap.duplicate(true),
+	})
+	return true
+
+
+func has_chase_session_checkpoint() -> bool:
+	return not _chase_session_checkpoints.is_empty()
+
+
+func get_latest_chase_checkpoint_label() -> String:
+	if _chase_session_checkpoints.is_empty():
+		return ""
+	var top: Dictionary = _chase_session_checkpoints[_chase_session_checkpoints.size() - 1]
+	return str(top.get("label", ""))
+
+
+func clear_chase_session_checkpoints() -> void:
+	_chase_session_checkpoints.clear()
+
+
+## J09-05 / Adendo §2 / J09-T10 [B]: Restores full consistent state from volatile RAM checkpoint
+## without creating/modifying persistent saves, without retaining failed-run items, and without duplicating entities.
+func restore_latest_chase_session_checkpoint() -> Dictionary:
+	if not chase_session_checkpoints_enabled:
+		return {"ok": false, "reason": "disabled"}
+	if _chase_session_checkpoints.is_empty():
+		return {"ok": false, "reason": "no_checkpoint"}
+	var top: Dictionary = _chase_session_checkpoints[_chase_session_checkpoints.size() - 1]
+	var snap: Dictionary = (top.get("snapshot", {}) as Dictionary).duplicate(true)
+	var lbl: String = str(top.get("label", ""))
+	if snap.is_empty():
+		return {"ok": false, "reason": "empty_snapshot"}
+	_preserve_chase_checkpoints_on_reset = true
+	_apply_loaded_save_data(snap)
+	_preserve_chase_checkpoints_on_reset = false
+	is_game_over = false
+	last_end_reason = ""
+	pursuer_delay_timer = 0.0
+	EventBus.player_stats_changed.emit()
+	return {
+		"ok": true,
+		"reason": "",
+		"label": lbl,
+		"room_id": current_room_id,
+		"active_character_id": active_character_id,
+		"hp": hp,
+	}
+
+
 func get_ammo_for_type(ammo_type: String) -> int:
 	return int(ammo_by_type.get(ammo_type, 0))
 
@@ -1700,6 +2013,8 @@ func can_fire_realtime() -> bool:
 
 
 func can_use_tech_module(cost: float) -> bool:
+	if not has_cryo_belt_equipped():
+		return false
 	if battery_overheat_timer > 0.0:
 		EventBus.toast_message.emit("SUPERAQUECIMENTO! Aguarde %.1fs para resfriar o cinto." % battery_overheat_timer, Color(1.0, 0.38, 0.22))
 		return false
@@ -2315,6 +2630,8 @@ func tick_realtime(delta: float, is_player_moving_fast: bool = false) -> void:
 	# Complementary world clock (Ed #4 & C4-P07): freezes in menus, dialogues, cutscenes, and Safe Rooms
 	if not in_safe_room:
 		world_state.tick_eligible_clock(delta, current_room_id)
+	if pursuer_delay_timer > 0.0:
+		pursuer_delay_timer = maxf(0.0, pursuer_delay_timer - delta)
 
 	var changed: bool = false
 	var immediate_sync: bool = false
@@ -2494,7 +2811,10 @@ func apply_damage(amount: int, world_pos: Vector2) -> void:
 		EventBus.floating_text_requested.emit("AUTO-MEDKIT!", world_pos + Vector2(0, -64), Color(0.3, 1.0, 0.6))
 
 	if hp <= 0:
-		end_run("hp", world_pos)
+		if active_character_id == "felix" and is_felix_chase_active():
+			end_run("felix_captured", world_pos)
+		else:
+			end_run("hp", world_pos)
 		return
 	EventBus.player_stats_changed.emit()
 	EventBus.player_hit_flinch.emit()
@@ -2580,6 +2900,8 @@ func get_perspective_distance(a: Vector2, b: Vector2, y_scale: float = 0.8) -> f
 func can_manual_save_now(tree: SceneTree = null, player_pos: Vector2 = Vector2.ZERO, collision_img: Image = null) -> Dictionary:
 	if is_game_over or is_victory or hp <= 0:
 		return {"allowed": false, "reason": "dead"}
+	if is_felix_chase_active():
+		return {"allowed": false, "reason": "chase_active"}
 	if not in_safe_room and active_save_terminal_id == "":
 		return {"allowed": false, "reason": "no_terminal"}
 	if in_safe_room:
@@ -2726,7 +3048,7 @@ func save_game_at_terminal(terminal_id: String, player_world_pos: Vector2 = Vect
 ## REV 1.1 (A05 / A05b): Independent Autosave slot, strictly triggered ONLY on settled entry
 ## into an unlocked Safe Room. Never overwrites manual save and never fires twice in the same stay.
 func autosave_safe_room(safe_room_id: String, player_world_pos: Vector2) -> bool:
-	if safe_room_id == "" or not in_safe_room or is_game_over or is_victory or hp <= 0:
+	if safe_room_id == "" or not in_safe_room or is_game_over or is_victory or hp <= 0 or is_felix_chase_active():
 		return false
 	if _autosaved_safe_room_id == safe_room_id:
 		return false

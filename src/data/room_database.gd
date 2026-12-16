@@ -525,5 +525,37 @@ static func get_dialogue(dialogue_id: String) -> Array[Dictionary]:
 					"show_bust": false,
 				},
 			]
+		"felix_a03_shipment_ref":
+			return [
+				{
+					"speaker": "Felix",
+					"text": "Referência EM-17 registrada no financeiro... A guia correspondente deve estar na sala da diretoria (A01).",
+					"show_bust": false,
+				},
+			]
+		"felix_a01_manifest_collected":
+			return [
+				{
+					"speaker": "Felix",
+					"text": "Equipment Manifest (ref. EM-17) conferido. Preciso sair daqui antes que o corredor feche.",
+					"show_bust": false,
+				},
+			]
+		"felix_pursuer_intro":
+			return [
+				{
+					"speaker": "Felix",
+					"text": "Droga — algo bloqueou o corredor! Não tenho como enfrentar isso, preciso descer pela escada de serviço!",
+					"show_bust": false,
+				},
+			]
+		"felix_trapped_b01":
+			return [
+				{
+					"speaker": "Felix",
+					"text": "Sem saída no subsolo... Se alguém olhar as câmeras da Central de Segurança (T08), vai ver que fiquei preso aqui.",
+					"show_bust": false,
+				},
+			]
 		_:
 			return []

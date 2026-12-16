@@ -122,6 +122,7 @@ func load_room(room_id: String, spawn_name: String = "padrao", custom_world_pos:
 		return
 	# Bloco 2 & 3: snapshot live enemies & NPCs of the room we are leaving BEFORE freeing nodes,
 	# then evaluate off-screen biological evolutions & D-00 progressions (never inside active room).
+	var prev_room_id: String = _loaded_room_id
 	if not skip_snapshot and _loaded_room_id != "":
 		GameState.world_state.snapshot_live_enemies_in_tree(get_tree(), _loaded_room_id)
 		GameState.world_state.snapshot_live_npcs_in_tree(get_tree(), _loaded_room_id)
@@ -204,8 +205,10 @@ func load_room(room_id: String, spawn_name: String = "padrao", custom_world_pos:
 		skylight_dust.queue_free()
 	skylight_dust = null
 	for node in get_tree().get_nodes_in_group("enemies"):
+		node.remove_from_group("enemies")
 		node.queue_free()
 	for npc_node in get_tree().get_nodes_in_group("npcs"):
+		npc_node.remove_from_group("npcs")
 		npc_node.queue_free()
 
 	tracer_lines.clear()
@@ -260,8 +263,24 @@ func load_room(room_id: String, spawn_name: String = "padrao", custom_world_pos:
 		if bool(ag_res.get("triggered", false)):
 			p13_event_dialogue = str(ag_res.get("dialogue_id", ""))
 
+	var felix_event_dialogue: String = ""
+	if GameState.active_character_id == "felix":
+		if prev_room_id == "a01_executive" and room_id == "a09_admin_hall" and GameState.is_felix_pursuer_intro_pending():
+			var p_res: Dictionary = GameState.on_felix_exit_a01_to_a09(spawn_pos)
+			if bool(p_res.get("triggered", false)):
+				felix_event_dialogue = "felix_pursuer_intro"
+		elif room_id == "t08_security" and GameState.is_felix_chase_active():
+			if GameState.chase_session_checkpoints_enabled and GameState.get_latest_chase_checkpoint_label() != "chase_1st_floor":
+				GameState.capture_chase_session_checkpoint("chase_1st_floor", spawn_pos)
+		elif room_id == "b01_corridor" and GameState.is_felix_chase_active():
+			var b01_res: Dictionary = GameState.complete_felix_chase_trapped_in_b01(spawn_pos)
+			if bool(b01_res.get("ok", false)):
+				player.apply_active_character()
+				felix_event_dialogue = "felix_trapped_b01"
+
 	_configure_camera()
 	_spawn_room_enemies(room_id)
+	_spawn_pursuer_if_chasing(room_id)
 	_spawn_room_npcs(room_id)
 	_spawn_room_hazards(room_id)
 
@@ -284,11 +303,55 @@ func load_room(room_id: String, spawn_name: String = "padrao", custom_world_pos:
 	if p13_event_dialogue != "" and not GameState.seen_dialogues.has(p13_event_dialogue):
 		GameState.seen_dialogues[p13_event_dialogue] = true
 		call_deferred("_trigger_dialogue_by_id", p13_event_dialogue)
+	elif felix_event_dialogue != "" and not GameState.seen_dialogues.has(felix_event_dialogue):
+		GameState.seen_dialogues[felix_event_dialogue] = true
+		call_deferred("_trigger_dialogue_by_id", felix_event_dialogue)
 	else:
 		var intro_id: String = str(current_room.get("intro_dialogue", ""))
 		if intro_id != "" and not GameState.seen_dialogues.has(intro_id):
 			GameState.seen_dialogues[intro_id] = true
 			call_deferred("_trigger_dialogue_by_id", intro_id)
+
+
+func _spawn_pursuer_if_chasing(room_id: String) -> void:
+	if GameState.active_character_id != "felix" or not GameState.is_felix_chase_active():
+		return
+	var chase_rooms: Array[String] = ["a09_admin_hall", "a04_communications", "t08_security"]
+	if not chase_rooms.has(room_id):
+		return
+	# Guarantee strictly at most ONE Pursuer node in the active room (never duplicated on re-entry/reload)
+	for node in get_tree().get_nodes_in_group("enemies"):
+		var en: EnemyBase = node as EnemyBase
+		if en != null and is_instance_valid(en) and not en.is_queued_for_deletion() and en.enemy_key == GameState.PURSUER_ENEMY_ID:
+			return
+	var ppos: Vector2 = Vector2(room_size.x * 0.5, room_size.y * 0.5)
+	match room_id:
+		"a09_admin_hall":
+			ppos = Vector2(260.0, 224.0)
+		"a04_communications":
+			ppos = Vector2(260.0, 125.0)
+		"t08_security":
+			ppos = Vector2(180.0, 120.0)
+	var rec: Dictionary = GameState.advance_pursuer_to_room(room_id, ppos)
+	if rec.is_empty():
+		return
+	_spawn_enemy_from_record(rec)
+	if GameState.pursuer_delay_timer > 0.0:
+		for node in get_tree().get_nodes_in_group("enemies"):
+			var en2: EnemyBase = node as EnemyBase
+			if en2 != null and is_instance_valid(en2) and en2.enemy_key == GameState.PURSUER_ENEMY_ID:
+				en2.apply_stun_knockdown(GameState.pursuer_delay_timer, Vector2.ZERO, "ATRASADO!")
+
+
+## J09-05 [B]: Restores the latest volatile RAM chase checkpoint and reloads room cleanly without touching disk saves.
+func restore_chase_checkpoint_in_level() -> Dictionary:
+	var res: Dictionary = GameState.restore_latest_chase_session_checkpoint()
+	if not bool(res.get("ok", false)):
+		return res
+	if player != null and is_instance_valid(player):
+		player.apply_active_character()
+	load_room(GameState.current_room_id, "padrao", GameState.saved_player_pos, true)
+	return res
 
 
 func _configure_camera() -> void:
@@ -914,6 +977,11 @@ func _update_nearby_interactable() -> void:
 		# Adendo §1: Hidden key items (e.g. Equipment Manifest for Elisabeth) emit zero prompt or highlight.
 		if pkind == "key_item" and not GameState.is_item_visible_to_character(str(pd.get("key_item_id", ""))):
 			continue
+		if pkind == "felix_shipment_ref" and GameState.active_character_id != "felix":
+			continue
+		if pkind == "chase_obstacle":
+			if not GameState.is_felix_chase_active() or bool(GameState.triggered_hazards.get(str(pd.get("id", "")), false)):
+				continue
 		var pos: Vector2 = _arr_to_vec2(pd.get("interact_from", pd.get("pos", [0, 0])) as Array)
 		var radius: float = float(pd.get("raio", 36.0))
 		var d: float = player.global_position.distance_to(pos)
@@ -1089,12 +1157,49 @@ func trigger_interact() -> void:
 			var ki_id: String = str(data.get("key_item_id", ""))
 			if ki_id == "" or not GameState.is_item_visible_to_character(ki_id):
 				return
-			if GameState.grant_key_item(ki_id):
+			if ki_id == "equipment_manifest":
+				var mres: Dictionary = GameState.collect_felix_equipment_manifest()
+				if bool(mres.get("ok", false)):
+					active_pickups.erase(data)
+					AudioManager.play_sfx("level_up", -3.0, 0.0)
+					player.play_action_anim("collect", 1.65)
+					EventBus.toast_message.emit("Equipment Manifest recolhido (A01).", Color(1.0, 0.88, 0.3))
+					if not GameState.seen_dialogues.has("felix_a01_manifest_collected"):
+						GameState.seen_dialogues["felix_a01_manifest_collected"] = true
+						_trigger_dialogue_by_id("felix_a01_manifest_collected")
+				else:
+					var mr: String = str(mres.get("reason", ""))
+					if mr == "missing_a03_ref":
+						EventBus.toast_message.emit("Conferir primeiro a referência de remessa no Financeiro (A03).", Color(0.85, 0.9, 1.0))
+					return
+			elif GameState.grant_key_item(ki_id):
 				GameState.collected_pickups[pid] = true
 				active_pickups.erase(data)
 				AudioManager.play_sfx("level_up", -3.0, 0.0)
 				player.play_action_anim("collect", 1.65)
 				EventBus.toast_message.emit("Item-chave obtido: %s" % str(data.get("label", ki_id)), Color(1.0, 0.88, 0.3))
+		elif kind == "felix_shipment_ref":
+			var rres: Dictionary = GameState.inspect_felix_a03_shipment_reference()
+			if bool(rres.get("ok", false)):
+				AudioManager.play_sfx("atb_ready", -3.5, 0.02)
+				EventBus.toast_message.emit("Referência de remessa %s anotada (Financeiro A03)." % str(rres.get("ref_code", "EM-17")), Color(1.0, 0.88, 0.32))
+				if not GameState.seen_dialogues.has("felix_a03_shipment_ref"):
+					GameState.seen_dialogues["felix_a03_shipment_ref"] = true
+					_trigger_dialogue_by_id("felix_a03_shipment_ref")
+			return
+		elif kind == "chase_obstacle":
+			var dsec: float = float(data.get("delay_sec", 3.5))
+			var ores: Dictionary = GameState.trigger_chase_obstacle(pid, dsec)
+			if bool(ores.get("ok", false)):
+				AudioManager.play_sfx("tactical_open", -2.0, 0.08)
+				EventBus.screen_shake_requested.emit(4.5, 0.16)
+				for node in get_tree().get_nodes_in_group("enemies"):
+					var en: EnemyBase = node as EnemyBase
+					if en != null and is_instance_valid(en) and en.enemy_key == GameState.PURSUER_ENEMY_ID:
+						en.apply_stun_knockdown(dsec, Vector2.ZERO, "ATRASADO!")
+				EventBus.floating_text_requested.emit("PERSEGUIDOR ATRASADO (%.1fs)!" % dsec, player.global_position + Vector2(0, -56), Color(1.0, 0.78, 0.25))
+				EventBus.toast_message.emit("Obstáculo acionado! O Perseguidor foi atrasado por %.1fs." % dsec, Color(1.0, 0.82, 0.3))
+			return
 		elif kind == "generator_console":
 			if GameState.is_power_extended():
 				EventBus.toast_message.emit("Energia ampliada já está ativa (A04, T08 e TVs energizados).", Color(0.45, 0.92, 1.0))
@@ -1672,6 +1777,9 @@ func get_nearest_enemy_in_range(require_los: bool = true) -> EnemyBase:
 func execute_quick_tactical_fire() -> void:
 	if GameState.is_dialogue_open or GameState.is_menu_open or GameState.is_game_over or GameState.is_victory or GameState.dialogue_close_grace_timer > 0.0:
 		return
+	if not GameState.can_use_firearms():
+		EventBus.toast_message.emit("Felix não porta armas de fogo neste segmento.", Color(0.82, 0.88, 0.96))
+		return
 	_update_locked_target()
 	var target: EnemyBase = locked_target if (locked_target != null and is_instance_valid(locked_target) and locked_target.hp > 0) else get_nearest_enemy_in_range(true)
 	if target == null:
@@ -1687,6 +1795,8 @@ func execute_quick_tactical_fire() -> void:
 
 func execute_attachment_action() -> void:
 	if GameState.is_world_paused() or player.auto_walk_active:
+		return
+	if not GameState.can_use_firearms():
 		return
 	if GameState.attachment_cooldown > 0.01:
 		EventBus.toast_message.emit("Acessório recarregando (%.1fs)..." % GameState.attachment_cooldown, Color(1.0, 0.72, 0.3))
@@ -2325,6 +2435,8 @@ func _execute_single_queued_bullet(shot: Dictionary) -> void:
 
 
 func cast_cryo_self() -> void:
+	if not GameState.has_cryo_belt_equipped():
+		return
 	var bat_cost: float = GameState.get_balance("cryo_belt", "cryo_self_battery_cost", 35.0)
 	var heat_cost: float = GameState.get_balance("cryo_belt", "cryo_self_heat_cost", 52.0)
 	var pause_sec: float = GameState.get_balance("cryo_belt", "cryo_self_pause_sec", 22.0)
@@ -2350,6 +2462,8 @@ func cast_cryo_self() -> void:
 
 
 func cast_cryo_shock() -> void:
+	if not GameState.has_cryo_belt_equipped():
+		return
 	# Offensive Dual-Use Cryo Pulse: drops enemy temperature -> CRIO-SHOCK + Slow + opens Choque Térmico combo!
 	var bat_cost: float = GameState.get_balance("cryo_belt", "cryo_shock_battery_cost", 30.0)
 	var heat_cost: float = GameState.get_balance("cryo_belt", "cryo_shock_heat_cost", 54.0)
@@ -2552,6 +2666,11 @@ func draw_fx_layer() -> void:
 			continue
 		if kind == "key_item" and not GameState.is_item_visible_to_character(str(pd.get("key_item_id", ""))):
 			continue
+		if kind == "felix_shipment_ref" and GameState.active_character_id != "felix":
+			continue
+		if kind == "chase_obstacle":
+			if not GameState.is_felix_chase_active() or bool(GameState.triggered_hazards.get(str(pd.get("id", "")), false)):
+				continue
 		var pos: Vector2 = _arr_to_vec2(pd.get("pos", [0, 0]) as Array)
 		var col_raw: Variant = pd.get("color", Color(0.4, 1.0, 0.7))
 		var col: Color = Color(0.4, 1.0, 0.7)

@@ -85,6 +85,7 @@ func _initialize() -> void:
 	await _test_r43_j09_02_greybox_power_t08_a04_t14_and_arsenal(gs, lvl)
 	await _test_r44_j09_03_laura_emilly_agatha_a01_a03_el01_and_s01_s02(gs, lvl)
 	await _test_r45_j09_04_celestial_order_s02_purge_and_lis_micro_lines(gs, lvl)
+	await _test_r46_j09_05_felix_segment2_manifest_pursuer_and_gameover(gs, eb, lvl)
 	await _test_bc009_r23_multitouch_focus_and_canceled(gs, lvl)
 	await _test_bc006_r22_end_run_idempotent(gs, eb, lvl)
 
@@ -2780,6 +2781,187 @@ func _test_r45_j09_04_celestial_order_s02_purge_and_lis_micro_lines(gs: Node, lv
 		and gs.has_safe_room_service("s02_sensory", "purge") and gs.has_story_flag("anthony_purge_postponed_post_annex")
 		and not bool(gs.try_trigger_lis_micro_line("power_restored", false).get("triggered", true)),
 		"R-45/Save v4: reload restores Celestial Order solved, S02 Purge local service, Anthony postponement & one-shot micro-lines")
+
+	_cleanup_test_saves(gs)
+	lvl.load_room("gala_hall", "padrao", Vector2(-1, -1), true)
+	await process_frame
+
+
+func _test_r46_j09_05_felix_segment2_manifest_pursuer_and_gameover(gs: Node, eb: Node, lvl: Node) -> void:
+	# J09-05: Felix 2nd segment, Equipment Manifest [B] (Adendo §1), Pursuer chase, obstacles [A],
+	# Capture = standard Game Over [A] separated from Prototype [B] volatile session rollback (Adendo §2).
+	_cleanup_test_saves(gs)
+	gs.reset_run(true)
+	gs.is_dialogue_open = false
+	gs.is_menu_open = false
+	var hud: Node = lvl.get_node("HUD")
+	var dlg_box: Node = lvl.get_node_or_null("DialogueBox")
+	var close_dlg: Callable = func() -> void:
+		gs.is_dialogue_open = false
+		if dlg_box != null and dlg_box.has_method("_close"):
+			dlg_box.call("_close")
+
+	# Prepare world preconditions after J09-03/J09-04: A01 & A03 physically open, Celestial Order solved, EL01 inaugural done
+	gs.set_story_flag("generator_boss_defeated")
+	gs.activate_power_extended()
+	gs.grant_credential("administrative_access_card", "elisabeth")
+	gs.complete_agatha_a03_escort_unlock()
+	gs.submit_celestial_order_sequence(["mercury", "venus", "mars", "saturn"])
+	gs.set_story_flag("el01_inaugural_trip_completed")
+
+	# Persist a pre-chase manual save to prove chase & abandonment NEVER create/modify disk saves (J09-T10)
+	gs.save_game(Vector2(210.0, 188.0))
+	var pre_save_raw: String = FileAccess.get_file_as_string(TEST_SAVE_PATH)
+
+	# --- 1. Elisabeth sees ZERO prompt for Felix's A03 shipment ref & A01 manifest (Adendo §1) ---
+	lvl.load_room("a03_finance", "padrao", Vector2(380.0, 210.0), true)
+	await process_frame
+	lvl._update_nearby_interactable()
+	var lis_a03_ref_hidden: bool = lvl.nearby_interactable.is_empty()
+	var lis_a03_ref_blocked: bool = not bool(gs.inspect_felix_a03_shipment_reference().get("ok", true))
+	var lis_manifest_blocked: bool = not bool(gs.collect_felix_equipment_manifest().get("ok", true))
+
+	# --- 2. Start Felix Segment 2: no firearms, no Cryo Belt HUD, zero secret leak, A03 -> A01 order (J09-T09) ---
+	var start_res: Dictionary = gs.start_felix_segment_2("a01_executive", Vector2(425.0, 205.0))
+	lvl.player.apply_active_character()
+	lvl.load_room("a01_executive", "padrao", Vector2(425.0, 205.0), true)
+	await process_frame
+	hud._refresh_hud()
+	var felix_no_cryo: bool = not gs.has_cryo_belt_equipped() and not gs.can_use_tech_module(10.0) and not hud.pe_bar.visible and not hud.btn_tactical.visible
+	var felix_no_guns: bool = not gs.can_use_firearms() and not hud.btn_reload.visible and not hud.btn_rt_fire.visible
+	var prev_eq_idx: int = gs.equipped_weapon_index
+	gs.cycle_weapon()
+	var cycle_refused: bool = gs.equipped_weapon_index == prev_eq_idx
+	var hud_txt_all: String = (str(hud.level_label.text) + " " + str(hud.weapon_label.text) + " " + str(hud.ammo_label.text) + " " + str(hud.status_badge.text)).to_lower()
+	var no_secret_leak: bool = (not hud_txt_all.contains("aurelia") and not hud_txt_all.contains("partner")
+		and not hud_txt_all.contains("executivo") and not hud_txt_all.contains("imune")
+		and not hud_txt_all.contains("service record") and not hud_txt_all.contains("microcâmera")
+		and not gs.has_credential("service_access_card", "felix"))
+
+	# Attempt A01 manifest BEFORE A03 shipment ref -> refused, Pursuer NOT armed
+	var pre_ref_collect: Dictionary = gs.collect_felix_equipment_manifest()
+	var pre_ref_denied: bool = not bool(pre_ref_collect.get("ok", true)) and str(pre_ref_collect.get("reason", "")) == "missing_a03_ref" and not gs.is_felix_pursuer_intro_pending()
+
+	# Inspect A03 shipment reference as Felix -> succeeds
+	lvl.load_room("a03_finance", "padrao", Vector2(380.0, 210.0), true)
+	await process_frame
+	lvl._update_nearby_interactable()
+	var felix_sees_a03_ref: bool = str(lvl.nearby_interactable.get("data", {}).get("id", "")) == "a03_shipment_ref"
+	var ref_res: Dictionary = gs.inspect_felix_a03_shipment_reference()
+	var ref_ok: bool = bool(ref_res.get("ok", false)) and str(ref_res.get("ref_code", "")) == "EM-17"
+
+	# Collect Equipment Manifest in A01 ONCE -> arms intro_pending, NOT spawned on collect/reload/menu open
+	lvl.load_room("a01_executive", "padrao", Vector2(425.0, 205.0), true)
+	await process_frame
+	var col1: Dictionary = gs.collect_felix_equipment_manifest()
+	var col2: Dictionary = gs.collect_felix_equipment_manifest()
+	gs.set_menu_open(true)
+	gs.set_menu_open(false)
+	lvl.load_room("a01_executive", "padrao", Vector2(425.0, 205.0), true)
+	await process_frame
+	var manifest_isolated_once: bool = (bool(col1.get("ok", false)) and not bool(col2.get("ok", true))
+		and gs.has_key_item("equipment_manifest", "felix") and not gs.has_key_item("equipment_manifest", "elisabeth")
+		and gs.is_felix_pursuer_intro_pending() and not gs.is_felix_chase_active()
+		and get_nodes_in_group("enemies").is_empty())
+	_check(lis_a03_ref_hidden and lis_a03_ref_blocked and lis_manifest_blocked and bool(start_res.get("ok", false))
+		and felix_no_cryo and felix_no_guns and cycle_refused and no_secret_leak
+		and pre_ref_denied and felix_sees_a03_ref and ref_ok and manifest_isolated_once,
+		"R-46/J09-T09/Adendo§1: Felix has no firearms/Cryo HUD, zero secret leak, A03 ref -> A01 Equipment Manifest collects once & arms trigger without early spawn")
+
+	# --- 3. Exit A01 -> A09 triggers single Pursuer ONCE; re-entry doesn't duplicate; obstacles delay & never kill ---
+	lvl.load_room("a09_admin_hall", "vindo_de_a01", Vector2(110.0, 224.0), false)
+	await process_frame
+	close_dlg.call()
+	var pursuer_count_1: int = 0
+	for n in get_nodes_in_group("enemies"):
+		if str(n.get("enemy_key")) == gs.PURSUER_ENEMY_ID:
+			pursuer_count_1 += 1
+	# Re-enter A09 & toggle inventory -> MUST NOT re-trigger intro or duplicate Pursuer
+	gs.set_menu_open(true)
+	gs.set_menu_open(false)
+	lvl.load_room("a09_admin_hall", "vindo_de_a01", Vector2(110.0, 224.0), false)
+	await process_frame
+	var pursuer_count_2: int = 0
+	for n in get_nodes_in_group("enemies"):
+		if str(n.get("enemy_key")) == gs.PURSUER_ENEMY_ID:
+			pursuer_count_2 += 1
+	var obs1: Dictionary = gs.trigger_chase_obstacle("obs_a09_cart", 3.5)
+	var obs2: Dictionary = gs.trigger_chase_obstacle("obs_a09_cart", 3.5)
+	var pursuer_alive_post_obs: bool = bool(gs.world_state.get_enemy(gs.PURSUER_ENEMY_ID).get("alive", false)) and gs.pursuer_delay_timer >= 3.0
+	_check(gs.is_felix_chase_active() and not gs.is_felix_pursuer_intro_pending()
+		and pursuer_count_1 == 1 and pursuer_count_2 == 1
+		and bool(obs1.get("ok", false)) and not bool(obs2.get("ok", true)) and pursuer_alive_post_obs,
+		"R-46/J09-T09/A01->A09: crossing A01->A09 triggers single Pursuer once without duplication on re-entry; obstacles delay without killing")
+
+	# --- 4. J09-T10 [A] (Adendo §2): Capture of playable Felix = standard Game Over even with [B] checkpoints OFF; zero persistent save ---
+	var manual_blocked_chase: bool = not bool(gs.can_manual_save_now(self, Vector2(110.0, 224.0), null).get("allowed", true))
+	var prev_in_sr: bool = gs.in_safe_room
+	gs.in_safe_room = true
+	var auto_blocked_chase: bool = not gs.autosave_safe_room("s01_sensory", Vector2(110.0, 224.0))
+	gs.in_safe_room = prev_in_sr
+	var go_hits: Array[int] = [0]
+	var go_cb: Callable = func() -> void: go_hits[0] += 1
+	eb.game_over_triggered.connect(go_cb)
+	gs.chase_session_checkpoints_enabled = false
+	var cap_a: Dictionary = gs.trigger_felix_pursuer_capture(Vector2(110.0, 224.0))
+	var go_a_ok: bool = (bool(cap_a.get("triggered", false)) and go_hits[0] == 1
+		and gs.is_game_over and gs.last_end_reason == "felix_captured"
+		and hud.end_overlay.visible and not hud.btn_retry_checkpoint.visible)
+	var no_autosave_written: bool = not FileAccess.file_exists(TEST_AUTOSAVE_PATH)
+	var pre_save_untouched: bool = FileAccess.get_file_as_string(TEST_SAVE_PATH) == pre_save_raw
+	_check(manual_blocked_chase and auto_blocked_chase and go_a_ok and no_autosave_written and pre_save_untouched,
+		"R-46/J09-T10[A]/Adendo§2: playable Felix capture triggers standard Game Over with [B] disabled & writes zero persistent saves/autosaves")
+
+	# --- 5. J09-T10 [B] (Adendo §2): Isolated Prototype [B] session checkpoint rollback restores consistent snapshot without duplication ---
+	gs.chase_session_checkpoints_enabled = true
+	# Simulate failed-attempt pickup/hazard before rollback
+	gs.collected_pickups["temp_failed_attempt_item"] = true
+	gs.is_game_over = false
+	gs.last_end_reason = ""
+	gs.hp = gs.max_hp
+	var cap_b: Dictionary = gs.trigger_felix_pursuer_capture(Vector2(110.0, 224.0))
+	var retry_btn_shown: bool = bool(cap_b.get("triggered", false)) and hud.btn_retry_checkpoint.visible
+	var roll_res: Dictionary = lvl.restore_chase_checkpoint_in_level()
+	await process_frame
+	hud.end_overlay.visible = false
+	var pursuer_count_post_roll: int = 0
+	for n in get_nodes_in_group("enemies"):
+		if str(n.get("enemy_key")) == gs.PURSUER_ENEMY_ID:
+			pursuer_count_post_roll += 1
+	var roll_clean: bool = (bool(roll_res.get("ok", false)) and not gs.is_game_over and gs.active_character_id == "felix"
+		and gs.is_felix_chase_active() and not gs.triggered_hazards.has("obs_a09_cart")
+		and not gs.collected_pickups.has("temp_failed_attempt_item")
+		and gs.has_key_item("equipment_manifest", "felix") and pursuer_count_post_roll == 1
+		and not FileAccess.file_exists(TEST_AUTOSAVE_PATH) and FileAccess.get_file_as_string(TEST_SAVE_PATH) == pre_save_raw)
+	eb.game_over_triggered.disconnect(go_cb)
+	_check(retry_btn_shown and roll_clean,
+		"R-46/J09-T10[B]/Adendo§2: Prototype [B] session checkpoint restores clean snapshot (obstacles/temp items reverted, single Pursuer, zero disk writes)")
+
+	# --- 6. Escape route A09 -> A04 -> T08 (mid-checkpoint) -> B01 (trapped, handback to Elisabeth) & Save v4 round-trip ---
+	lvl.load_room("a04_communications", "vindo_de_a09", Vector2(260.0, 120.0), false)
+	await process_frame
+	lvl.load_room("t08_security", "vindo_de_a04", Vector2(180.0, 110.0), false)
+	await process_frame
+	var mid_cp_ok: bool = gs.get_latest_chase_checkpoint_label() == "chase_1st_floor"
+	lvl.load_room("b01_corridor", "vindo_de_e01", Vector2(360.0, 120.0), false)
+	await process_frame
+	close_dlg.call()
+	hud._refresh_hud()
+	var b01_handback_ok: bool = (gs.is_felix_trapped_in_b01() and gs.has_story_flag("felix_rescue_active")
+		and not gs.is_felix_chase_active() and not gs.has_chase_session_checkpoint()
+		and gs.active_character_id == "elisabeth" and gs.has_cryo_belt_equipped() and hud.pe_bar.visible
+		and gs.has_key_item("equipment_manifest", "felix") and not gs.has_key_item("equipment_manifest", "elisabeth")
+		and str(gs.world_state.get_enemy(gs.PURSUER_ENEMY_ID).get("room_id", "")) == "b01_corridor")
+
+	_cleanup_test_saves(gs)
+	var save_post_ok: bool = gs.save_game(Vector2(360.0, 120.0))
+	gs.reset_run(true)
+	var load_post_ok: bool = (gs.load_game(true) and gs.active_character_id == "elisabeth"
+		and gs.is_felix_trapped_in_b01() and gs.has_story_flag("felix_rescue_active")
+		and gs.has_key_item("equipment_manifest", "felix") and not gs.has_key_item("equipment_manifest", "elisabeth")
+		and bool(gs.world_state.get_enemy(gs.PURSUER_ENEMY_ID).get("alive", false)))
+	_check(mid_cp_ok and b01_handback_ok and save_post_ok and load_post_ok,
+		"R-46/J09-05/B01: escape reaches B01, arms rescue_active, hands back to Elisabeth with Cryo HUD restored & survives Save v4 round-trip")
 
 	_cleanup_test_saves(gs)
 	lvl.load_room("gala_hall", "padrao", Vector2(-1, -1), true)

@@ -73,6 +73,21 @@
     0.9,
     1.0
    ]
+  },
+  {
+   "id": "a03_shipment_ref",
+   "pos": [
+    380.0,
+    210.0
+   ],
+   "raio": 42.0,
+   "kind": "felix_shipment_ref",
+   "label": "Conferir Guia de Remessa (A03)",
+   "color": [
+    1.0,
+    0.84,
+    0.32
+   ]
   }
  ]
 }

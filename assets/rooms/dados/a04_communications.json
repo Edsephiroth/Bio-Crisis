@@ -134,6 +134,22 @@
     0.9,
     1.0
    ]
+  },
+  {
+   "id": "obs_a04_extinguisher",
+   "pos": [
+    280.0,
+    255.0
+   ],
+   "raio": 46.0,
+   "kind": "chase_obstacle",
+   "delay_sec": 4.0,
+   "label": "Acionar Extintor de Incêndio (Atrasar Perseguidor)",
+   "color": [
+    1.0,
+    0.42,
+    0.25
+   ]
   }
  ]
 }
