@@ -1,0 +1,78 @@
+{
+ "id": "a03_finance",
+ "plan_code": "A03",
+ "greybox": true,
+ "ma_mode": "contemplative",
+ "allow_auto_spawn": false,
+ "tamanho_logico": [
+  540,
+  400
+ ],
+ "y_scale_movimento": 0.8,
+ "raio_corpo_teste": 8,
+ "retangulos_andaveis": [
+  [
+   48,
+   64,
+   492,
+   344
+  ]
+ ],
+ "props_greybox": [
+  {
+   "rect": [
+    120,
+    100,
+    420,
+    160
+   ],
+   "label": "ARQUIVOS FINANCEIROS (A03)",
+   "color": [
+    0.26,
+    0.36,
+    0.42
+   ]
+  }
+ ],
+ "spawns": {
+  "padrao": [
+   270.0,
+   305.0
+  ]
+ },
+ "inimigos": [],
+ "portas": [
+  {
+   "id": "a03_to_a09",
+   "rect": [
+    230.0,
+    316.0,
+    310.0,
+    344.0
+   ],
+   "dir": "down",
+   "portal_id": "a03_entry",
+   "label": "Voltar a A09 (Circulação Administrativa)",
+   "target_room": "a09_admin_hall",
+   "target_spawn": "vindo_de_a03"
+  }
+ ],
+ "itens": [
+  {
+   "id": "a03_finance_records",
+   "pos": [
+    270.0,
+    195.0
+   ],
+   "raio": 44.0,
+   "kind": "dialogue",
+   "dialogue_id": "doc_a03_finance",
+   "label": "Ler Registros Financeiros (Opcional — A03)",
+   "color": [
+    0.45,
+    0.9,
+    1.0
+   ]
+  }
+ ]
+}

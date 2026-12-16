@@ -1,0 +1,120 @@
+{
+ "id": "s01_sensory",
+ "plan_code": "S01",
+ "greybox": true,
+ "ma_mode": "contemplative",
+ "allow_auto_spawn": false,
+ "safe_room_id": "s01_sensory",
+ "zona_segura": [
+  64,
+  80,
+  496,
+  336
+ ],
+ "tamanho_logico": [
+  560,
+  400
+ ],
+ "y_scale_movimento": 0.8,
+ "raio_corpo_teste": 8,
+ "retangulos_andaveis": [
+  [
+   48,
+   64,
+   512,
+   344
+  ]
+ ],
+ "props_greybox": [
+  {
+   "rect": [
+    84,
+    88,
+    224,
+    134
+   ],
+   "label": "SAFE ROOM S01 (ABRIGO 1ST FLOOR)",
+   "color": [
+    0.16,
+    0.44,
+    0.32
+   ]
+  },
+  {
+   "rect": [
+    340,
+    88,
+    476,
+    134
+   ],
+   "label": "ESTAÇÃO DE OSCAR (LOCAL)",
+   "color": [
+    0.22,
+    0.42,
+    0.48
+   ]
+  }
+ ],
+ "spawns": {
+  "padrao": [
+   280.0,
+   295.0
+  ],
+  "vindo_de_el01": [
+   280.0,
+   295.0
+  ]
+ },
+ "inimigos": [],
+ "portas": [
+  {
+   "id": "s01_to_t08",
+   "rect": [
+    240.0,
+    316.0,
+    320.0,
+    344.0
+   ],
+   "dir": "down",
+   "portal_id": "s01_entry",
+   "label": "Sair de S01 para 1st Floor (T08)",
+   "locked_message": "S01 trancada! Exige credencial operacional.",
+   "target_room": "t08_security",
+   "target_spawn": "padrao"
+  }
+ ],
+ "itens": [
+  {
+   "id": "pickup_s01_medkit_s",
+   "pos": [
+    125.0,
+    275.0
+   ],
+   "raio": 40.0,
+   "kind": "supply",
+   "medkits_s": 1,
+   "label": "Pegar Medkit S (S01 — único)",
+   "color": [
+    0.35,
+    1.0,
+    0.6
+   ]
+  },
+  {
+   "id": "el01_s01_to_a09",
+   "pos": [
+    445.0,
+    275.0
+   ],
+   "raio": 42.0,
+   "kind": "el01_console",
+   "target_floor": "3rd Floor",
+   "label": "EL01 ↑ Subir para 3rd Floor (A09)",
+   "color": [
+    0.35,
+    0.92,
+    1.0
+   ]
+  }
+ ]
+}

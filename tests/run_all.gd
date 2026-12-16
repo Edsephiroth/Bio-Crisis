@@ -83,6 +83,7 @@ func _initialize() -> void:
 	await _test_r41_bloco4_rev11_services_medkits_autosave_and_gates(gs, eb, lvl)
 	await _test_r42_j09_01_contracts_nomenclature_portals_services_and_save_v4(gs, lvl)
 	await _test_r43_j09_02_greybox_power_t08_a04_t14_and_arsenal(gs, lvl)
+	await _test_r44_j09_03_laura_emilly_agatha_a01_a03_el01_and_s01_s02(gs, lvl)
 	await _test_bc009_r23_multitouch_focus_and_canceled(gs, lvl)
 	await _test_bc006_r22_end_run_idempotent(gs, eb, lvl)
 
@@ -2541,6 +2542,146 @@ func _test_r43_j09_02_greybox_power_t08_a04_t14_and_arsenal(gs: Node, lvl: Node)
 		and gs.is_enemy_defeated("cf_b04_gen_boss_01") and gs.is_enemy_defeated("cf_b01_patrol_01")
 		and not gs.can_pass_portal("t09_x06"),
 		"R-43/Save v4: reload cleanly restores t09_receiving greybox state, power_extended, T14 unlock, Piercing, secondary_pistol_proto & boss/B01 deaths")
+
+	_cleanup_test_saves(gs)
+	lvl.load_room("gala_hall", "padrao", Vector2(-1, -1), true)
+	await process_frame
+
+
+func _test_r44_j09_03_laura_emilly_agatha_a01_a03_el01_and_s01_s02(gs: Node, lvl: Node) -> void:
+	gs.reset_run(true)
+	gs.is_dialogue_open = false
+	gs.is_menu_open = false
+
+	# --- 1. All 7 J09-03 greybox rooms load cleanly with valid aliases, collision masks & explicit door dirs ---
+	var j09_03_rooms: Dictionary = {
+		"a09_admin_hall": "A09",
+		"a02_secretariat": "A02",
+		"p13_meeting": "P13",
+		"a01_executive": "A01",
+		"a03_finance": "A03",
+		"s01_sensory": "S01",
+		"s02_sensory": "S02",
+	}
+	var all_loaded: bool = true
+	var all_dirs: bool = true
+	var all_masks: bool = true
+	for rid in j09_03_rooms.keys():
+		lvl.load_room(rid, "padrao", Vector2(-1, -1), true)
+		await process_frame
+		if gs.current_room_id != rid or RoomDatabase.get_plan_code_for_room(rid) != str(j09_03_rooms[rid]):
+			all_loaded = false
+		if lvl.collision_img == null or not bool(lvl._is_point_blocked_by_mask(Vector2(5.0, 5.0))) or bool(lvl._is_point_blocked_by_mask(lvl.player.global_position)):
+			all_masks = false
+		for d_v in lvl.active_doors:
+			if not ["up", "down", "left", "right"].has(str((d_v as Dictionary).get("dir", "")).to_lower()):
+				all_dirs = false
+	_check(all_loaded and all_dirs and all_masks,
+		"R-44/J09-03: all 7 greybox rooms (A09, A02, P13, A01, A03, S01, S02) load with valid aliases, procedural masks & explicit door dirs")
+
+	# --- 2. Laura & Emilly arrive safely in S01 without prior Lis visit, zero duplication, zero Emilly-Felix contact (J09-T07) ---
+	gs.reset_run(true)
+	var le1: Dictionary = gs.resolve_laura_emilly_arrival_s01()
+	var le2: Dictionary = gs.resolve_laura_emilly_arrival_s01()
+	var s01_npcs: Array[Dictionary] = gs.world_state.get_active_npcs_for_room("s01_sensory")
+	_check(bool(le1.get("ok", false)) and not bool(le1.get("already_arrived", true)) and bool(le2.get("already_arrived", false))
+		and not bool(le1.get("emilly_identified_felix", true)) and s01_npcs.size() == 2
+		and gs.has_story_flag("laura_s01") and gs.has_story_flag("emilly_s01") and gs.has_story_flag("emilly_escaped_unseen"),
+		"R-44/J09-T07: Laura & Emilly arrive uniquely in S01 without prior visit by Lis and zero Emilly-Felix identification")
+
+	# --- 3. Agatha starts in A02 (locked from inside), NOT P13; unlocking & entering P13 moves her once without T08 visit (J09-T04, Adendo §3) ---
+	var ag_init_room: String = str(gs.world_state.get_npc("npc_agatha").get("room_id", ""))
+	var p13_npcs_pre: Array[Dictionary] = gs.world_state.get_active_npcs_for_room("p13_meeting")
+	var a02_locked_pre: bool = not gs.can_pass_portal("a02_a09")
+	gs.set_story_flag("generator_boss_defeated")
+	gs.activate_power_extended()
+	gs.claim_a04_meeting_room_key("elisabeth")
+	gs.attempt_unlock_portal("p13_entry", "elisabeth")
+	lvl.load_room("p13_meeting", "padrao", Vector2(-1, -1), true)
+	await process_frame
+	gs.is_dialogue_open = false
+	var ag_room_after_p13: String = str(gs.world_state.get_npc("npc_agatha").get("room_id", ""))
+	var a02_npcs_post: Array[Dictionary] = gs.world_state.get_active_npcs_for_room("a02_secretariat")
+	var p13_npcs_post: Array[Dictionary] = gs.world_state.get_active_npcs_for_room("p13_meeting")
+	var a02_unlocked_post: bool = gs.can_pass_portal("a02_a09")
+	var direct_dlg_seen: bool = gs.seen_dialogues.has("agatha_p13_meeting_direct")
+	var card_ok: bool = gs.has_credential("administrative_access_card", "elisabeth") and gs.has_story_flag("administrative_card_acquired")
+	_check(ag_init_room == "a02_secretariat" and p13_npcs_pre.is_empty() and a02_locked_pre
+		and ag_room_after_p13 == "p13_meeting" and a02_npcs_post.is_empty() and p13_npcs_post.size() == 1
+		and a02_unlocked_post and direct_dlg_seen and card_ok,
+		"R-44/J09-T04/Adendo§3: Agatha starts in A02 (locked from inside, not P13), moves uniquely to P13 upon Lis entry, unlocks A02 & grants Admin Card without T08")
+
+	# --- 4. Adendo §1 real room test in A01: Equipment Manifest emits ZERO prompt for Elisabeth, visible ONLY for Felix ---
+	gs.attempt_unlock_portal("a01_entry", "elisabeth")
+	lvl.load_room("a01_executive", "padrao", Vector2(425.0, 205.0), true)
+	await process_frame
+	lvl._update_nearby_interactable()
+	var lis_manifest_prompt_empty: bool = lvl.nearby_interactable.is_empty()
+	gs.switch_protagonist("felix", Vector2(425.0, 205.0))
+	lvl._update_nearby_interactable()
+	var felix_sees_manifest: bool = str(lvl.nearby_interactable.get("data", {}).get("id", "")) == "pickup_equipment_manifest"
+	gs.switch_protagonist("elisabeth", Vector2(425.0, 205.0))
+	_check(lis_manifest_prompt_empty and felix_sees_manifest,
+		"R-44/Adendo§1: physical Equipment Manifest in A01 emits zero prompt/highlight for Elisabeth and is interactable ONLY by Felix")
+
+	# --- 5. Route A (S01): intended choice != arrival (no teleport), EL01 rejects B/R, inaugural S01 opens A03 without reading, A06 sealed, Felix climbs E01 (J09-T05, J09-T06) ---
+	var intend_s01: Dictionary = gs.set_agatha_intended_destination("s01_sensory")
+	var no_teleport_yet: bool = gs.get_agatha_intended_destination() == "s01_sensory" and gs.get_agatha_arrived_destination() == "" and str(gs.world_state.get_npc("npc_agatha").get("room_id", "")) == "p13_meeting"
+	var el01_reject_b: bool = not bool(gs.execute_el01_trip("Basement").get("ok", false))
+	var el01_reject_r: bool = not bool(gs.execute_el01_trip("Rooftop").get("ok", false))
+	var trip_s01: Dictionary = gs.execute_el01_trip("1st Floor")
+	var s01_total_npcs: Array[Dictionary] = gs.world_state.get_active_npcs_for_room("s01_sensory")
+	var a03_open_no_read: bool = bool(gs.world_state.get_portal_state("a03_entry").get("unlocked_physical", false)) and not gs.has_document("doc_a03_finance")
+	var a06_still_sealed: bool = not gs.can_pass_portal("a06_entry", "elisabeth")
+	_check(bool(intend_s01.get("ok", false)) and no_teleport_yet and el01_reject_b and el01_reject_r
+		and bool(trip_s01.get("ok", false)) and bool(trip_s01.get("inaugural", false))
+		and str(trip_s01.get("target_room", "")) == "s01_sensory"
+		and str(trip_s01.get("arrival_dialogue_id", "")) == "agatha_arrived_s01"
+		and gs.get_agatha_arrived_destination() == "s01_sensory"
+		and s01_total_npcs.size() == 3 and gs.has_story_flag("felix_ascended_e01_during_el01")
+		and bool(trip_s01.get("administrative_card_valid", false)) and a03_open_no_read and a06_still_sealed,
+		"R-44/J09-T05/T06: S01 choice/arrival distinct, EL01 rejects B/R, inaugural S01 puts Agatha+Laura+Emilly (3) in S01, opens A03 without reading, keeps A06 sealed & card valid")
+
+	# --- 6. Route B (S02) + T08-visited conditional Agatha dialogue + EL01 shuttle back to 3rd Floor + Save v4 round-trip ---
+	gs.reset_run(true)
+	gs.resolve_laura_emilly_arrival_s01()
+	gs.set_story_flag("generator_boss_defeated")
+	gs.activate_power_extended()
+	gs.inspect_t08_b01_camera_feed() # T08 visited BEFORE P13 -> conditional dialogue adapts!
+	gs.claim_a04_meeting_room_key("elisabeth")
+	gs.attempt_unlock_portal("p13_entry", "elisabeth")
+	lvl.load_room("p13_meeting", "padrao", Vector2(-1, -1), true)
+	await process_frame
+	gs.is_dialogue_open = false
+	var t08_dlg_seen: bool = gs.seen_dialogues.has("agatha_p13_meeting_t08")
+	gs.set_agatha_intended_destination("s02_sensory")
+	var trip_s02: Dictionary = gs.execute_el01_trip("2nd Floor")
+	var shuttle_back: Dictionary = gs.execute_el01_trip("3rd Floor")
+	var s02_npcs_b: Array[Dictionary] = gs.world_state.get_active_npcs_for_room("s02_sensory")
+	var s01_npcs_b: Array[Dictionary] = gs.world_state.get_active_npcs_for_room("s01_sensory")
+	_check(t08_dlg_seen and bool(trip_s02.get("ok", false)) and bool(trip_s02.get("inaugural", false))
+		and str(trip_s02.get("arrival_dialogue_id", "")) == "agatha_arrived_s02"
+		and gs.get_agatha_arrived_destination() == "s02_sensory"
+		and s02_npcs_b.size() == 1 and s01_npcs_b.size() == 2
+		and bool(shuttle_back.get("ok", false)) and not bool(shuttle_back.get("inaugural", true))
+		and str(shuttle_back.get("target_room", "")) == "a09_admin_hall"
+		and bool(trip_s02.get("administrative_card_valid", false)),
+		"R-44/J09-T06: Route S02 + T08-adapted Agatha dialogue + EL01 shuttle to 3rd Floor persist cleanly without duplicating NPCs")
+
+	# Save v4 round-trip in s02_sensory
+	lvl.load_room("s02_sensory", "vindo_de_el01", Vector2(-1, -1), true)
+	await process_frame
+	_cleanup_test_saves(gs)
+	_check(gs.save_game(Vector2(280.0, 295.0)), "R-44/Save v4: save in s02_sensory after J09-03 progression succeeds")
+	gs.reset_run(true)
+	_check(gs.load_game(true) and gs.current_room_id == "s02_sensory"
+		and gs.get_agatha_arrived_destination() == "s02_sensory"
+		and gs.world_state.get_active_npcs_for_room("s02_sensory").size() == 1
+		and gs.world_state.get_active_npcs_for_room("s01_sensory").size() == 2
+		and gs.has_credential("administrative_access_card", "elisabeth")
+		and bool(gs.world_state.get_portal_state("a03_entry").get("unlocked_physical", false))
+		and not gs.can_pass_portal("a06_entry", "elisabeth"),
+		"R-44/Save v4: reload preserves Agatha in S02, Laura+Emilly in S01, Admin Card, open A03 & sealed A06 with zero duplication")
 
 	_cleanup_test_saves(gs)
 	lvl.load_room("gala_hall", "padrao", Vector2(-1, -1), true)

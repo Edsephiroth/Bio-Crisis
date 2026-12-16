@@ -689,6 +689,27 @@ func has_story_flag(flag_id: String) -> bool:
 	return bool(story_flags.get(flag_id, false))
 
 
+func clear_story_flag(flag_id: String) -> void:
+	if story_flags.has(flag_id):
+		story_flags.erase(flag_id)
+
+
+## Relocates an existing NPC uniquely to target_room_id without ever duplicating the NPC record.
+func move_npc_to_room(npc_id: String, target_room_id: String, target_pos: Vector2, mark_sheltered: bool = false) -> bool:
+	if npc_id == "" or not npcs.has(npc_id) or not RoomDatabase.has_room(target_room_id):
+		return false
+	var rec: Dictionary = npcs[npc_id] as Dictionary
+	var mst: String = str(rec.get("mission_state", "safe"))
+	if mst == "dead" or mst == "turned_d01":
+		return false
+	rec["room_id"] = target_room_id
+	rec["pos_x"] = target_pos.x
+	rec["pos_y"] = target_pos.y
+	if mark_sheltered:
+		rec["escorted_to_safe"] = true
+	return true
+
+
 func unlock_document(doc_id: String) -> bool:
 	if doc_id == "":
 		return false

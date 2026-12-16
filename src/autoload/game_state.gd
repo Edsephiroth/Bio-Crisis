@@ -378,6 +378,10 @@ func has_story_flag(flag_id: String) -> bool:
 	return world_state.has_story_flag(flag_id)
 
 
+func clear_story_flag(flag_id: String) -> void:
+	world_state.clear_story_flag(flag_id)
+
+
 func unlock_document(doc_id: String) -> bool:
 	return world_state.unlock_document(doc_id)
 
@@ -1173,6 +1177,203 @@ func claim_t09_arsenal_reward(char_id: String = "") -> Dictionary:
 	var granted_w: bool = grant_weapon_by_id("secondary_pistol_proto")
 	set_story_flag("t09_arsenal_claimed")
 	return {"ok": true, "weapon_id": "secondary_pistol_proto", "weapon_granted": granted_w, "reason": ""}
+
+
+# --- J09-03: LAURA/EMILLY S01, AGATHA A02->P13, ADMINISTRATIVE CARD, A01/A03, EL01 & S01/S02 ---
+
+## J09-03 / CF09-03 / J09-T07: Laura leaves voluntarily, Felix distracts Deformed near Emilly (unseen),
+## Laura finds Emilly, and both arrive safely in S01 — NEVER requires prior visit by Elisabeth and NEVER duplicates NPCs.
+func resolve_laura_emilly_arrival_s01() -> Dictionary:
+	var already_arrived: bool = has_story_flag("laura_emilly_arrived_s01")
+	if not world_state.npcs.has("npc_laura"):
+		world_state.register_npc({
+			"id": "npc_laura",
+			"display_name": "Laura",
+			"atlas_id": "lucia",
+			"room_id": "s01_sensory",
+			"mission_state": "safe",
+			"bio_grade": "none",
+			"hp": 140,
+			"max_hp": 140,
+			"escorted_to_safe": true,
+			"pos": [185.0, 215.0],
+		})
+	else:
+		world_state.move_npc_to_room("npc_laura", "s01_sensory", Vector2(185.0, 215.0), true)
+
+	if not world_state.npcs.has("npc_emilly"):
+		world_state.register_npc({
+			"id": "npc_emilly",
+			"display_name": "Emilly",
+			"atlas_id": "emilly",
+			"room_id": "s01_sensory",
+			"mission_state": "safe",
+			"bio_grade": "none",
+			"hp": 140,
+			"max_hp": 140,
+			"escorted_to_safe": true,
+			"pos": [245.0, 215.0],
+		})
+	else:
+		world_state.move_npc_to_room("npc_emilly", "s01_sensory", Vector2(245.0, 215.0), true)
+
+	set_story_flag("laura_rescued")
+	set_story_flag("laura_s01")
+	set_story_flag("emilly_escaped_unseen")
+	set_story_flag("emilly_s01")
+	set_story_flag("laura_emilly_arrived_s01")
+	return {
+		"ok": true,
+		"already_arrived": already_arrived,
+		"emilly_identified_felix": false,
+		"room_id": "s01_sensory",
+	}
+
+
+## J09-03 / CF09-04 / Adendo §3 / J09-T04: Called when Elisabeth enters P13 after unlocking p13_entry.
+## Agatha recognizes Elisabeth's voice from A02 (locked from inside), exits A02 via A09 into P13 once,
+## and grants Administrative Access Card once. Does NOT require prior T08 visit; dialogue adapts conditionally.
+func on_elisabeth_enter_p13() -> Dictionary:
+	if active_character_id != "elisabeth":
+		return {"triggered": false, "reason": "elisabeth_only"}
+	var p13_state: Dictionary = world_state.get_portal_state("p13_entry")
+	if not bool(p13_state.get("unlocked_physical", false)):
+		return {"triggered": false, "reason": "p13_locked"}
+	set_story_flag("elisabeth_entered_p13")
+	if has_story_flag("agatha_met"):
+		return {"triggered": false, "reason": "already_met"}
+	if not resolve_agatha_arrival_in_p13():
+		return {"triggered": false, "reason": "cannot_exit_a02"}
+
+	# Relocate npc_agatha uniquely from A02 -> P13 (never duplicated!)
+	if not world_state.npcs.has("npc_agatha"):
+		world_state.register_npc({
+			"id": "npc_agatha",
+			"display_name": "Agatha",
+			"atlas_id": "agatha",
+			"room_id": "p13_meeting",
+			"mission_state": "safe",
+			"bio_grade": "none",
+			"hp": 140,
+			"max_hp": 140,
+			"escorted_to_safe": false,
+			"pos": [290.0, 210.0],
+		})
+	else:
+		world_state.move_npc_to_room("npc_agatha", "p13_meeting", Vector2(290.0, 210.0), false)
+
+	var card_granted: bool = grant_credential("administrative_access_card", "elisabeth")
+	set_story_flag("administrative_card_acquired")
+	var t08_visited: bool = has_story_flag("t08_cameras_inspected") or has_story_flag("t08_t14_release_command")
+	var dlg_id: String = "agatha_p13_meeting_t08" if t08_visited else "agatha_p13_meeting_direct"
+	return {
+		"triggered": true,
+		"reason": "",
+		"card_granted": card_granted,
+		"t08_visited": t08_visited,
+		"dialogue_id": dlg_id,
+	}
+
+
+## J09-03 / J09-T06: Records Agatha's intended Safe Room choice (S01 or S02) separately from actual arrival (no teleport).
+func set_agatha_intended_destination(safe_room_id: String) -> Dictionary:
+	if not has_story_flag("agatha_met"):
+		return {"ok": false, "reason": "agatha_not_met"}
+	if has_story_flag("el01_inaugural_trip_completed"):
+		return {"ok": false, "reason": "already_arrived"}
+	if safe_room_id != "s01_sensory" and safe_room_id != "s02_sensory":
+		return {"ok": false, "reason": "invalid_destination"}
+	clear_story_flag("agatha_intended_s01")
+	clear_story_flag("agatha_intended_s02")
+	if safe_room_id == "s01_sensory":
+		set_story_flag("agatha_intended_s01")
+	else:
+		set_story_flag("agatha_intended_s02")
+	return {"ok": true, "intended": safe_room_id, "arrived": get_agatha_arrived_destination()}
+
+
+func get_agatha_intended_destination() -> String:
+	if has_story_flag("agatha_intended_s01"):
+		return "s01_sensory"
+	if has_story_flag("agatha_intended_s02"):
+		return "s02_sensory"
+	return ""
+
+
+func get_agatha_arrived_destination() -> String:
+	if has_story_flag("agatha_arrived_s01"):
+		return "s01_sensory"
+	if has_story_flag("agatha_arrived_s02"):
+		return "s02_sensory"
+	return ""
+
+
+## J09-03 / CF09-07 / J09-T05: Physically opens A01 & A03 during Agatha's escort (independent of reading A03 docs).
+## A06 Historical Archive stays strictly sealed.
+func complete_agatha_a03_escort_unlock() -> Dictionary:
+	if not has_credential("administrative_access_card", "elisabeth"):
+		return {"ok": false, "reason": "missing_administrative_card"}
+	var a01_res: Dictionary = attempt_unlock_portal("a01_entry", "elisabeth")
+	var a03_res: Dictionary = attempt_unlock_portal("a03_entry", "elisabeth")
+	set_story_flag("a03_physically_opened_escort")
+	return {
+		"ok": bool(a01_res.get("allowed", false)) and bool(a03_res.get("allowed", false)),
+		"a01_open": bool(a01_res.get("allowed", false)),
+		"a03_open": bool(a03_res.get("allowed", false)),
+		"a06_open": can_pass_portal("a06_entry", "elisabeth"),
+	}
+
+
+## J09-03 / Adendo §5 / J09-T06: Executes EL01 elevator travel strictly between 1st, 2nd, and 3rd Floor (NEVER B or R).
+## On the inaugural descent with Agatha: opens A03 physically if not yet opened, registers Felix ascending E01
+## (clean desencontro, zero Emilly-Felix contact), relocates Agatha to S01/S02 uniquely, and keeps admin card valid.
+func execute_el01_trip(target_floor: String) -> Dictionary:
+	if not RoomDatabase.can_el01_stop_at(target_floor):
+		return {"ok": false, "reason": "floor_not_served_by_el01", "target_room": ""}
+	var lift_res: Dictionary = attempt_unlock_portal("el01_lift", active_character_id)
+	if not bool(lift_res.get("allowed", false)):
+		return {"ok": false, "reason": str(lift_res.get("reason", "el01_locked")), "target_room": ""}
+	set_story_flag("el01_enabled")
+
+	var target_room: String = ""
+	match target_floor:
+		"1st Floor":
+			target_room = "s01_sensory"
+		"2nd Floor":
+			target_room = "s02_sensory"
+		"3rd Floor":
+			target_room = "a09_admin_hall"
+
+	var inaugural_now: bool = false
+	var arrival_dialogue_id: String = ""
+	if not has_story_flag("el01_inaugural_trip_completed"):
+		if target_floor != "1st Floor" and target_floor != "2nd Floor":
+			return {"ok": false, "reason": "inaugural_requires_s01_or_s02", "target_room": ""}
+		# Ensure A03 is physically unlocked before Felix segment 2 even if Lis skipped reading A03
+		if has_credential("administrative_access_card", "elisabeth"):
+			complete_agatha_a03_escort_unlock()
+		inaugural_now = true
+		set_story_flag("el01_inaugural_trip_completed")
+		# Narrative miss: Felix climbs up via E01 while Lis & Agatha descend in EL01 (zero Emilly-Felix encounter)
+		set_story_flag("felix_ascended_e01_during_el01")
+		if target_floor == "1st Floor":
+			set_story_flag("agatha_arrived_s01")
+			world_state.move_npc_to_room("npc_agatha", "s01_sensory", Vector2(315.0, 215.0), true)
+			arrival_dialogue_id = "agatha_arrived_s01"
+		else:
+			set_story_flag("agatha_arrived_s02")
+			world_state.move_npc_to_room("npc_agatha", "s02_sensory", Vector2(280.0, 215.0), true)
+			arrival_dialogue_id = "agatha_arrived_s02"
+
+	return {
+		"ok": true,
+		"reason": "",
+		"target_floor": target_floor,
+		"target_room": target_room,
+		"inaugural": inaugural_now,
+		"arrival_dialogue_id": arrival_dialogue_id,
+		"administrative_card_valid": has_credential("administrative_access_card", "elisabeth"),
+	}
 
 
 func get_ammo_for_type(ammo_type: String) -> int:

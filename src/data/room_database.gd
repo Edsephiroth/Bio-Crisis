@@ -70,6 +70,42 @@ const ROOM_META: Dictionary = {
 		"intro_dialogue": "",
 		"ambient_color": Color(0.86, 0.88, 0.90, 1.0),
 	},
+	# J09-03 [B]: 3rd Floor Administrative Wing (A09, A02, P13, A01, A03) & Sensory Safe Rooms (S01, S02)
+	"a09_admin_hall": {
+		"title": "3rd Floor [A09] — Circulação Administrativa [GREYBOX]",
+		"intro_dialogue": "",
+		"ambient_color": Color(0.88, 0.90, 0.96, 1.0),
+	},
+	"a02_secretariat": {
+		"title": "3rd Floor [A02] — Secretaria Executiva [GREYBOX]",
+		"intro_dialogue": "",
+		"ambient_color": Color(0.89, 0.90, 0.95, 1.0),
+	},
+	"p13_meeting": {
+		"title": "3rd Floor [P13] — Sala de Reuniões [GREYBOX]",
+		"intro_dialogue": "",
+		"ambient_color": Color(0.90, 0.90, 0.94, 1.0),
+	},
+	"a01_executive": {
+		"title": "3rd Floor [A01] — Diretoria Executiva [GREYBOX]",
+		"intro_dialogue": "",
+		"ambient_color": Color(0.88, 0.87, 0.94, 1.0),
+	},
+	"a03_finance": {
+		"title": "3rd Floor [A03] — Financeiro [GREYBOX]",
+		"intro_dialogue": "",
+		"ambient_color": Color(0.87, 0.90, 0.93, 1.0),
+	},
+	"s01_sensory": {
+		"title": "1st Floor [S01] — Sala Sensorial (Safe Room) [GREYBOX]",
+		"intro_dialogue": "",
+		"ambient_color": Color(0.86, 0.95, 0.92, 1.0),
+	},
+	"s02_sensory": {
+		"title": "2nd Floor [S02] — Sala Sensorial (Safe Room) [GREYBOX]",
+		"intro_dialogue": "",
+		"ambient_color": Color(0.85, 0.94, 0.95, 1.0),
+	},
 }
 
 const ITEM_REWARDS: Dictionary = {
@@ -128,6 +164,13 @@ const ROOM_ID_TO_PLAN_CODE: Dictionary = {
 	"a04_communications": "A04",
 	"t14_workshop": "T14",
 	"t09_receiving": "T09",
+	"a09_admin_hall": "A09",
+	"a02_secretariat": "A02",
+	"p13_meeting": "P13",
+	"a01_executive": "A01",
+	"a03_finance": "A03",
+	"s01_sensory": "S01",
+	"s02_sensory": "S02",
 }
 
 ## Canonical Planta Integrada v6.6 + Adendo PDF alias catalog (data keys/aliases only; unbuilt rooms stay out of ROOM_META).
@@ -148,7 +191,7 @@ const PLAN_CODE_REGISTRY: Dictionary = {
 	"T14": {"name": "Maintenance Workshop", "floor": "1st Floor", "prefix": "T", "room_id": "t14_workshop"},
 	"T15": {"name": "Technical Storage", "floor": "1st Floor", "prefix": "T"},
 	"T16": {"name": "Technical Circulation", "floor": "1st Floor", "prefix": "T"},
-	"S01": {"name": "Sensory Room S01 (Safe Room)", "floor": "1st Floor", "prefix": "T", "safe_room_id": "s01_sensory"},
+	"S01": {"name": "Sensory Room S01 (Safe Room)", "floor": "1st Floor", "prefix": "T", "safe_room_id": "s01_sensory", "room_id": "s01_sensory"},
 	# 2nd Floor (P)
 	"P01": {"name": "Classroom 01 (Elisabeth)", "floor": "2nd Floor", "prefix": "P"},
 	"P02": {"name": "Classroom 02", "floor": "2nd Floor", "prefix": "P"},
@@ -166,17 +209,17 @@ const PLAN_CODE_REGISTRY: Dictionary = {
 	"P15": {"name": "Physics & Science Lab", "floor": "2nd Floor", "prefix": "P"},
 	"P16": {"name": "Computer Lab", "floor": "2nd Floor", "prefix": "P"},
 	"P17": {"name": "Tech Circulation", "floor": "2nd Floor", "prefix": "P"},
-	"S02": {"name": "Sensory Room S02 (Safe Room)", "floor": "2nd Floor", "prefix": "P", "safe_room_id": "s02_sensory"},
+	"S02": {"name": "Sensory Room S02 (Safe Room)", "floor": "2nd Floor", "prefix": "P", "safe_room_id": "s02_sensory", "room_id": "s02_sensory"},
 	# 3rd Floor (A) — P13 preserved as legacy code on 3rd Floor; A08 intentionally absent!
-	"A01": {"name": "Executive Office", "floor": "3rd Floor", "prefix": "A"},
-	"A02": {"name": "Executive Secretariat (Agatha Initial Refuge)", "floor": "3rd Floor", "prefix": "A"},
-	"A03": {"name": "Finance", "floor": "3rd Floor", "prefix": "A"},
+	"A01": {"name": "Executive Office", "floor": "3rd Floor", "prefix": "A", "room_id": "a01_executive"},
+	"A02": {"name": "Executive Secretariat (Agatha Initial Refuge)", "floor": "3rd Floor", "prefix": "A", "room_id": "a02_secretariat"},
+	"A03": {"name": "Finance", "floor": "3rd Floor", "prefix": "A", "room_id": "a03_finance"},
 	"A04": {"name": "Communications (Key Cabinet)", "floor": "3rd Floor", "prefix": "A", "room_id": "a04_communications"},
 	"A05": {"name": "Memorial / Gallery", "floor": "3rd Floor", "prefix": "A"},
 	"A06": {"name": "Historical Archive", "floor": "3rd Floor", "prefix": "A", "closed_in_v09": true},
 	"A07": {"name": "Pantry / Restrooms", "floor": "3rd Floor", "prefix": "A"},
-	"A09": {"name": "Administrative Circulation", "floor": "3rd Floor", "prefix": "A"},
-	"P13": {"name": "Meeting Room", "floor": "3rd Floor", "prefix": "A", "legacy_code": true},
+	"A09": {"name": "Administrative Circulation", "floor": "3rd Floor", "prefix": "A", "room_id": "a09_admin_hall"},
+	"P13": {"name": "Meeting Room", "floor": "3rd Floor", "prefix": "A", "legacy_code": true, "room_id": "p13_meeting"},
 	# Basement (B)
 	"B01": {"name": "Technical Corridor (Basement)", "floor": "Basement", "prefix": "B", "room_id": "b01_corridor"},
 	"B02": {"name": "Server Room", "floor": "Basement", "prefix": "B", "room_id": "b02_servers"},
@@ -400,6 +443,64 @@ static func get_dialogue(dialogue_id: String) -> Array[Dictionary]:
 				{
 					"speaker": "Transmissão Local (TV — A04)",
 					"text": "Sinal aberto recebido por antena interna (independe da rede externa). Noticiário noturno segue sem alertas de evacuação na cidade.",
+					"show_bust": false,
+				},
+			]
+		"agatha_p13_meeting_direct":
+			return [
+				{
+					"speaker": "Agatha",
+					"text": "Elisabeth?! Eu ouvi sua voz do outro lado da secretaria (A02) e criei coragem para destrancar por dentro!",
+					"show_bust": false,
+				},
+				{
+					"speaker": "Agatha",
+					"text": "Fique com meu Cartão de Acesso Administrativo — ele libera A01, A03 e o elevador EL01 agora que a energia voltou. O Arquivo Histórico (A06) continua bloqueado.",
+					"show_bust": false,
+				},
+			]
+		"agatha_p13_meeting_t08":
+			return [
+				{
+					"speaker": "Agatha",
+					"text": "Elisabeth! Reconheci sua voz em P13 e saí da secretaria (A02). Você já passou pela Central de Segurança (T08)?",
+					"show_bust": false,
+				},
+				{
+					"speaker": "Agatha",
+					"text": "Tome meu Cartão de Acesso Administrativo — ele autoriza A01, A03 e o elevador EL01 sob energia ampliada. O Arquivo Histórico (A06) não responde ao meu cartão.",
+					"show_bust": false,
+				},
+			]
+		"agatha_arrived_s01":
+			return [
+				{
+					"speaker": "Agatha",
+					"text": "Chegamos à Sala Sensorial do 1st Floor (S01). Laura e Emilly já estão abrigadas aqui — vou permanecer segura com elas.",
+					"show_bust": false,
+				},
+			]
+		"agatha_arrived_s02":
+			return [
+				{
+					"speaker": "Agatha",
+					"text": "Chegamos à Sala Sensorial do 2nd Floor (S02). Vou ficar abrigada perto do setor médico enquanto você continua.",
+					"show_bust": false,
+				},
+			]
+		"doc_a03_finance":
+			return [
+				{
+					"speaker": "Registros Financeiros (A03)",
+					"text": "Planilhas de financiamento da Children First mantidas pela Aurelia Services e repasses ligados à Wanley & Partners (leitura opcional para Elisabeth).",
+					"show_bust": false,
+				},
+			]
+		"doc_p13_sheldon":
+			return [
+				{
+					"speaker": "Pauta de Reunião (P13)",
+					"text": "Anotações administrativas de Sheldon sobre cronogramas internos e revisões institucionais.",
 					"show_bust": false,
 				},
 			]

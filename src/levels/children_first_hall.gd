@@ -247,6 +247,12 @@ func load_room(room_id: String, spawn_name: String = "padrao", custom_world_pos:
 		var target_walk: Vector2 = _arr_to_vec2(walk_in_map[chosen_spawn_key] as Array, spawn_pos)
 		player.start_auto_walk(target_walk, 1.05)
 
+	var p13_event_dialogue: String = ""
+	if room_id == "p13_meeting" and GameState.active_character_id == "elisabeth":
+		var ag_res: Dictionary = GameState.on_elisabeth_enter_p13()
+		if bool(ag_res.get("triggered", false)):
+			p13_event_dialogue = str(ag_res.get("dialogue_id", ""))
+
 	_configure_camera()
 	_spawn_room_enemies(room_id)
 	_spawn_room_npcs(room_id)
@@ -265,10 +271,14 @@ func load_room(room_id: String, spawn_name: String = "padrao", custom_world_pos:
 	EventBus.room_changed.emit(title)
 	EventBus.toast_message.emit(title, Color(0.75, 0.92, 1.0))
 
-	var intro_id: String = str(current_room.get("intro_dialogue", ""))
-	if intro_id != "" and not GameState.seen_dialogues.has(intro_id):
-		GameState.seen_dialogues[intro_id] = true
-		call_deferred("_trigger_dialogue_by_id", intro_id)
+	if p13_event_dialogue != "" and not GameState.seen_dialogues.has(p13_event_dialogue):
+		GameState.seen_dialogues[p13_event_dialogue] = true
+		call_deferred("_trigger_dialogue_by_id", p13_event_dialogue)
+	else:
+		var intro_id: String = str(current_room.get("intro_dialogue", ""))
+		if intro_id != "" and not GameState.seen_dialogues.has(intro_id):
+			GameState.seen_dialogues[intro_id] = true
+			call_deferred("_trigger_dialogue_by_id", intro_id)
 
 
 func _configure_camera() -> void:
@@ -1159,6 +1169,33 @@ func trigger_interact() -> void:
 				else:
 					EventBus.toast_message.emit("Atuador avariado: exige Emergency Crank (B06) + Mechanical Adapter (T14) + Security Cabinet Key (P13).", Color(1.0, 0.55, 0.35))
 				return
+		elif kind == "agatha_dest_choice":
+			var target_sr: String = str(data.get("target_safe_room", ""))
+			var dres: Dictionary = GameState.set_agatha_intended_destination(target_sr)
+			if bool(dres.get("ok", false)):
+				AudioManager.play_sfx("atb_ready", -3.0, 0.0)
+				var sr_lbl: String = "S01 (1st Floor)" if target_sr == "s01_sensory" else "S02 (2nd Floor)"
+				EventBus.toast_message.emit("Destino pretendido de Agatha definido: %s. Use o elevador EL01 em A09 para descer." % sr_lbl, Color(0.4, 1.0, 0.78))
+			else:
+				AudioManager.play_sfx("player_hurt", -6.0, 0.1)
+				EventBus.toast_message.emit("Não é possível alterar o destino de Agatha agora.", Color(1.0, 0.55, 0.35))
+			return
+		elif kind == "el01_console":
+			var target_fl: String = str(data.get("target_floor", ""))
+			var eres: Dictionary = GameState.execute_el01_trip(target_fl)
+			if bool(eres.get("ok", false)):
+				AudioManager.play_sfx("tactical_open", -2.5, 0.0)
+				var dest_room: String = str(eres.get("target_room", ""))
+				var arr_dlg: String = str(eres.get("arrival_dialogue_id", ""))
+				if dest_room != "":
+					load_room(dest_room, "vindo_de_el01")
+					if arr_dlg != "" and not GameState.seen_dialogues.has(arr_dlg):
+						GameState.seen_dialogues[arr_dlg] = true
+						call_deferred("_trigger_dialogue_by_id", arr_dlg)
+			else:
+				AudioManager.play_sfx("player_hurt", -6.0, 0.1)
+				EventBus.toast_message.emit("EL01 indisponível: exige energia ampliada (B04) e Cartão Administrativo de Agatha (paradas: 1st/2nd/3rd Floor).", Color(1.0, 0.55, 0.35))
+			return
 		elif kind == "supply":
 			GameState.collected_pickups[pid] = true
 			active_pickups.erase(data)

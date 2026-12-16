@@ -1,0 +1,127 @@
+{
+ "id": "p13_meeting",
+ "plan_code": "P13",
+ "greybox": true,
+ "ma_mode": "contemplative",
+ "allow_auto_spawn": false,
+ "tamanho_logico": [
+  580,
+  420
+ ],
+ "y_scale_movimento": 0.8,
+ "raio_corpo_teste": 8,
+ "retangulos_andaveis": [
+  [
+   48,
+   64,
+   532,
+   360
+  ]
+ ],
+ "props_greybox": [
+  {
+   "rect": [
+    165,
+    135,
+    415,
+    225
+   ],
+   "label": "MESA DE REUNIÕES (P13 — 3RD FLOOR)",
+   "color": [
+    0.34,
+    0.3,
+    0.28
+   ]
+  }
+ ],
+ "spawns": {
+  "padrao": [
+   290.0,
+   315.0
+  ]
+ },
+ "inimigos": [],
+ "sobreviventes": [],
+ "portas": [
+  {
+   "id": "p13_to_a09",
+   "rect": [
+    250.0,
+    332.0,
+    330.0,
+    360.0
+   ],
+   "dir": "down",
+   "portal_id": "p13_entry",
+   "label": "Voltar a A09 (Circulação Administrativa)",
+   "target_room": "a09_admin_hall",
+   "target_spawn": "vindo_de_p13"
+  }
+ ],
+ "itens": [
+  {
+   "id": "pickup_security_cabinet_key",
+   "pos": [
+    120.0,
+    150.0
+   ],
+   "raio": 42.0,
+   "kind": "key_item",
+   "key_item_id": "security_cabinet_key",
+   "label": "Pegar Security Cabinet Key (P13)",
+   "color": [
+    1.0,
+    0.85,
+    0.28
+   ]
+  },
+  {
+   "id": "p13_sheldon_notes",
+   "pos": [
+    455.0,
+    150.0
+   ],
+   "raio": 42.0,
+   "kind": "dialogue",
+   "dialogue_id": "doc_p13_sheldon",
+   "label": "Ler Pauta de Reunião de Sheldon (P13)",
+   "color": [
+    0.45,
+    0.9,
+    1.0
+   ]
+  },
+  {
+   "id": "agatha_choose_s01",
+   "pos": [
+    165.0,
+    275.0
+   ],
+   "raio": 40.0,
+   "kind": "agatha_dest_choice",
+   "target_safe_room": "s01_sensory",
+   "label": "Escolher destino de Agatha: S01 (1st Floor)",
+   "color": [
+    0.35,
+    1.0,
+    0.72
+   ]
+  },
+  {
+   "id": "agatha_choose_s02",
+   "pos": [
+    415.0,
+    275.0
+   ],
+   "raio": 40.0,
+   "kind": "agatha_dest_choice",
+   "target_safe_room": "s02_sensory",
+   "label": "Escolher destino de Agatha: S02 (2nd Floor)",
+   "color": [
+    0.35,
+    0.85,
+    1.0
+   ]
+  }
+ ]
+}

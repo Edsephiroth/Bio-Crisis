@@ -1,0 +1,92 @@
+{
+ "id": "a01_executive",
+ "plan_code": "A01",
+ "greybox": true,
+ "ma_mode": "anticipatory",
+ "allow_auto_spawn": false,
+ "tamanho_logico": [
+  600,
+  420
+ ],
+ "y_scale_movimento": 0.8,
+ "raio_corpo_teste": 8,
+ "retangulos_andaveis": [
+  [
+   48,
+   64,
+   552,
+   360
+  ]
+ ],
+ "props_greybox": [
+  {
+   "rect": [
+    120,
+    96,
+    300,
+    160
+   ],
+   "label": "THE CELESTIAL ORDER (J09-04)",
+   "color": [
+    0.32,
+    0.26,
+    0.46
+   ]
+  },
+  {
+   "rect": [
+    360,
+    110,
+    490,
+    180
+   ],
+   "label": "ESCRIVANINHA EXECUTIVA A01",
+   "color": [
+    0.36,
+    0.3,
+    0.24
+   ]
+  }
+ ],
+ "spawns": {
+  "padrao": [
+   500.0,
+   224.0
+  ]
+ },
+ "inimigos": [],
+ "portas": [
+  {
+   "id": "a01_to_a09",
+   "rect": [
+    520.0,
+    188.0,
+    552.0,
+    260.0
+   ],
+   "dir": "right",
+   "portal_id": "a01_entry",
+   "label": "Voltar a A09 (Circulação Administrativa)",
+   "target_room": "a09_admin_hall",
+   "target_spawn": "vindo_de_a01"
+  }
+ ],
+ "itens": [
+  {
+   "id": "pickup_equipment_manifest",
+   "pos": [
+    425.0,
+    205.0
+   ],
+   "raio": 42.0,
+   "kind": "key_item",
+   "key_item_id": "equipment_manifest",
+   "label": "Recolher Equipment Manifest (A01)",
+   "color": [
+    1.0,
+    0.82,
+    0.3
+   ]
+  }
+ ]
+}

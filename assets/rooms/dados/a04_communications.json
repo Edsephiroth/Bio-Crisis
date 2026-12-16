@@ -56,6 +56,10 @@
   "vindo_de_e01": [
    280.0,
    315.0
+  ],
+  "vindo_de_a09": [
+   280.0,
+   110.0
   ]
  },
  "inimigos": [],
@@ -84,6 +88,19 @@
    "dir": "down",
    "label": "E01 ↓ Descer ao 1st Floor (T08)",
    "target_room": "t08_security",
+   "target_spawn": "vindo_de_a04"
+  },
+  {
+   "id": "a04_to_a09",
+   "rect": [
+    240.0,
+    64.0,
+    320.0,
+    92.0
+   ],
+   "dir": "up",
+   "label": "Sair para A09 (Circulação Administrativa)",
+   "target_room": "a09_admin_hall",
    "target_spawn": "vindo_de_a04"
   }
  ],

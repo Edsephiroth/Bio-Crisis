@@ -1,0 +1,205 @@
+{
+ "id": "a09_admin_hall",
+ "plan_code": "A09",
+ "greybox": true,
+ "ma_mode": "anticipatory",
+ "allow_auto_spawn": false,
+ "tamanho_logico": [
+  760,
+  440
+ ],
+ "y_scale_movimento": 0.8,
+ "raio_corpo_teste": 8,
+ "retangulos_andaveis": [
+  [
+   44,
+   64,
+   716,
+   384
+  ]
+ ],
+ "props_greybox": [
+  {
+   "rect": [
+    590,
+    92,
+    696,
+    152
+   ],
+   "label": "EL01 (1ST/2ND/3RD)",
+   "color": [
+    0.22,
+    0.46,
+    0.56
+   ]
+  },
+  {
+   "rect": [
+    590,
+    290,
+    696,
+    352
+   ],
+   "label": "A06 ARQ. HIST. (SELADO)",
+   "color": [
+    0.48,
+    0.18,
+    0.18
+   ]
+  }
+ ],
+ "spawns": {
+  "padrao": [
+   380.0,
+   224.0
+  ],
+  "vindo_de_a04": [
+   380.0,
+   330.0
+  ],
+  "vindo_de_a02": [
+   140.0,
+   120.0
+  ],
+  "vindo_de_p13": [
+   280.0,
+   120.0
+  ],
+  "vindo_de_a01": [
+   110.0,
+   224.0
+  ],
+  "vindo_de_a03": [
+   440.0,
+   120.0
+  ],
+  "vindo_de_el01": [
+   560.0,
+   175.0
+  ]
+ },
+ "inimigos": [],
+ "portas": [
+  {
+   "id": "a09_to_a04",
+   "rect": [
+    340.0,
+    356.0,
+    420.0,
+    384.0
+   ],
+   "dir": "down",
+   "label": "Entrar em A04 (Comunicações)",
+   "target_room": "a04_communications",
+   "target_spawn": "vindo_de_a09"
+  },
+  {
+   "id": "a09_to_a02",
+   "rect": [
+    100.0,
+    64.0,
+    180.0,
+    92.0
+   ],
+   "dir": "up",
+   "portal_id": "a02_a09",
+   "label": "Entrar em A02 (Secretaria Executiva)",
+   "locked_message": "A02 está trancada por dentro.",
+   "target_room": "a02_secretariat",
+   "target_spawn": "padrao"
+  },
+  {
+   "id": "a09_to_p13",
+   "rect": [
+    240.0,
+    64.0,
+    320.0,
+    92.0
+   ],
+   "dir": "up",
+   "portal_id": "p13_entry",
+   "label": "Entrar em P13 (Sala de Reuniões)",
+   "locked_message": "P13 trancada! Exige a Meeting Room Key (A04).",
+   "target_room": "p13_meeting",
+   "target_spawn": "padrao"
+  },
+  {
+   "id": "a09_to_a01",
+   "rect": [
+    44.0,
+    188.0,
+    76.0,
+    260.0
+   ],
+   "dir": "left",
+   "portal_id": "a01_entry",
+   "label": "Entrar em A01 (Diretoria Executiva)",
+   "locked_message": "A01 trancada! Exige o Administrative Access Card de Agatha.",
+   "target_room": "a01_executive",
+   "target_spawn": "padrao"
+  },
+  {
+   "id": "a09_to_a03",
+   "rect": [
+    400.0,
+    64.0,
+    480.0,
+    92.0
+   ],
+   "dir": "up",
+   "portal_id": "a03_entry",
+   "label": "Entrar em A03 (Financeiro)",
+   "locked_message": "A03 trancada! Exige o Administrative Access Card de Agatha.",
+   "target_room": "a03_finance",
+   "target_spawn": "padrao"
+  },
+  {
+   "id": "a09_to_a06_sealed",
+   "rect": [
+    684.0,
+    290.0,
+    716.0,
+    352.0
+   ],
+   "dir": "right",
+   "portal_id": "a06_entry",
+   "label": "A06 — Arquivo Histórico",
+   "locked_message": "Arquivo Histórico (A06) bloqueado — não responde ao cartão administrativo.",
+   "target_room": null
+  }
+ ],
+ "itens": [
+  {
+   "id": "el01_a09_to_s01",
+   "pos": [
+    610.0,
+    178.0
+   ],
+   "raio": 42.0,
+   "kind": "el01_console",
+   "target_floor": "1st Floor",
+   "label": "EL01 ↓ Descer para 1st Floor (S01)",
+   "color": [
+    0.35,
+    0.92,
+    1.0
+   ]
+  },
+  {
+   "id": "el01_a09_to_s02",
+   "pos": [
+    672.0,
+    178.0
+   ],
+   "raio": 42.0,
+   "kind": "el01_console",
+   "target_floor": "2nd Floor",
+   "label": "EL01 ↓ Descer para 2nd Floor (S02)",
+   "color": [
+    0.45,
+    0.85,
+    1.0
+   ]
+  }
+ ]
+}
