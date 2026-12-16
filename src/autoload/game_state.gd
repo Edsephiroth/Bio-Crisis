@@ -183,6 +183,8 @@ const PLAYABLE_CHARACTERS: Array[Dictionary] = [
 var active_character_index: int = 0
 var active_character_id: String = "elisabeth"
 var character_profiles: Dictionary = {}
+var active_credentials: Dictionary = {}
+var active_key_items: Dictionary = {}
 
 const EXP_CHART: Dictionary = {
 	1: 3, 2: 8, 3: 19, 4: 28, 5: 45, 6: 70, 7: 105, 8: 150, 9: 210, 10: 290,
@@ -329,6 +331,8 @@ func reset_run(start_in_campaign_mode: bool = false) -> void:
 	saved_player_pos = Vector2(-1, -1)
 	pending_load_slot = "manual"
 	has_keycard = false
+	active_credentials = {}
+	active_key_items = {}
 	gala_south_door_unlocked = false
 	collected_pickups = {}
 	defeated_enemy_keys = {}
@@ -670,6 +674,8 @@ func snapshot_active_character_profile(world_pos: Vector2 = Vector2(-1, -1)) -> 
 		"equipped_weapon_index": equipped_weapon_index,
 		"equipped_armor_index": equipped_armor_index,
 		"weapon_familiarity": weapon_familiarity.duplicate(true),
+		"credentials": active_credentials.duplicate(true),
+		"key_items": active_key_items.duplicate(true),
 		"room_id": current_room_id,
 		"pos_x": world_pos.x,
 		"pos_y": world_pos.y,
@@ -724,6 +730,8 @@ func _create_default_character_profile(char_id: String) -> Dictionary:
 		"equipped_weapon_index": 0 if char_id == "felix" else (1 if starter_w.size() > 1 else 0),
 		"equipped_armor_index": 0,
 		"weapon_familiarity": {},
+		"credentials": {},
+		"key_items": {},
 		"room_id": current_room_id,
 		"pos_x": -1.0,
 		"pos_y": -1.0,
@@ -772,6 +780,14 @@ func _apply_character_profile(prof: Dictionary) -> void:
 		weapon_familiarity = (prof["weapon_familiarity"] as Dictionary).duplicate(true)
 	else:
 		weapon_familiarity = {}
+	if prof.get("credentials") is Dictionary:
+		active_credentials = (prof["credentials"] as Dictionary).duplicate(true)
+	else:
+		active_credentials = {}
+	if prof.get("key_items") is Dictionary:
+		active_key_items = (prof["key_items"] as Dictionary).duplicate(true)
+	else:
+		active_key_items = {}
 
 
 ## REV 1.1 (A26 / TS-06): Narrative switch between playable protagonists (Elisabeth / Felix).
@@ -833,6 +849,201 @@ func _workbench_locked_message() -> String:
 	if not is_t08_unlocked():
 		return "Bancada T08 bloqueada: exige Espingarda, Primeiro Chefe derrotado e liberação da Central de Segurança."
 	return "Modificação e upgrades exigem acesso presencial à Bancada da Central de Segurança (T08)."
+
+
+# --- J09-01: INDIVIDUAL CREDENTIALS, KEY ITEMS, PORTALS, LOCAL SERVICES & V0.9 GATES ---
+
+func _resolve_actor_id(char_id: String) -> String:
+	return active_character_id if char_id == "" else char_id
+
+
+func _get_credentials_dict_for(char_id: String) -> Dictionary:
+	var cid: String = _resolve_actor_id(char_id)
+	if cid == active_character_id:
+		return active_credentials
+	if character_profiles.has(cid) and character_profiles[cid] is Dictionary:
+		var prof: Dictionary = character_profiles[cid] as Dictionary
+		if prof.get("credentials") is Dictionary:
+			return prof["credentials"] as Dictionary
+	return {}
+
+
+func _get_key_items_dict_for(char_id: String) -> Dictionary:
+	var cid: String = _resolve_actor_id(char_id)
+	if cid == active_character_id:
+		return active_key_items
+	if character_profiles.has(cid) and character_profiles[cid] is Dictionary:
+		var prof: Dictionary = character_profiles[cid] as Dictionary
+		if prof.get("key_items") is Dictionary:
+			return prof["key_items"] as Dictionary
+	return {}
+
+
+func grant_credential(cred_id: String, char_id: String = "") -> bool:
+	if not SaveService.VALID_CREDENTIAL_IDS.has(cred_id):
+		return false
+	var cid: String = _resolve_actor_id(char_id)
+	# Adendo §4: Felix's public inventory NEVER exposes or holds service_access_card
+	if cred_id == "service_access_card" and cid == "felix":
+		return false
+	if cid == active_character_id:
+		if bool(active_credentials.get(cred_id, false)):
+			return false
+		active_credentials[cred_id] = true
+		if cred_id == "legacy_evac_keycard":
+			has_keycard = true
+		EventBus.player_stats_changed.emit()
+		return true
+	if not character_profiles.has(cid):
+		character_profiles[cid] = _create_default_character_profile(cid)
+	var prof: Dictionary = character_profiles[cid] as Dictionary
+	var creds: Dictionary = (prof.get("credentials", {}) as Dictionary)
+	if bool(creds.get(cred_id, false)):
+		return false
+	creds[cred_id] = true
+	prof["credentials"] = creds
+	return true
+
+
+func has_credential(cred_id: String, char_id: String = "") -> bool:
+	if not SaveService.VALID_CREDENTIAL_IDS.has(cred_id):
+		return false
+	var creds: Dictionary = _get_credentials_dict_for(char_id)
+	return bool(creds.get(cred_id, false))
+
+
+func get_credentials_for_character(char_id: String = "") -> Array[String]:
+	var creds: Dictionary = _get_credentials_dict_for(char_id)
+	var out: Array[String] = []
+	for k_v in creds.keys():
+		if bool(creds[k_v]):
+			out.append(str(k_v))
+	out.sort()
+	return out
+
+
+func grant_key_item(item_id: String, char_id: String = "") -> bool:
+	if not SaveService.VALID_KEY_ITEM_IDS.has(item_id):
+		return false
+	var cid: String = _resolve_actor_id(char_id)
+	# Adendo §1: Equipment Manifest is recognized and collected ONLY by Felix
+	if item_id == "equipment_manifest" and cid != "felix":
+		return false
+	if cid == active_character_id:
+		if bool(active_key_items.get(item_id, false)):
+			return false
+		active_key_items[item_id] = true
+		EventBus.player_stats_changed.emit()
+		return true
+	if not character_profiles.has(cid):
+		character_profiles[cid] = _create_default_character_profile(cid)
+	var prof: Dictionary = character_profiles[cid] as Dictionary
+	var items: Dictionary = (prof.get("key_items", {}) as Dictionary)
+	if bool(items.get(item_id, false)):
+		return false
+	items[item_id] = true
+	prof["key_items"] = items
+	return true
+
+
+func has_key_item(item_id: String, char_id: String = "") -> bool:
+	if not SaveService.VALID_KEY_ITEM_IDS.has(item_id):
+		return false
+	var items: Dictionary = _get_key_items_dict_for(char_id)
+	return bool(items.get(item_id, false))
+
+
+## Adendo §1 & §4: Enforces strict item/clue visibility without leaking Felix's exclusive task or accidental card drop.
+func is_item_visible_to_character(item_id: String, char_id: String = "") -> bool:
+	var cid: String = _resolve_actor_id(char_id)
+	if item_id == "equipment_manifest":
+		# Physically exists in A01, but ONLY Felix recognizes it; zero highlight or locked-prompt for Elisabeth.
+		return cid == "felix"
+	if item_id == "service_access_card":
+		return cid == "elisabeth" and is_service_access_card_available()
+	return true
+
+
+func is_power_extended() -> bool:
+	return has_story_flag("power_extended")
+
+
+## J09-01 / CF09-11: Completing generator reactivation after 2nd boss enables extended power (A04/T08/TVs)
+## WITHOUT releasing EL01, T14, A06, or any of the 5 lockdown external exits.
+func activate_power_extended() -> bool:
+	if not has_story_flag("generator_boss_defeated"):
+		return false
+	return set_story_flag("power_extended")
+
+
+func set_safe_room_service(safe_room_id: String, service_name: String, enabled: bool) -> bool:
+	return world_state.set_safe_room_service(safe_room_id, service_name, enabled)
+
+
+func has_safe_room_service(safe_room_id: String, service_name: String) -> bool:
+	return world_state.has_safe_room_service(safe_room_id, service_name)
+
+
+func evaluate_portal_access(portal_id: String, char_id: String = "") -> Dictionary:
+	var creds: Dictionary = _get_credentials_dict_for(char_id)
+	var items: Dictionary = _get_key_items_dict_for(char_id)
+	return world_state.evaluate_portal_access(portal_id, creds, items, is_power_extended())
+
+
+func can_pass_portal(portal_id: String, char_id: String = "") -> bool:
+	return bool(evaluate_portal_access(portal_id, char_id).get("allowed", false))
+
+
+func attempt_unlock_portal(portal_id: String, char_id: String = "") -> Dictionary:
+	var creds: Dictionary = _get_credentials_dict_for(char_id)
+	var items: Dictionary = _get_key_items_dict_for(char_id)
+	return world_state.attempt_unlock_portal(portal_id, creds, items, is_power_extended())
+
+
+## Adendo §3 / J09-T04: Agatha stays inside A02 (locked from inside) until Elisabeth unlocks & enters P13.
+func can_agatha_exit_a02() -> bool:
+	var p13_state: Dictionary = world_state.get_portal_state("p13_entry")
+	var p13_open: bool = bool(p13_state.get("unlocked_physical", false))
+	return p13_open and has_story_flag("elisabeth_entered_p13") and not has_story_flag("agatha_left_a02")
+
+
+func resolve_agatha_arrival_in_p13() -> bool:
+	if not can_agatha_exit_a02():
+		return false
+	world_state.set_portal_locked_from_inside("a02_a09", false)
+	set_story_flag("agatha_left_a02")
+	set_story_flag("agatha_met")
+	return true
+
+
+## CF09-10 / Adendo §6 / J09-T08: S02 Purge is enabled by administrative milestone in BOTH S01/S02 Agatha routes.
+func is_s02_purge_available() -> bool:
+	return has_safe_room_service("s02_sensory", "purge") or has_story_flag("s02_purge_milestone_reached")
+
+
+## Adendo §4 / J09-T12: Service Access Card appears ONLY after Boss 3 death + dialogue + Felix's departure (unique pickup).
+func is_service_access_card_available() -> bool:
+	if has_story_flag("service_access_card_collected"):
+		return false
+	return has_story_flag("third_boss_defeated") and has_story_flag("boss3_post_dialogue_seen") and has_story_flag("felix_departed_after_boss3")
+
+
+func collect_service_access_card(char_id: String = "elisabeth") -> bool:
+	if char_id != "elisabeth" or not is_service_access_card_available():
+		return false
+	if not grant_credential("service_access_card", "elisabeth"):
+		return false
+	set_story_flag("service_access_card_collected")
+	return true
+
+
+## Instruções §4.3 / J09-T14: Optional T09 Arsenal requires 3 independent items in any order (distinct from Meeting Room Key).
+func can_open_t09_arsenal(char_id: String = "") -> bool:
+	return bool(evaluate_portal_access("t09_arsenal_cabinet", char_id).get("allowed", false))
+
+
+func attempt_open_t09_arsenal(char_id: String = "") -> Dictionary:
+	return attempt_unlock_portal("t09_arsenal_cabinet", char_id)
 
 
 func get_ammo_for_type(ammo_type: String) -> int:
@@ -1446,12 +1657,19 @@ func use_veggie_extract(world_pos: Vector2 = Vector2.ZERO) -> bool:
 	return true
 
 
-## REV 1.1 (A11): Full Manna purge requires BOTH an active enabled Purge Station AND a Purge Cartridge.
+## REV 1.1 (A11) + J09-01 (V6-02 / CF09-10): Full Manna purge requires BOTH an active enabled local Purge Station AND a Purge Cartridge.
 func use_purge_station(world_pos: Vector2 = Vector2.ZERO, station_id: String = "") -> bool:
 	var effective_station: String = station_id if station_id != "" else active_purge_station_id
 	if not in_safe_room or effective_station == "":
 		EventBus.toast_message.emit("Cartucho de Purga exige uma Estação de Descontaminação ativa!", Color(1.0, 0.65, 0.28))
 		return false
+	if active_safe_room_id != "" and world_state.installed_services.has(active_safe_room_id):
+		var local_ok: bool = has_safe_room_service(active_safe_room_id, "purge")
+		if active_safe_room_id == "s02_sensory" and is_s02_purge_available():
+			local_ok = true
+		if not local_ok:
+			EventBus.toast_message.emit("Esta Safe Room ainda não possui Estação de Purga instalada!", Color(1.0, 0.65, 0.28))
+			return false
 	if purge_cartridges <= 0:
 		EventBus.toast_message.emit("Sem Cartuchos de Purga disponíveis!", Color(1.0, 0.35, 0.35))
 		return false
@@ -1995,6 +2213,8 @@ func _build_save_payload(player_world_pos: Vector2, save_kind: String) -> Dictio
 		"equipped_weapon_index": equipped_weapon_index,
 		"equipped_armor_index": equipped_armor_index,
 		"has_keycard": has_keycard,
+		"active_credentials": active_credentials.duplicate(true),
+		"active_key_items": active_key_items.duplicate(true),
 		"gala_south_door_unlocked": gala_south_door_unlocked,
 		"collected_pickups": collected_pickups,
 		"defeated_enemy_keys": defeated_enemy_keys,
@@ -2180,6 +2400,17 @@ func _apply_loaded_save_data(data: Dictionary) -> void:
 	current_room_id = str(data.get("room_id", "gala_hall"))
 	saved_player_pos = Vector2(float(data.get("player_x", -1.0)), float(data.get("player_y", -1.0)))
 	has_keycard = bool(data.get("has_keycard", false))
+	if data.get("active_credentials") is Dictionary:
+		active_credentials = (data["active_credentials"] as Dictionary).duplicate(true)
+	elif has_keycard:
+		# Legacy migration strictly limited to legacy_evac_keycard (never escalates to v0.9 doors)
+		active_credentials = {"legacy_evac_keycard": true}
+	else:
+		active_credentials = {}
+	if data.get("active_key_items") is Dictionary:
+		active_key_items = (data["active_key_items"] as Dictionary).duplicate(true)
+	else:
+		active_key_items = {}
 	gala_south_door_unlocked = bool(data.get("gala_south_door_unlocked", false))
 
 	if data.get("collected_pickups") is Dictionary:

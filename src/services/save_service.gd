@@ -83,6 +83,34 @@ static func migrate_v2_to_v3(d: Dictionary) -> Dictionary:
 
 const LEGACY_CHAR_INDEX_TO_ID: Array[String] = ["elisabeth", "agatha", "felix", "lucia", "emilly"]
 const CAMPAIGN_PLAYABLE_IDS: Array[String] = ["elisabeth", "felix"]
+const VALID_CREDENTIAL_IDS: Array[String] = [
+	"legacy_evac_keycard",
+	"operational_id",
+	"supervisor_id",
+	"executive_auth",
+	"administrative_access_card",
+	"service_access_card",
+]
+## Adendo §1: Equipment Manifest replaces Service Record.
+const VALID_KEY_ITEM_IDS: Array[String] = [
+	"meeting_room_key",
+	"emergency_crank",
+	"mechanical_adapter",
+	"security_cabinet_key",
+	"equipment_manifest",
+]
+
+
+static func _validate_bool_id_map(raw_map: Variant, allowed_ids: Array[String]) -> bool:
+	if not (raw_map is Dictionary):
+		return false
+	var m: Dictionary = raw_map as Dictionary
+	for k_v in m.keys():
+		if typeof(k_v) != TYPE_STRING or not allowed_ids.has(str(k_v)):
+			return false
+		if typeof(m[k_v]) != TYPE_BOOL:
+			return false
+	return true
 
 
 static func resolve_legacy_char_index(idx: int) -> String:
@@ -91,8 +119,8 @@ static func resolve_legacy_char_index(idx: int) -> String:
 	return ""
 
 
-## Explicit v3 -> v4 migration: maps legacy positional enemy keys (gala_hall_e_0, main_hall_boss, etc.)
-## and legacy active_character_index (0..4) into stable IDs without reinterpreting indices (C4-P09, A23).
+## Explicit v3 -> v4 migration: maps legacy positional enemy keys (gala_hall_e_0, main_hall_boss, etc.),
+## legacy active_character_index (0..4), and legacy has_keycard (strictly limited to legacy_evac_keycard).
 static func migrate_v3_to_v4(d: Dictionary) -> Dictionary:
 	var out: Dictionary = d.duplicate(true)
 	if not out.has("active_character_id") and _is_finite_num(out.get("active_character_index", null)):
@@ -103,6 +131,8 @@ static func migrate_v3_to_v4(d: Dictionary) -> Dictionary:
 		out["medkits_s"] = maxi(0, int(out["medkits"]))
 		out["medkits_m"] = 0
 		out["medkits_l"] = 0
+	if not out.has("active_credentials") and bool(out.get("has_keycard", false)):
+		out["active_credentials"] = {"legacy_evac_keycard": true}
 	if not out.has("world_state") or not (out["world_state"] is Dictionary):
 		var migrated_enemies: Dictionary = {}
 		if out.get("defeated_enemy_keys") is Dictionary:
@@ -281,6 +311,10 @@ static func validate(raw: Dictionary, valid_rooms: Dictionary, known_weapons: Di
 		return {}
 	if d.has("world_state") and not WorldState.validate_serialized(d["world_state"], valid_rooms):
 		return {}
+	if d.has("active_credentials") and not _validate_bool_id_map(d["active_credentials"], VALID_CREDENTIAL_IDS):
+		return {}
+	if d.has("active_key_items") and not _validate_bool_id_map(d["active_key_items"], VALID_KEY_ITEM_IDS):
+		return {}
 	if d.has("character_profiles"):
 		if not (d["character_profiles"] is Dictionary):
 			return {}
@@ -302,6 +336,18 @@ static func validate(raw: Dictionary, valid_rooms: Dictionary, known_weapons: Di
 					return {}
 			for pmk in ["medkits_s", "medkits_m", "medkits_l", "veggie_extracts", "purge_cartridges", "battery_cells"]:
 				if prof.has(pmk) and (not _is_finite_num(prof[pmk]) or int(prof[pmk]) < 0):
+					return {}
+			if prof.has("credentials"):
+				if not _validate_bool_id_map(prof["credentials"], VALID_CREDENTIAL_IDS):
+					return {}
+				# Adendo §4: Felix's public inventory NEVER exposes service_access_card
+				if cpid == "felix" and bool((prof["credentials"] as Dictionary).get("service_access_card", false)):
+					return {}
+			if prof.has("key_items"):
+				if not _validate_bool_id_map(prof["key_items"], VALID_KEY_ITEM_IDS):
+					return {}
+				# Adendo §1: Equipment Manifest is recognized/collected ONLY by Felix
+				if cpid == "elisabeth" and bool((prof["key_items"] as Dictionary).get("equipment_manifest", false)):
 					return {}
 
 	return d

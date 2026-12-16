@@ -81,6 +81,7 @@ func _initialize() -> void:
 	await _test_r39_bloco2_world_state_persistence_and_save_v4(gs, lvl)
 	await _test_r40_bloco3_ma_rooms_and_survivor_npcs(gs, lvl)
 	await _test_r41_bloco4_rev11_services_medkits_autosave_and_gates(gs, eb, lvl)
+	await _test_r42_j09_01_contracts_nomenclature_portals_services_and_save_v4(gs, lvl)
 	await _test_bc009_r23_multitouch_focus_and_canceled(gs, lvl)
 	await _test_bc006_r22_end_run_idempotent(gs, eb, lvl)
 
@@ -2160,6 +2161,233 @@ func _test_r41_bloco4_rev11_services_medkits_autosave_and_gates(gs: Node, eb: No
 	gs.reset_run(false)
 	_check(not gs.campaign_mode and gs.medkits == 3 and gs.debug_workbench_override and gs.is_workbench_available(),
 		"R-41/D-A5: debug/prototype mode retains starter Medkits and workbench override")
+
+	_cleanup_test_saves(gs)
+	await process_frame
+
+
+func _test_r42_j09_01_contracts_nomenclature_portals_services_and_save_v4(gs: Node, lvl: Node) -> void:
+	# --- J09-T01: Active lore/docs/code strictly use "Wanley & Partners" (zero "Weldon" typo) ---
+	var scan_paths: Array[String] = [
+		"res://src/data/bio_database.gd",
+		"res://src/data/room_database.gd",
+		"res://docs/BIBLIA_OFICIAL_BIO_CRISIS.md",
+		"res://docs/REGISTRO_DE_DECISOES.md",
+	]
+	var bad_wp_hits: Array[String] = []
+	var has_wanley: bool = false
+	for sp in scan_paths:
+		if FileAccess.file_exists(sp):
+			var sf := FileAccess.open(sp, FileAccess.READ)
+			if sf != null:
+				var txt: String = sf.get_as_text()
+				sf.close()
+				if txt.to_lower().find("weldon") != -1:
+					bad_wp_hits.append(sp)
+				if txt.find("Wanley & Partners") != -1:
+					has_wanley = true
+	_check(bad_wp_hits.is_empty() and has_wanley,
+		"R-42/J09-T01: zero 'Weldon' variants in active lore/docs/code and 'Wanley & Partners' present (%s)" % str(bad_wp_hits))
+
+	# --- J09-T02 & Adendo §5: Planta v6.6 aliases, P13 on 3rd Floor, A08 reserved, EL01 T/P/A-only, X06 single sector ---
+	var p13_info: Dictionary = RoomDatabase.get_plan_code_info("P13")
+	var x06_info: Dictionary = RoomDatabase.get_plan_code_info("X06")
+	var an01_info: Dictionary = RoomDatabase.get_plan_code_info("AN01")
+	_check(str(p13_info.get("floor", "")) == "3rd Floor" and bool(p13_info.get("legacy_code", false))
+		and not RoomDatabase.is_valid_plan_room("A08") and RoomDatabase.is_reserved_plan_code("A08")
+		and RoomDatabase.get_plan_code_for_room("gala_hall") == "T02"
+		and RoomDatabase.get_plan_code_for_room("corridor") == "T04"
+		and RoomDatabase.get_plan_code_for_room("main_hall") == "T03",
+		"R-42/J09-T02: P13 preserved on 3rd Floor, A08 reserved (non-room), and active room aliases coherent")
+	_check(RoomDatabase.can_el01_stop_at("1st Floor") and RoomDatabase.can_el01_stop_at("2nd Floor")
+		and RoomDatabase.can_el01_stop_at("3rd Floor")
+		and not RoomDatabase.can_el01_stop_at("Basement") and not RoomDatabase.can_el01_stop_at("Rooftop")
+		and bool(x06_info.get("single_logical_sector", false)) and str(an01_info.get("side", "")) == "west",
+		"R-42/Adendo§5: EL01 stops strictly at 1st/2nd/3rd Floor (no B/R), X06 single logical sector, Annex west")
+
+	# --- J09-T03 / CF09-11: power_extended restores A04/T08 without releasing EL01, T14, A06, or the 5 external exits ---
+	gs.reset_run(true)
+	var pre_boss_power: bool = gs.activate_power_extended()
+	var a04_pre: bool = gs.can_pass_portal("a04_key_cabinet")
+	gs.set_story_flag("generator_boss_defeated")
+	var post_boss_power: bool = gs.activate_power_extended()
+	var a04_post: bool = gs.can_pass_portal("a04_key_cabinet")
+	var el01_after_power_only: bool = gs.can_pass_portal("el01_lift")
+	var t14_after_power_only: bool = gs.can_pass_portal("t14_workshop")
+	var exits_still_sealed: bool = (
+		not gs.can_pass_portal("t02_x03") and not gs.can_pass_portal("t01_east")
+		and not gs.can_pass_portal("t03_north") and not gs.can_pass_portal("t09_x06")
+		and not gs.can_pass_portal("t16_x06") and not gs.can_pass_portal("a06_entry")
+	)
+	_check(not pre_boss_power and not a04_pre and post_boss_power and a04_post and not el01_after_power_only and not t14_after_power_only and exits_still_sealed,
+		"R-42/J09-T03: power_extended requires 2nd boss, unlocks A04, keeps EL01/T14/A06 & all 5 external exits sealed")
+	gs.set_story_flag("t08_t14_release_command")
+	var t14_unlocked_via_t08: bool = bool(gs.attempt_unlock_portal("t14_workshop").get("allowed", false))
+	_check(t14_unlocked_via_t08 and gs.can_pass_portal("t14_workshop"),
+		"R-42/J09-T03: T14 unlocks only via T08 terminal command under extended power")
+
+	# --- J09-T04 & Adendo §3: A02 locked from inside until Lis unlocks & enters P13; Agatha exits once ---
+	var a02_locked_init: bool = not gs.can_pass_portal("a02_a09") and str(gs.evaluate_portal_access("a02_a09").get("reason", "")) == "locked_from_inside"
+	var agatha_too_early: bool = gs.resolve_agatha_arrival_in_p13()
+	var p13_no_key: bool = not gs.can_pass_portal("p13_entry")
+	gs.grant_key_item("meeting_room_key", "elisabeth")
+	var p13_unlock_ok: bool = bool(gs.attempt_unlock_portal("p13_entry").get("allowed", false))
+	var agatha_before_enter: bool = gs.resolve_agatha_arrival_in_p13()
+	gs.set_story_flag("elisabeth_entered_p13")
+	var agatha_arrived: bool = gs.resolve_agatha_arrival_in_p13()
+	var agatha_idempotent: bool = not gs.resolve_agatha_arrival_in_p13()
+	var a02_open_after: bool = gs.can_pass_portal("a02_a09")
+	_check(a02_locked_init and not agatha_too_early and p13_no_key and p13_unlock_ok and not agatha_before_enter and agatha_arrived and agatha_idempotent and a02_open_after,
+		"R-42/J09-T04/Adendo§3: A02 stays locked from inside until Lis unlocks & enters P13; Agatha exits once idempotently")
+
+	# --- J09-T05 & V6-05: Administrative Access Card unlocks A01/A03/EL01 (not A06/lockdown); physical unlock persists without transferring card ---
+	gs.grant_credential("administrative_access_card", "elisabeth")
+	var el01_ok: bool = bool(gs.attempt_unlock_portal("el01_lift").get("allowed", false))
+	var a01_ok: bool = bool(gs.attempt_unlock_portal("a01_entry").get("allowed", false))
+	var a03_ok: bool = bool(gs.attempt_unlock_portal("a03_entry").get("allowed", false))
+	var a06_still_closed: bool = not gs.can_pass_portal("a06_entry")
+	var x06_still_closed_admin: bool = not gs.can_pass_portal("t09_x06") and not gs.can_pass_portal("t16_x06")
+	_check(el01_ok and a01_ok and a03_ok and a06_still_closed and x06_still_closed_admin,
+		"R-42/J09-T05: Administrative Access Card unlocks EL01 (with power), A01, and A03; A06 and X06 remain sealed")
+
+	# Switch to Felix: Felix does NOT inherit Elisabeth's card, CAN pass physically unlocked A03,
+	# and unlocking S01 with Felix's operational_id does NOT transfer operational_id to Elisabeth!
+	gs.switch_protagonist("felix", Vector2(200.0, 200.0))
+	var felix_no_admin_card: bool = not gs.has_credential("administrative_access_card")
+	var felix_can_enter_open_a03: bool = gs.can_pass_portal("a03_entry")
+	gs.grant_credential("operational_id", "felix")
+	var felix_opens_s01: bool = bool(gs.attempt_unlock_portal("s01_entry").get("allowed", false))
+	# Adendo §1: Equipment Manifest visible & collectible ONLY by Felix (never Elisabeth)
+	var manifest_vis_felix: bool = gs.is_item_visible_to_character("equipment_manifest", "felix")
+	var manifest_vis_elis: bool = gs.is_item_visible_to_character("equipment_manifest", "elisabeth")
+	var manifest_elis_refused: bool = not gs.grant_key_item("equipment_manifest", "elisabeth")
+	var manifest_felix_ok: bool = gs.grant_key_item("equipment_manifest", "felix")
+	_check(felix_no_admin_card and felix_can_enter_open_a03 and felix_opens_s01 and manifest_vis_felix and not manifest_vis_elis and manifest_elis_refused and manifest_felix_ok,
+		"R-42/V6-05/Adendo§1: Credentials isolated per character, open A03/S01 persist physically, Equipment Manifest Felix-only")
+
+	gs.switch_protagonist("elisabeth", Vector2(200.0, 200.0))
+	_check(not gs.has_credential("operational_id") and gs.can_pass_portal("s01_entry") and not gs.has_key_item("equipment_manifest"),
+		"R-42/V6-05: Elisabeth passes Felix-unlocked S01 without receiving operational_id or Equipment Manifest")
+
+	# --- J09-T08 / V6-02 / CF09-10: Local Safe Room services never leak across rooms; S02 Purge independent of Agatha route ---
+	gs.set_safe_room_service("s01_sensory", "recharge", true)
+	var recharge_local_only: bool = gs.has_safe_room_service("s01_sensory", "recharge") and not gs.has_safe_room_service("s02_sensory", "recharge") and not gs.has_safe_room_service("s03_guardhouse", "recharge")
+	gs.in_safe_room = true
+	gs.active_safe_room_id = "s01_sensory"
+	gs.active_purge_station_id = "s01_purge"
+	gs.infection = 40.0
+	gs.purge_cartridges = 2
+	var s01_purge_blocked: bool = not gs.use_purge_station()
+	# Enable S02 Purge by administrative milestone (Agatha went to S01, NOT S02)
+	gs.set_story_flag("agatha_destination_s01")
+	gs.set_story_flag("s02_purge_milestone_reached")
+	gs.active_safe_room_id = "s02_sensory"
+	gs.active_purge_station_id = "s02_purge"
+	var s02_purge_ok: bool = gs.is_s02_purge_available() and gs.use_purge_station() and is_zero_approx(gs.infection) and gs.purge_cartridges == 1
+	gs.in_safe_room = false
+	gs.active_safe_room_id = ""
+	gs.active_purge_station_id = ""
+	_check(recharge_local_only and s01_purge_blocked and s02_purge_ok,
+		"R-42/V6-02/J09-T08: Safe Room services stay strictly local (S01 recharge != S02/S03) and S02 Purge works independently of Agatha's destination")
+
+	# --- Adendo §4 / J09-T12 / J09-T13: Service Access Card strict post-Boss-3 + departure gate & X06->AN01 (no 2nd credential) ---
+	var card_felix_refused: bool = not gs.grant_credential("service_access_card", "felix")
+	var card_pre_boss3: bool = gs.is_service_access_card_available() or gs.is_item_visible_to_character("service_access_card", "elisabeth")
+	gs.set_story_flag("third_boss_defeated")
+	var card_before_dialogue: bool = gs.is_service_access_card_available()
+	gs.set_story_flag("boss3_post_dialogue_seen")
+	var card_before_departure: bool = gs.is_service_access_card_available()
+	gs.set_story_flag("felix_departed_after_boss3")
+	var card_now_avail: bool = gs.is_service_access_card_available() and gs.is_item_visible_to_character("service_access_card", "elisabeth")
+	var card_collect_1: bool = gs.collect_service_access_card("elisabeth")
+	var card_collect_2: bool = gs.collect_service_access_card("elisabeth")
+	_check(card_felix_refused and not card_pre_boss3 and not card_before_dialogue and not card_before_departure and card_now_avail and card_collect_1 and not card_collect_2,
+		"R-42/Adendo§4/J09-T12: Service Access Card never on Felix, invisible until Boss 3 death + dialogue + Felix departure, unique pickup")
+
+	var x06_an01_before: bool = gs.can_pass_portal("x06_an01")
+	var t09_x06_ok: bool = bool(gs.attempt_unlock_portal("t09_x06").get("allowed", false))
+	var t16_x06_ok: bool = bool(gs.attempt_unlock_portal("t16_x06").get("allowed", false))
+	var x06_an01_after: bool = gs.can_pass_portal("x06_an01")
+	var social_exits_still_sealed: bool = (
+		not gs.can_pass_portal("t02_x03") and not gs.can_pass_portal("t01_east")
+		and not gs.can_pass_portal("t03_north") and not gs.can_pass_portal("a06_entry")
+	)
+	var portal_door_check_open: bool = not bool(lvl._is_door_locked({"id": "door_t09_x06", "portal_id": "t09_x06"}))
+	var portal_door_check_sealed: bool = bool(lvl._is_door_locked({"id": "door_t02_x03", "portal_id": "t02_x03"}))
+	_check(not x06_an01_before and t09_x06_ok and t16_x06_ok and x06_an01_after and social_exits_still_sealed and portal_door_check_open and portal_door_check_sealed,
+		"R-42/J09-T13/Adendo§5: Service Access Card opens ONLY T09/T16->X06 + lateral X06->AN01 (no 2nd card); T02/T01/T03/A06 stay sealed")
+
+	# --- J09-T14: Optional T09 Arsenal (3 independent items in any order; Meeting Room Key != Security Cabinet Key; independent of T09->X06) ---
+	gs.reset_run(true)
+	gs.grant_key_item("meeting_room_key", "elisabeth")
+	gs.grant_key_item("emergency_crank", "elisabeth")
+	gs.grant_key_item("mechanical_adapter", "elisabeth")
+	var arsenal_missing_3rd: bool = not gs.can_open_t09_arsenal("elisabeth")
+	gs.grant_key_item("security_cabinet_key", "elisabeth")
+	var arsenal_opened: bool = bool(gs.attempt_open_t09_arsenal("elisabeth").get("allowed", false))
+	var t09_exit_still_locked: bool = not gs.can_pass_portal("t09_x06")
+	_check(arsenal_missing_3rd and arsenal_opened and t09_exit_still_locked,
+		"R-42/J09-T14: T09 Arsenal requires all 3 distinct items (crank+adapter+cabinet key) and stays independent of T09->X06")
+
+	# --- Save v4 additive persistence, legacy keycard non-escalation & tamper rejection before reset_run() ---
+	gs.set_safe_room_service("s01_sensory", "recharge", true)
+	gs.grant_credential("administrative_access_card", "elisabeth")
+	gs.grant_credential("operational_id", "felix")
+	gs.grant_key_item("equipment_manifest", "felix")
+	gs.set_story_flag("generator_boss_defeated")
+	gs.activate_power_extended()
+	gs.attempt_unlock_portal("a03_entry")
+	_cleanup_test_saves(gs)
+	_check(gs.save_game(Vector2(250.0, 450.0)), "R-42/Save v4: save with portals, local services & per-character credentials succeeds")
+	gs.reset_run(true)
+	_check(gs.load_game(true) and gs.has_safe_room_service("s01_sensory", "recharge") and not gs.has_safe_room_service("s02_sensory", "recharge")
+		and gs.has_credential("administrative_access_card", "elisabeth") and not gs.has_credential("operational_id", "elisabeth")
+		and gs.has_credential("operational_id", "felix") and gs.has_key_item("equipment_manifest", "felix")
+		and bool(gs.world_state.get_portal_state("a03_entry").get("unlocked_physical", false))
+		and bool(gs.world_state.get_portal_state("t09_arsenal_cabinet").get("unlocked_physical", false)),
+		"R-42/Save v4: reload restores local services, decoupled portal unlocks & isolated character credentials/key_items")
+
+	# Legacy v3 has_keycard=true migrates strictly to legacy_evac_keycard (never unlocks v0.9 portals)
+	var pri_p: String = str(gs.get_save_paths()["primary"])
+	_cleanup_test_saves(gs)
+	var v3_leg_kc: Dictionary = {
+		"version": 3, "room_id": "corridor", "player_x": 150.0, "player_y": 200.0,
+		"active_character_index": 0, "level": 1, "exp": 0, "exp_to_next": 3,
+		"hp": 300, "max_hp": 445, "battery": 100.0, "max_battery": 100.0, "base_attack": 25, "bp": 5,
+		"has_keycard": true,
+	}
+	var fl := FileAccess.open(pri_p, FileAccess.WRITE)
+	fl.store_string(JSON.stringify(v3_leg_kc))
+	fl.close()
+	var leg_ok: bool = gs.load_game(true)
+	_check(leg_ok and gs.has_credential("legacy_evac_keycard", "elisabeth") and not gs.can_pass_portal("a01_entry") and not gs.can_pass_portal("t09_x06"),
+		"R-42/Save v4: legacy v3 has_keycard migrates strictly to legacy_evac_keycard without escalating to v0.9 portals")
+
+	# Tampered Save v4 payloads rejected BEFORE reset_run() (sentinel bp=7777 untouched)
+	gs.bp = 7777
+	var base_v4: Dictionary = gs._build_save_payload(Vector2(150.0, 200.0), "manual")
+	var tamper_cases: Array[Dictionary] = []
+	var t1_a06: Dictionary = base_v4.duplicate(true)
+	(t1_a06["world_state"]["door_states"]["a06_entry"] as Dictionary)["unlocked_physical"] = true
+	tamper_cases.append(t1_a06)
+	var t2_felix_card: Dictionary = base_v4.duplicate(true)
+	t2_felix_card["character_profiles"]["felix"] = {"hp": 400, "max_hp": 400, "credentials": {"service_access_card": true}}
+	tamper_cases.append(t2_felix_card)
+	var t3_elis_manifest: Dictionary = base_v4.duplicate(true)
+	t3_elis_manifest["character_profiles"]["elisabeth"]["key_items"] = {"equipment_manifest": true}
+	tamper_cases.append(t3_elis_manifest)
+	var t4_bad_svc: Dictionary = base_v4.duplicate(true)
+	(t4_bad_svc["world_state"]["installed_services"]["s01_sensory"] as Dictionary)["free_hp_hack"] = true
+	tamper_cases.append(t4_bad_svc)
+	var all_rejected: bool = true
+	for tc in tamper_cases:
+		var ft := FileAccess.open(pri_p, FileAccess.WRITE)
+		ft.store_string(JSON.stringify(tc))
+		ft.close()
+		if gs.load_game(true):
+			all_rejected = false
+	_check(all_rejected and gs.bp == 7777,
+		"R-42/Save v4: tampered v4 saves (sealed A06 unlock, Felix service_access_card, Lis equipment_manifest, bad service) rejected BEFORE reset_run")
 
 	_cleanup_test_saves(gs)
 	await process_frame

@@ -950,8 +950,11 @@ func _update_nearby_interactable() -> void:
 			EventBus.interaction_prompt_changed.emit(true, lbl)
 
 
-## REV 1.1 (TM-01 / A19 / A20): Generic unlock_flag support (e.g., s03_unlocked) + legacy gala_south fallback.
+## REV 1.1 (TM-01 / A19 / A20) + J09-01: Decoupled portal_id support + generic unlock_flag + legacy gala_south fallback.
 func _is_door_locked(door_data: Dictionary) -> bool:
+	var portal_id: String = str(door_data.get("portal_id", ""))
+	if portal_id != "":
+		return not GameState.can_pass_portal(portal_id)
 	if not bool(door_data.get("locked", false)):
 		return false
 	var uflag: String = str(door_data.get("unlock_flag", ""))
@@ -1034,6 +1037,7 @@ func trigger_interact() -> void:
 		elif kind == "keycard":
 			GameState.collected_pickups[pid] = true
 			GameState.has_keycard = true
+			GameState.grant_credential("legacy_evac_keycard")
 			GameState.set_story_flag("corridor_keycard_obtained")
 			active_pickups.erase(data)
 			AudioManager.play_sfx("level_up", -2.5, 0.0)
@@ -1090,7 +1094,15 @@ func trigger_interact() -> void:
 		EventBus.interaction_prompt_changed.emit(false, "")
 
 	elif itype == "door":
-		if _is_door_locked(data):
+		var door_portal_id: String = str(data.get("portal_id", ""))
+		if door_portal_id != "":
+			var pres: Dictionary = GameState.attempt_unlock_portal(door_portal_id)
+			if not bool(pres.get("allowed", false)):
+				AudioManager.play_sfx("player_hurt", -6.0, 0.1)
+				var pmsg: String = str(data.get("locked_message", "Esta porta está trancada."))
+				EventBus.toast_message.emit(pmsg, Color(1.0, 0.55, 0.35))
+				return
+		elif _is_door_locked(data):
 			AudioManager.play_sfx("player_hurt", -6.0, 0.1)
 			var msg: String = str(data.get("locked_message", "Esta porta está trancada."))
 			EventBus.toast_message.emit(msg, Color(1.0, 0.55, 0.35))

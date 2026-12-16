@@ -46,8 +46,143 @@ const ITEM_REWARDS: Dictionary = {
 }
 
 
+const FLOOR_ALIASES: Dictionary = {
+	"T": "1st Floor",
+	"P": "2nd Floor",
+	"A": "3rd Floor",
+	"B": "Basement",
+	"R": "Rooftop",
+	"AN": "Professional Annex",
+	"X": "Exterior",
+}
+
+## Adendo §5 (Planta v6.6): EL01 stops strictly at 1st, 2nd, and 3rd Floor (no Basement/Rooftop playable stops).
+const EL01_ALLOWED_FLOORS: Array[String] = ["1st Floor", "2nd Floor", "3rd Floor"]
+
+## CF09-05 / J09-T02: A08 is editorial-reserved and MUST NOT be created as a room.
+const RESERVED_UNASSIGNED_PLAN_CODES: Array[String] = ["A08"]
+
+## Maps implemented Godot room_ids to canonical Planta v6.6 aliases (plan codes != .tscn scene names).
+const ROOM_ID_TO_PLAN_CODE: Dictionary = {
+	"gala_hall": "T02",
+	"corridor": "T04",
+	"main_hall": "T03",
+}
+
+## Canonical Planta Integrada v6.6 + Adendo PDF alias catalog (data keys/aliases only; unbuilt rooms stay out of ROOM_META).
+const PLAN_CODE_REGISTRY: Dictionary = {
+	# 1st Floor (T)
+	"T01": {"name": "Reception (East Entrance)", "floor": "1st Floor", "prefix": "T"},
+	"T02": {"name": "Gala Hall", "floor": "1st Floor", "prefix": "T", "room_id": "gala_hall"},
+	"T03": {"name": "Main Hall / Atrium", "floor": "1st Floor", "prefix": "T", "room_id": "main_hall"},
+	"T04": {"name": "East Corridor (L-Shape)", "floor": "1st Floor", "prefix": "T", "room_id": "corridor"},
+	"T05": {"name": "Kitchen", "floor": "1st Floor", "prefix": "T"},
+	"T06": {"name": "Cafeteria", "floor": "1st Floor", "prefix": "T"},
+	"T07": {"name": "Food Storage", "floor": "1st Floor", "prefix": "T"},
+	"T08": {"name": "Security Central (Workbench & Controls)", "floor": "1st Floor", "prefix": "T"},
+	"T09": {"name": "Receiving Zone (integrated with T07)", "floor": "1st Floor", "prefix": "T", "integrated_with": "T07"},
+	"T10": {"name": "Vertical Vestibule", "floor": "1st Floor", "prefix": "T"},
+	"T11": {"name": "Operational Office", "floor": "1st Floor", "prefix": "T"},
+	"T13": {"name": "Restrooms", "floor": "1st Floor", "prefix": "T"},
+	"T14": {"name": "Maintenance Workshop", "floor": "1st Floor", "prefix": "T"},
+	"T15": {"name": "Technical Storage", "floor": "1st Floor", "prefix": "T"},
+	"T16": {"name": "Technical Circulation", "floor": "1st Floor", "prefix": "T"},
+	"S01": {"name": "Sensory Room S01 (Safe Room)", "floor": "1st Floor", "prefix": "T", "safe_room_id": "s01_sensory"},
+	# 2nd Floor (P)
+	"P01": {"name": "Classroom 01 (Elisabeth)", "floor": "2nd Floor", "prefix": "P"},
+	"P02": {"name": "Classroom 02", "floor": "2nd Floor", "prefix": "P"},
+	"P03": {"name": "Library", "floor": "2nd Floor", "prefix": "P"},
+	"P04": {"name": "Dormitory A", "floor": "2nd Floor", "prefix": "P"},
+	"P05": {"name": "Central Corridor", "floor": "2nd Floor", "prefix": "P"},
+	"P06": {"name": "Dormitory B", "floor": "2nd Floor", "prefix": "P"},
+	"P07": {"name": "Pedagogical Directorate", "floor": "2nd Floor", "prefix": "P"},
+	"P08": {"name": "School Archive", "floor": "2nd Floor", "prefix": "P"},
+	"P09": {"name": "West Circulation", "floor": "2nd Floor", "prefix": "P"},
+	"P10": {"name": "Teachers / Coordination", "floor": "2nd Floor", "prefix": "P"},
+	"P11": {"name": "East Circulation", "floor": "2nd Floor", "prefix": "P"},
+	"P12": {"name": "Medical Service", "floor": "2nd Floor", "prefix": "P"},
+	"P14": {"name": "Restrooms / Lounge", "floor": "2nd Floor", "prefix": "P"},
+	"P15": {"name": "Physics & Science Lab", "floor": "2nd Floor", "prefix": "P"},
+	"P16": {"name": "Computer Lab", "floor": "2nd Floor", "prefix": "P"},
+	"P17": {"name": "Tech Circulation", "floor": "2nd Floor", "prefix": "P"},
+	"S02": {"name": "Sensory Room S02 (Safe Room)", "floor": "2nd Floor", "prefix": "P", "safe_room_id": "s02_sensory"},
+	# 3rd Floor (A) — P13 preserved as legacy code on 3rd Floor; A08 intentionally absent!
+	"A01": {"name": "Executive Office", "floor": "3rd Floor", "prefix": "A"},
+	"A02": {"name": "Executive Secretariat (Agatha Initial Refuge)", "floor": "3rd Floor", "prefix": "A"},
+	"A03": {"name": "Finance", "floor": "3rd Floor", "prefix": "A"},
+	"A04": {"name": "Communications (Key Cabinet)", "floor": "3rd Floor", "prefix": "A"},
+	"A05": {"name": "Memorial / Gallery", "floor": "3rd Floor", "prefix": "A"},
+	"A06": {"name": "Historical Archive", "floor": "3rd Floor", "prefix": "A", "closed_in_v09": true},
+	"A07": {"name": "Pantry / Restrooms", "floor": "3rd Floor", "prefix": "A"},
+	"A09": {"name": "Administrative Circulation", "floor": "3rd Floor", "prefix": "A"},
+	"P13": {"name": "Meeting Room", "floor": "3rd Floor", "prefix": "A", "legacy_code": true},
+	# Basement (B)
+	"B01": {"name": "Technical Corridor (Basement)", "floor": "Basement", "prefix": "B"},
+	"B02": {"name": "Server Room", "floor": "Basement", "prefix": "B"},
+	"B03": {"name": "Electrical Central", "floor": "Basement", "prefix": "B"},
+	"B04": {"name": "Machine Room / Generators (2nd Boss Arena)", "floor": "Basement", "prefix": "B"},
+	"B05": {"name": "Laundry / Linen Room", "floor": "Basement", "prefix": "B"},
+	"B06": {"name": "Basement Storage (Emergency Crank)", "floor": "Basement", "prefix": "B"},
+	# Rooftop (R)
+	"R01": {"name": "Main Rooftop", "floor": "Rooftop", "prefix": "R"},
+	"R02": {"name": "Skylight Axis", "floor": "Rooftop", "prefix": "R"},
+	"R03": {"name": "Machine House (SP05)", "floor": "Rooftop", "prefix": "R"},
+	# Exterior (X) — Adendo §5: X06 + support is a single logical sector with 2 doors (T09 & T16)
+	"X01": {"name": "Parking", "floor": "Exterior", "prefix": "X"},
+	"X02": {"name": "East Entrance Exterior", "floor": "Exterior", "prefix": "X"},
+	"X03": {"name": "Front Courtyard (Obstructed)", "floor": "Exterior", "prefix": "X"},
+	"X04": {"name": "Alleyway", "floor": "Exterior", "prefix": "X"},
+	"X05": {"name": "Side Garden", "floor": "Exterior", "prefix": "X"},
+	"X06": {"name": "Service Yard & Support (Single Logical Sector)", "floor": "Exterior", "prefix": "X", "single_logical_sector": true, "entry_portals": ["t09_x06", "t16_x06"], "lateral_link": "x06_an01"},
+	"X07": {"name": "Guardhouse Exterior", "floor": "Exterior", "prefix": "X"},
+	"S03": {"name": "Guardhouse Safe Room S03", "floor": "Exterior", "prefix": "X", "safe_room_id": "s03_guardhouse"},
+	# Professional Annex (AN) — West side per Adendo §5 / CF09-12
+	"AN01": {"name": "Annex Reception & Coordination", "floor": "Professional Annex", "prefix": "AN", "side": "west"},
+	"AN02": {"name": "Theoretical Training", "floor": "Professional Annex", "prefix": "AN", "side": "west"},
+	"AN03": {"name": "Vocational Workshop", "floor": "Professional Annex", "prefix": "AN", "side": "west"},
+	"AN04": {"name": "Annex IT & Alumni Records", "floor": "Professional Annex", "prefix": "AN", "side": "west"},
+	"AN05": {"name": "Assessments (Nutritional & Clinical Records)", "floor": "Professional Annex", "prefix": "AN", "side": "west"},
+	"AN06": {"name": "Annex Storage & Support", "floor": "Professional Annex", "prefix": "AN", "side": "west"},
+	# Vertical Axes
+	"EL01": {"name": "Elevator EL01", "floor": "Vertical", "prefix": "EL", "allowed_floors": ["1st Floor", "2nd Floor", "3rd Floor"]},
+	"E01": {"name": "Main Stairway E01", "floor": "Vertical", "prefix": "E", "links_basement_to_1st": true},
+}
+
+
 static func has_room(room_id: String) -> bool:
 	return ROOM_META.has(room_id)
+
+
+static func get_floor_display_name(prefix: String) -> String:
+	return str(FLOOR_ALIASES.get(prefix, ""))
+
+
+static func get_plan_code_for_room(room_id: String) -> String:
+	return str(ROOM_ID_TO_PLAN_CODE.get(room_id, ""))
+
+
+static func is_reserved_plan_code(code: String) -> bool:
+	return RESERVED_UNASSIGNED_PLAN_CODES.has(code)
+
+
+static func is_valid_plan_room(code: String) -> bool:
+	if is_reserved_plan_code(code):
+		return false
+	return PLAN_CODE_REGISTRY.has(code)
+
+
+static func get_plan_code_info(code: String) -> Dictionary:
+	if is_valid_plan_room(code):
+		return (PLAN_CODE_REGISTRY[code] as Dictionary).duplicate(true)
+	return {}
+
+
+static func get_el01_allowed_floors() -> Array[String]:
+	return EL01_ALLOWED_FLOORS.duplicate()
+
+
+static func can_el01_stop_at(floor_name: String) -> bool:
+	return EL01_ALLOWED_FLOORS.has(floor_name)
 
 
 static func is_ma_no_spawn_room(room_data: Dictionary) -> bool:

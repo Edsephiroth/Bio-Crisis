@@ -44,6 +44,222 @@ const EVOLUTION_RULES: Array[Dictionary] = [
 const VALID_NPC_STATES: Array[String] = ["safe", "injured", "contaminated", "dead", "turned_d01"]
 const VALID_NPC_BIO_GRADES: Array[String] = ["none", "D-00", "D-01"]
 const VALID_MA_MODES: Array[String] = ["none", "contemplative", "anticipatory", "post_traumatic", "false_safety"]
+const VALID_SAFE_ROOM_SERVICES: Array[String] = ["recharge", "purge"]
+const DEFAULT_SAFE_ROOM_IDS: Array[String] = ["s01_sensory", "s02_sensory", "s03_guardhouse"]
+
+## J09-01: Canonical Planta v6.6 + Adendo PDF decoupled portal contracts.
+## Possession/credential, authorization, physical unlock, power_extended, locked_from_inside, and lockdown
+## are strictly independent dimensions. Each portal shares one bidirectional physical state.
+const DEFAULT_PORTAL_CONTRACTS: Dictionary = {
+	"s01_entry": {
+		"unlocked_physical": false,
+		"locked_from_inside": false,
+		"requires_power_extended": false,
+		"lockdown_sealed": false,
+		"sealed_for_scope": false,
+		"required_credentials_all": [],
+		"required_credentials_any": ["operational_id", "supervisor_id", "executive_auth", "administrative_access_card"],
+		"required_key_items_all": [],
+		"required_flags_all": [],
+		"required_flags_any": [],
+		"exceptional_override_credentials": [],
+	},
+	"a04_key_cabinet": {
+		"unlocked_physical": false,
+		"locked_from_inside": false,
+		"requires_power_extended": true,
+		"lockdown_sealed": false,
+		"sealed_for_scope": false,
+		"required_credentials_all": [],
+		"required_credentials_any": [],
+		"required_key_items_all": [],
+		"required_flags_all": [],
+		"required_flags_any": [],
+		"exceptional_override_credentials": [],
+	},
+	"a02_a09": {
+		"unlocked_physical": false,
+		"locked_from_inside": true,
+		"requires_power_extended": false,
+		"lockdown_sealed": false,
+		"sealed_for_scope": false,
+		"required_credentials_all": [],
+		"required_credentials_any": [],
+		"required_key_items_all": [],
+		"required_flags_all": [],
+		"required_flags_any": [],
+		"exceptional_override_credentials": [],
+	},
+	"p13_entry": {
+		"unlocked_physical": false,
+		"locked_from_inside": false,
+		"requires_power_extended": false,
+		"lockdown_sealed": false,
+		"sealed_for_scope": false,
+		"required_credentials_all": [],
+		"required_credentials_any": [],
+		"required_key_items_all": ["meeting_room_key"],
+		"required_flags_all": [],
+		"required_flags_any": [],
+		"exceptional_override_credentials": [],
+	},
+	"a01_entry": {
+		"unlocked_physical": false,
+		"locked_from_inside": false,
+		"requires_power_extended": false,
+		"lockdown_sealed": false,
+		"sealed_for_scope": false,
+		"required_credentials_all": [],
+		"required_credentials_any": ["administrative_access_card"],
+		"required_key_items_all": [],
+		"required_flags_all": [],
+		"required_flags_any": [],
+		"exceptional_override_credentials": [],
+	},
+	"a03_entry": {
+		"unlocked_physical": false,
+		"locked_from_inside": false,
+		"requires_power_extended": false,
+		"lockdown_sealed": false,
+		"sealed_for_scope": false,
+		"required_credentials_all": [],
+		"required_credentials_any": ["administrative_access_card"],
+		"required_key_items_all": [],
+		"required_flags_all": [],
+		"required_flags_any": [],
+		"exceptional_override_credentials": [],
+	},
+	"a06_entry": {
+		"unlocked_physical": false,
+		"locked_from_inside": false,
+		"requires_power_extended": false,
+		"lockdown_sealed": false,
+		"sealed_for_scope": true,
+		"required_credentials_all": [],
+		"required_credentials_any": [],
+		"required_key_items_all": [],
+		"required_flags_all": [],
+		"required_flags_any": [],
+		"exceptional_override_credentials": [],
+	},
+	"el01_lift": {
+		"unlocked_physical": false,
+		"locked_from_inside": false,
+		"requires_power_extended": true,
+		"lockdown_sealed": false,
+		"sealed_for_scope": false,
+		"required_credentials_all": [],
+		"required_credentials_any": ["administrative_access_card"],
+		"required_key_items_all": [],
+		"required_flags_all": [],
+		"required_flags_any": [],
+		"exceptional_override_credentials": [],
+	},
+	"t14_workshop": {
+		"unlocked_physical": false,
+		"locked_from_inside": false,
+		"requires_power_extended": true,
+		"lockdown_sealed": false,
+		"sealed_for_scope": false,
+		"required_credentials_all": [],
+		"required_credentials_any": [],
+		"required_key_items_all": [],
+		"required_flags_all": ["t08_t14_release_command"],
+		"required_flags_any": [],
+		"exceptional_override_credentials": [],
+	},
+	"t09_x06": {
+		"unlocked_physical": false,
+		"locked_from_inside": false,
+		"requires_power_extended": false,
+		"lockdown_sealed": true,
+		"sealed_for_scope": false,
+		"required_credentials_all": [],
+		"required_credentials_any": [],
+		"required_key_items_all": [],
+		"required_flags_all": [],
+		"required_flags_any": [],
+		"exceptional_override_credentials": ["service_access_card"],
+	},
+	"t16_x06": {
+		"unlocked_physical": false,
+		"locked_from_inside": false,
+		"requires_power_extended": false,
+		"lockdown_sealed": true,
+		"sealed_for_scope": false,
+		"required_credentials_all": [],
+		"required_credentials_any": [],
+		"required_key_items_all": [],
+		"required_flags_all": [],
+		"required_flags_any": [],
+		"exceptional_override_credentials": ["service_access_card"],
+	},
+	"t02_x03": {
+		"unlocked_physical": false,
+		"locked_from_inside": false,
+		"requires_power_extended": false,
+		"lockdown_sealed": true,
+		"sealed_for_scope": true,
+		"required_credentials_all": [],
+		"required_credentials_any": [],
+		"required_key_items_all": [],
+		"required_flags_all": [],
+		"required_flags_any": [],
+		"exceptional_override_credentials": [],
+	},
+	"t01_east": {
+		"unlocked_physical": false,
+		"locked_from_inside": false,
+		"requires_power_extended": false,
+		"lockdown_sealed": true,
+		"sealed_for_scope": true,
+		"required_credentials_all": [],
+		"required_credentials_any": [],
+		"required_key_items_all": [],
+		"required_flags_all": [],
+		"required_flags_any": [],
+		"exceptional_override_credentials": [],
+	},
+	"t03_north": {
+		"unlocked_physical": false,
+		"locked_from_inside": false,
+		"requires_power_extended": false,
+		"lockdown_sealed": true,
+		"sealed_for_scope": true,
+		"required_credentials_all": [],
+		"required_credentials_any": [],
+		"required_key_items_all": [],
+		"required_flags_all": [],
+		"required_flags_any": [],
+		"exceptional_override_credentials": [],
+	},
+	"x06_an01": {
+		"unlocked_physical": false,
+		"locked_from_inside": false,
+		"requires_power_extended": false,
+		"lockdown_sealed": false,
+		"sealed_for_scope": false,
+		"required_credentials_all": [],
+		"required_credentials_any": [],
+		"required_key_items_all": [],
+		"required_flags_all": [],
+		"required_flags_any": ["x06_accessible"],
+		"exceptional_override_credentials": [],
+	},
+	"t09_arsenal_cabinet": {
+		"unlocked_physical": false,
+		"locked_from_inside": false,
+		"requires_power_extended": false,
+		"lockdown_sealed": false,
+		"sealed_for_scope": false,
+		"required_credentials_all": [],
+		"required_credentials_any": [],
+		"required_key_items_all": ["emergency_crank", "mechanical_adapter", "security_cabinet_key"],
+		"required_flags_all": [],
+		"required_flags_any": [],
+		"exceptional_override_credentials": [],
+	},
+}
 
 var world_eligible_sec: float = 0.0
 var story_flags: Dictionary = {}
@@ -51,6 +267,8 @@ var unlocked_documents: Dictionary = {}
 var enemies: Dictionary = {}
 var npcs: Dictionary = {}
 var ma_policies: Dictionary = {}
+var installed_services: Dictionary = {}
+var door_states: Dictionary = {}
 
 
 static func resolve_canonical_id(raw_id: String) -> String:
@@ -73,7 +291,151 @@ func reset() -> void:
 	enemies = {}
 	npcs = {}
 	ma_policies = {}
+	installed_services = {}
+	door_states = {}
+	seed_default_services()
+	seed_default_portal_contracts()
 	seed_all_rooms()
+
+
+func seed_default_services() -> void:
+	for srid in DEFAULT_SAFE_ROOM_IDS:
+		if not installed_services.has(srid):
+			installed_services[srid] = {"recharge": false, "purge": false}
+
+
+func set_safe_room_service(safe_room_id: String, service_name: String, enabled: bool) -> bool:
+	if safe_room_id == "" or not VALID_SAFE_ROOM_SERVICES.has(service_name):
+		return false
+	if not installed_services.has(safe_room_id):
+		installed_services[safe_room_id] = {"recharge": false, "purge": false}
+	var rec: Dictionary = installed_services[safe_room_id] as Dictionary
+	rec[service_name] = enabled
+	return true
+
+
+func has_safe_room_service(safe_room_id: String, service_name: String) -> bool:
+	if safe_room_id == "" or not VALID_SAFE_ROOM_SERVICES.has(service_name):
+		return false
+	if not installed_services.has(safe_room_id):
+		return false
+	return bool((installed_services[safe_room_id] as Dictionary).get(service_name, false))
+
+
+func seed_default_portal_contracts() -> void:
+	for pid_v in DEFAULT_PORTAL_CONTRACTS.keys():
+		var pid: String = str(pid_v)
+		if not door_states.has(pid):
+			var tmpl: Dictionary = (DEFAULT_PORTAL_CONTRACTS[pid] as Dictionary).duplicate(true)
+			tmpl["id"] = pid
+			door_states[pid] = tmpl
+
+
+func get_portal_state(portal_id: String) -> Dictionary:
+	if door_states.has(portal_id):
+		return (door_states[portal_id] as Dictionary).duplicate(true)
+	return {}
+
+
+func set_portal_physical_unlocked(portal_id: String, unlocked: bool = true) -> bool:
+	if not door_states.has(portal_id):
+		return false
+	var rec: Dictionary = door_states[portal_id] as Dictionary
+	if bool(rec.get("sealed_for_scope", false)) and unlocked:
+		return false
+	rec["unlocked_physical"] = unlocked
+	if unlocked and (portal_id == "t09_x06" or portal_id == "t16_x06"):
+		set_story_flag("x06_accessible")
+	return true
+
+
+func set_portal_locked_from_inside(portal_id: String, locked: bool) -> bool:
+	if not door_states.has(portal_id):
+		return false
+	var rec: Dictionary = door_states[portal_id] as Dictionary
+	rec["locked_from_inside"] = locked
+	if not locked and portal_id == "a02_a09":
+		rec["unlocked_physical"] = true
+	return true
+
+
+## Evaluates decoupled portal access rules in either direction using a single canonical portal state.
+func evaluate_portal_access(portal_id: String, actor_credentials: Dictionary, actor_key_items: Dictionary, power_extended_flag: bool) -> Dictionary:
+	if not door_states.has(portal_id):
+		return {"allowed": false, "reason": "unknown_portal", "unlocked_by_exception": false}
+	var rec: Dictionary = door_states[portal_id] as Dictionary
+	if bool(rec.get("sealed_for_scope", false)):
+		return {"allowed": false, "reason": "sealed_for_scope", "unlocked_by_exception": false}
+	if bool(rec.get("locked_from_inside", false)):
+		return {"allowed": false, "reason": "locked_from_inside", "unlocked_by_exception": false}
+	# Bidirectional physical unlock persists for all characters & directions once unlocked,
+	# provided power requirements (e.g. powered lift/terminal) are still satisfied.
+	if bool(rec.get("unlocked_physical", false)):
+		if bool(rec.get("requires_power_extended", false)) and not power_extended_flag:
+			return {"allowed": false, "reason": "requires_power_extended", "unlocked_by_exception": false}
+		return {"allowed": true, "reason": "unlocked_physical", "unlocked_by_exception": false}
+	if bool(rec.get("requires_power_extended", false)) and not power_extended_flag:
+		return {"allowed": false, "reason": "requires_power_extended", "unlocked_by_exception": false}
+
+	# Lockdown check: only explicit exceptional override credentials can bypass lockdown_sealed
+	# (never generators, never Agatha's administrative card, never global unsealing).
+	var used_exception: bool = false
+	if bool(rec.get("lockdown_sealed", false)):
+		var exc_list: Array = rec.get("exceptional_override_credentials", []) as Array
+		var has_exc: bool = false
+		for ec_v in exc_list:
+			if bool(actor_credentials.get(str(ec_v), false)):
+				has_exc = true
+				break
+		if not has_exc:
+			return {"allowed": false, "reason": "lockdown_sealed", "unlocked_by_exception": false}
+		used_exception = true
+
+	# AND credentials
+	for req_c_v in (rec.get("required_credentials_all", []) as Array):
+		if not bool(actor_credentials.get(str(req_c_v), false)):
+			return {"allowed": false, "reason": "missing_credential", "unlocked_by_exception": false}
+	# OR credentials
+	var any_creds: Array = rec.get("required_credentials_any", []) as Array
+	if not any_creds.is_empty():
+		var matched_any_c: bool = false
+		for ac_v in any_creds:
+			if bool(actor_credentials.get(str(ac_v), false)):
+				matched_any_c = true
+				break
+		if not matched_any_c:
+			return {"allowed": false, "reason": "missing_credential", "unlocked_by_exception": false}
+
+	# AND key items (order-independent, e.g., T09 optional arsenal requires all 3 items)
+	for req_k_v in (rec.get("required_key_items_all", []) as Array):
+		if not bool(actor_key_items.get(str(req_k_v), false)):
+			return {"allowed": false, "reason": "missing_key_item", "unlocked_by_exception": false}
+
+	# AND story flags
+	for req_f_v in (rec.get("required_flags_all", []) as Array):
+		if not has_story_flag(str(req_f_v)):
+			return {"allowed": false, "reason": "missing_flag", "unlocked_by_exception": false}
+	# OR story flags
+	var any_flags: Array = rec.get("required_flags_any", []) as Array
+	if not any_flags.is_empty():
+		var matched_any_f: bool = false
+		for af_v in any_flags:
+			if has_story_flag(str(af_v)):
+				matched_any_f = true
+				break
+		if not matched_any_f:
+			return {"allowed": false, "reason": "missing_flag", "unlocked_by_exception": false}
+
+	return {"allowed": true, "reason": "authorized", "unlocked_by_exception": used_exception}
+
+
+## Attempts to physically unlock a portal. Persists unlocked_physical for both directions & both protagonists
+## without ever transferring the actor's personal credentials.
+func attempt_unlock_portal(portal_id: String, actor_credentials: Dictionary, actor_key_items: Dictionary, power_extended_flag: bool) -> Dictionary:
+	var eval_res: Dictionary = evaluate_portal_access(portal_id, actor_credentials, actor_key_items, power_extended_flag)
+	if bool(eval_res.get("allowed", false)):
+		set_portal_physical_unlocked(portal_id, true)
+	return eval_res
 
 
 func seed_all_rooms() -> void:
@@ -794,6 +1156,14 @@ func serialize() -> Dictionary:
 			"applied_event_ids": nev_copy,
 			"converted_enemy_id": str(nrec.get("converted_enemy_id", "")),
 		}
+	var doors_out: Dictionary = {}
+	for pid_v in door_states.keys():
+		var pid: String = str(pid_v)
+		var drec: Dictionary = door_states[pid] as Dictionary
+		doors_out[pid] = {
+			"unlocked_physical": bool(drec.get("unlocked_physical", false)),
+			"locked_from_inside": bool(drec.get("locked_from_inside", false)),
+		}
 	return {
 		"world_eligible_sec": world_eligible_sec,
 		"story_flags": story_flags.duplicate(),
@@ -801,6 +1171,8 @@ func serialize() -> Dictionary:
 		"enemies": enemies_out,
 		"npcs": npcs_out,
 		"ma_policies": ma_policies.duplicate(true),
+		"installed_services": installed_services.duplicate(true),
+		"door_states": doors_out,
 	}
 
 
@@ -818,6 +1190,26 @@ func deserialize(data: Dictionary, valid_rooms: Dictionary) -> void:
 			if valid_rooms.has(mrid) and raw_ma[mk_v] is Dictionary:
 				var pd: Dictionary = raw_ma[mk_v] as Dictionary
 				register_room_ma_policy(mrid, str(pd.get("ma_mode", "none")), bool(pd.get("allow_auto_spawn", true)))
+	if data.get("installed_services") is Dictionary:
+		var raw_sv: Dictionary = data["installed_services"] as Dictionary
+		for srid_v in raw_sv.keys():
+			var srid: String = str(srid_v).strip_edges()
+			if srid != "" and raw_sv[srid_v] is Dictionary:
+				var sdict: Dictionary = raw_sv[srid_v] as Dictionary
+				for sv_name in VALID_SAFE_ROOM_SERVICES:
+					if sdict.has(sv_name):
+						set_safe_room_service(srid, sv_name, bool(sdict[sv_name]))
+	if data.get("door_states") is Dictionary:
+		var raw_ds: Dictionary = data["door_states"] as Dictionary
+		for pid_v in raw_ds.keys():
+			var pid: String = str(pid_v)
+			if door_states.has(pid) and raw_ds[pid_v] is Dictionary:
+				var d_in: Dictionary = raw_ds[pid_v] as Dictionary
+				var base_d: Dictionary = door_states[pid] as Dictionary
+				if d_in.has("locked_from_inside"):
+					base_d["locked_from_inside"] = bool(d_in["locked_from_inside"])
+				if d_in.has("unlocked_physical") and not bool(base_d.get("sealed_for_scope", false)):
+					base_d["unlocked_physical"] = bool(d_in["unlocked_physical"])
 	if data.get("enemies") is Dictionary:
 		var raw_enemies: Dictionary = data["enemies"] as Dictionary
 		for raw_k in raw_enemies.keys():
@@ -885,7 +1277,7 @@ func deserialize(data: Dictionary, valid_rooms: Dictionary) -> void:
 				nbase["hp"] = clampi(int(nbase.get("hp", nbase["max_hp"])), 1, int(nbase["max_hp"]))
 
 
-## Strict schema validation used by SaveService BEFORE reset_run() (C4-P09, C4-P10, C4-P11).
+## Strict schema validation used by SaveService BEFORE reset_run() (C4-P09, C4-P10, C4-P11, J09-01).
 static func validate_serialized(ws_var: Variant, valid_rooms: Dictionary) -> bool:
 	if not (ws_var is Dictionary):
 		return false
@@ -920,6 +1312,36 @@ static func validate_serialized(ws_var: Variant, valid_rooms: Dictionary) -> boo
 			if md.has("ma_mode") and not VALID_MA_MODES.has(str(md["ma_mode"])):
 				return false
 			if md.has("allow_auto_spawn") and typeof(md["allow_auto_spawn"]) != TYPE_BOOL:
+				return false
+	if ws.has("installed_services"):
+		if not (ws["installed_services"] is Dictionary):
+			return false
+		var isv: Dictionary = ws["installed_services"] as Dictionary
+		for srid_v in isv.keys():
+			if typeof(srid_v) != TYPE_STRING or str(srid_v).strip_edges() == "" or not (isv[srid_v] is Dictionary):
+				return false
+			var sd: Dictionary = isv[srid_v] as Dictionary
+			for sk_v in sd.keys():
+				if typeof(sk_v) != TYPE_STRING or not VALID_SAFE_ROOM_SERVICES.has(str(sk_v)):
+					return false
+				if typeof(sd[sk_v]) != TYPE_BOOL:
+					return false
+	if ws.has("door_states"):
+		if not (ws["door_states"] is Dictionary):
+			return false
+		var ds: Dictionary = ws["door_states"] as Dictionary
+		for pid_v in ds.keys():
+			var pid: String = str(pid_v)
+			if typeof(pid_v) != TYPE_STRING or not DEFAULT_PORTAL_CONTRACTS.has(pid) or not (ds[pid_v] is Dictionary):
+				return false
+			var dd: Dictionary = ds[pid_v] as Dictionary
+			if dd.has("unlocked_physical"):
+				if typeof(dd["unlocked_physical"]) != TYPE_BOOL:
+					return false
+				var tmpl_d: Dictionary = DEFAULT_PORTAL_CONTRACTS[pid] as Dictionary
+				if bool(tmpl_d.get("sealed_for_scope", false)) and bool(dd["unlocked_physical"]):
+					return false
+			if dd.has("locked_from_inside") and typeof(dd["locked_from_inside"]) != TYPE_BOOL:
 				return false
 	if ws.has("enemies"):
 		if not (ws["enemies"] is Dictionary):
