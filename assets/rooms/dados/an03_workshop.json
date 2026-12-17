@@ -1,0 +1,162 @@
+{
+ "id": "an03_workshop",
+ "plan_code": "AN03",
+ "greybox": true,
+ "side": "west",
+ "tamanho_logico": [
+  680,
+  440
+ ],
+ "y_scale_movimento": 0.8,
+ "raio_corpo_teste": 8,
+ "retangulos_andaveis": [
+  [
+   48,
+   64,
+   632,
+   384
+  ]
+ ],
+ "props_greybox": [
+  {
+   "rect": [
+    180,
+    86,
+    500,
+    136
+   ],
+   "label": "AN03 OFICINA PROFISSIONALIZANTE — BIOFILME / MUTAÇÃO [B]",
+   "color": [
+    0.34,
+    0.32,
+    0.26
+   ]
+  }
+ ],
+ "biofilm_patches": [
+  {"pos": [180, 220], "rx": 70, "ry": 36},
+  {"pos": [360, 270], "rx": 82, "ry": 40},
+  {"pos": [500, 190], "rx": 62, "ry": 32}
+ ],
+ "spawns": {
+  "padrao": [
+   575.0,
+   224.0
+  ],
+  "vindo_de_an01": [
+   575.0,
+   224.0
+  ],
+  "vindo_de_an05": [
+   340.0,
+   118.0
+  ],
+  "vindo_de_an06": [
+   105.0,
+   224.0
+  ]
+ },
+ "inimigos": [
+  {
+   "id": "cf_an03_subject_01",
+   "pos": [
+    360.0,
+    265.0
+   ],
+   "archetype_id": "executiva_d01",
+   "grade": "D-01",
+   "display_name": "Deformado da Oficina (AN03-A)",
+   "max_hp": 115,
+   "move_speed": 74.0,
+   "sensory_profile": "standard",
+   "evolution_eligible": false
+  },
+  {
+   "id": "cf_an03_subject_02",
+   "pos": [
+    220.0,
+    305.0
+   ],
+   "archetype_id": "garcom_d02",
+   "grade": "D-02",
+   "display_name": "Deformado da Oficina (AN03-B)",
+   "max_hp": 135,
+   "move_speed": 78.0,
+   "sensory_profile": "standard",
+   "evolution_eligible": false
+  },
+  {
+   "id": "cf_an03_latent_01",
+   "pos": [
+    185.0,
+    210.0
+   ],
+   "archetype_id": "executiva_d01",
+   "grade": "D-01",
+   "latent_state": "dormant",
+   "display_name": "Deformado Latente (AN03)",
+   "max_hp": 110,
+   "move_speed": 76.0,
+   "sensory_profile": "acute",
+   "evolution_eligible": false
+  }
+ ],
+ "portas": [
+  {
+   "id": "an03_to_an01",
+   "rect": [
+    600.0,
+    188.0,
+    632.0,
+    260.0
+   ],
+   "dir": "right",
+   "label": "Voltar a AN01 (Recepção do Anexo)",
+   "target_room": "an01_reception",
+   "target_spawn": "vindo_de_an03"
+  },
+  {
+   "id": "an03_to_an05",
+   "rect": [
+    300.0,
+    64.0,
+    380.0,
+    92.0
+   ],
+   "dir": "up",
+   "label": "Ir para AN05 (Avaliações & Registros Clínicos)",
+   "target_room": "an05_assessments",
+   "target_spawn": "vindo_de_an03"
+  },
+  {
+   "id": "an03_to_an06",
+   "rect": [
+    48.0,
+    188.0,
+    80.0,
+    260.0
+   ],
+   "dir": "left",
+   "label": "Entrar em AN06 (Depósito & Apoio do Anexo)",
+   "target_room": "an06_storage",
+   "target_spawn": "vindo_de_an03"
+  }
+ ],
+ "itens": [
+  {
+   "id": "an03_inert_biofilm_mass",
+   "pos": [
+    500.0,
+    190.0
+   ],
+   "raio": 42.0,
+   "kind": "biofilm_inert",
+   "label": "Examinar Massa Inerte de Biofilme (AN03)",
+   "color": [
+    0.72,
+    0.82,
+    0.66
+   ]
+  }
+ ]
+}

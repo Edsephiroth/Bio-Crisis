@@ -1340,6 +1340,14 @@ func trigger_interact() -> void:
 				AudioManager.play_sfx("player_hurt", -6.0, 0.1)
 				EventBus.toast_message.emit("EL01 indisponível: exige energia ampliada (B04) e Cartão Administrativo de Agatha (paradas: 1st/2nd/3rd Floor).", Color(1.0, 0.55, 0.35))
 			return
+		elif kind == "biofilm_inert":
+			EventBus.toast_message.emit("Massa inerte de biofilme pálido. Sem reação nem movimento.", Color(0.76, 0.85, 0.72))
+			return
+		elif kind == "scene93_cutoff":
+			GameState.trigger_v09_scene93_cutoff()
+			AudioManager.play_sfx("atb_ready", -3.0, 0.0)
+			_trigger_dialogue_by_id("an06_scene93_cutoff_dialogue")
+			return
 		elif kind == "celestial_order":
 			if GameState.is_celestial_order_solved():
 				EventBus.toast_message.emit("Compartimento A01 aberto (The Celestial Order já resolvido).", Color(0.45, 0.92, 1.0))
@@ -2699,6 +2707,43 @@ func _draw() -> void:
 func draw_fx_layer() -> void:
 	var pulse: float = 0.6 + 0.4 * sin(emergency_time * 1.8)
 	var fx_font: Font = ThemeDB.fallback_font
+
+	# J09-07 [B]: Non-destructive configurable biofilm overlay layer (zero automatic contact damage / airborne contagion)
+	var bf_intensity: float = GameState.get_room_biofilm_intensity(GameState.current_room_id)
+	if bf_intensity > 0.0:
+		var patches: Array = current_room.get("biofilm_patches", []) as Array
+		if patches.is_empty():
+			# Early pale corner traces during/after Felix segment 2 without replacing final room artwork
+			patches = [
+				{"pos": [82.0, 96.0], "rx": 34.0, "ry": 16.0},
+				{"pos": [room_size.x - 92.0, room_size.y - 96.0], "rx": 38.0, "ry": 18.0},
+			]
+		for bp_v in patches:
+			if bp_v is Dictionary:
+				var bpd: Dictionary = bp_v as Dictionary
+				var bpos: Vector2 = _arr_to_vec2(bpd.get("pos", [0.0, 0.0]) as Array)
+				var rx: float = float(bpd.get("rx", 44.0))
+				var ry: float = float(bpd.get("ry", 24.0))
+				var pts := PackedVector2Array()
+				for si in range(16):
+					var ang: float = TAU * float(si) / 16.0
+					pts.append(bpos + Vector2(cos(ang) * rx, sin(ang) * ry))
+				fx_layer.draw_colored_polygon(pts, Color(0.68, 0.78, 0.64, 0.16 * bf_intensity))
+				fx_layer.draw_polyline(pts + PackedVector2Array([pts[0]]), Color(0.82, 0.90, 0.76, 0.32 * bf_intensity), 1.4, true)
+
+	# Discrete readable tells for living dormant Latents & biofilm-anomalous enemies (distinct from static inert masses)
+	for en_v in get_tree().get_nodes_in_group("enemies"):
+		var en: EnemyBase = en_v as EnemyBase
+		if en == null or not is_instance_valid(en) or en.hp <= 0:
+			continue
+		var erec: Dictionary = GameState.world_state.get_enemy(en.enemy_key)
+		var lstate: String = str(erec.get("latent_state", "none"))
+		var astate: String = str(erec.get("anomaly_state", "none"))
+		if lstate == "dormant":
+			var breath: float = 14.0 + 3.0 * sin(emergency_time * 3.2)
+			fx_layer.draw_arc(en.global_position, breath, 0.0, TAU, 20, Color(0.88, 0.96, 0.72, 0.48), 1.6, true)
+		if astate == "biofilm_anomalous":
+			fx_layer.draw_arc(en.global_position, 22.0 + 2.0 * pulse, 0.0, TAU, 24, Color(0.95, 0.42, 0.85, 0.62), 2.0, true)
 
 	# Subtle pickup markers on floor (skip pending items unless in debug mode)
 	for p in active_pickups:

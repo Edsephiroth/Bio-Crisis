@@ -1,0 +1,119 @@
+{
+ "id": "an06_storage",
+ "plan_code": "AN06",
+ "greybox": true,
+ "side": "west",
+ "ma_mode": "revelatory",
+ "allow_auto_spawn": false,
+ "tamanho_logico": [
+  620,
+  420
+ ],
+ "y_scale_movimento": 0.8,
+ "raio_corpo_teste": 8,
+ "retangulos_andaveis": [
+  [
+   48,
+   64,
+   572,
+   364
+  ]
+ ],
+ "props_greybox": [
+  {
+   "rect": [
+    140,
+    88,
+    480,
+    138
+   ],
+   "label": "AN06 DEPÓSITO & APOIO DO ANEXO — CORTE CENA 93 (v0.9)",
+   "color": [
+    0.3,
+    0.28,
+    0.38
+   ]
+  }
+ ],
+ "biofilm_patches": [
+  {"pos": [180, 250], "rx": 74, "ry": 38},
+  {"pos": [380, 260], "rx": 68, "ry": 34}
+ ],
+ "spawns": {
+  "padrao": [
+   515.0,
+   210.0
+  ],
+  "vindo_de_an03": [
+   515.0,
+   210.0
+  ],
+  "vindo_de_an04": [
+   515.0,
+   305.0
+  ],
+  "vindo_de_an05": [
+   515.0,
+   120.0
+  ]
+ },
+ "inimigos": [],
+ "portas": [
+  {
+   "id": "an06_to_an03",
+   "rect": [
+    540.0,
+    175.0,
+    572.0,
+    245.0
+   ],
+   "dir": "right",
+   "label": "Voltar a AN03 (Oficina Profissionalizante)",
+   "target_room": "an03_workshop",
+   "target_spawn": "vindo_de_an06"
+  },
+  {
+   "id": "an06_to_an05",
+   "rect": [
+    540.0,
+    88.0,
+    572.0,
+    152.0
+   ],
+   "dir": "right",
+   "label": "Voltar a AN05 (Avaliações)",
+   "target_room": "an05_assessments",
+   "target_spawn": "vindo_de_an06"
+  },
+  {
+   "id": "an06_to_an04",
+   "rect": [
+    540.0,
+    275.0,
+    572.0,
+    338.0
+   ],
+   "dir": "right",
+   "label": "Voltar a AN04 (Informática & Egressos)",
+   "target_room": "an04_alumni_it",
+   "target_spawn": "vindo_de_an06"
+  }
+ ],
+ "itens": [
+  {
+   "id": "an06_scene93_cutoff",
+   "pos": [
+    280.0,
+    210.0
+   ],
+   "raio": 48.0,
+   "kind": "scene93_cutoff",
+   "label": "Examinar Registro Final do Recorte (Cena 93 — v0.9)",
+   "color": [
+    0.75,
+    0.62,
+    1.0
+   ]
+  }
+ ]
+}

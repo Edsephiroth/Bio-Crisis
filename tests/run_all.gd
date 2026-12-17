@@ -87,6 +87,7 @@ func _initialize() -> void:
 	await _test_r45_j09_04_celestial_order_s02_purge_and_lis_micro_lines(gs, lvl)
 	await _test_r46_j09_05_felix_segment2_manifest_pursuer_and_gameover(gs, eb, lvl)
 	await _test_r47_j09_06_t08_rescue_boss3_felix_departure_and_service_card(gs, lvl)
+	await _test_r48_j09_07_x06_west_annex_biofilm_latents_mutation_and_scene93(gs, lvl)
 	await _test_bc009_r23_multitouch_focus_and_canceled(gs, lvl)
 	await _test_bc006_r22_end_run_idempotent(gs, eb, lvl)
 
@@ -3106,6 +3107,137 @@ func _test_r47_j09_06_t08_rescue_boss3_felix_departure_and_service_card(gs: Node
 		and not gs.can_pass_portal("t02_x03", "elisabeth") and not gs.can_pass_portal("a06_entry", "elisabeth"))
 	_check(both_service_open and social_and_lockdown_sealed and save_ok and load_ok,
 		"R-47/J09-T13/Adendo§4: Service Access Card opens ONLY T09-X06 & T16-X06 bidirectionally, keeps global lockdown/3 social exits/A06 sealed & survives Save v4")
+
+	_cleanup_test_saves(gs)
+	lvl.load_room("gala_hall", "padrao", Vector2(-1, -1), true)
+	await process_frame
+
+
+func _test_r48_j09_07_x06_west_annex_biofilm_latents_mutation_and_scene93(gs: Node, lvl: Node) -> void:
+	# J09-07: X06 single logical sector (T09/T16) -> West Professional Annex (AN01-AN06) without 2nd credential,
+	# configurable biofilm layers, discernible Latents vs inert masses, anomalous mutation [B] (never resurrects dead) & Scene 93 cutoff.
+	_cleanup_test_saves(gs)
+	gs.reset_run(true)
+	gs.is_dialogue_open = false
+	gs.is_menu_open = false
+	var dlg_box: Node = lvl.get_node_or_null("DialogueBox")
+	var close_dlg: Callable = func() -> void:
+		gs.is_dialogue_open = false
+		if dlg_box != null and dlg_box.has_method("_close"):
+			dlg_box.call("_close")
+
+	# --- 1. J09-T15 (Biofilm layers): Early traces only after Felix 2, Safe Rooms ALWAYS 0.0, zero auto-damage/contagion ---
+	var pre_felix_a09_bf: float = gs.get_room_biofilm_intensity("a09_admin_hall")
+	gs.set_story_flag("felix_segment2_started")
+	var post_felix_a09_bf: float = gs.get_room_biofilm_intensity("a09_admin_hall")
+	var x06_bf: float = gs.get_room_biofilm_intensity("x06_service_exterior")
+	var an03_bf: float = gs.get_room_biofilm_intensity("an03_workshop")
+	var safe_rooms_zero_bf: bool = (is_zero_approx(gs.get_room_biofilm_intensity("s01_sensory"))
+		and is_zero_approx(gs.get_room_biofilm_intensity("s02_sensory"))
+		and is_zero_approx(gs.get_room_biofilm_intensity("s03_guardhouse")))
+	_check(is_zero_approx(pre_felix_a09_bf) and post_felix_a09_bf > 0.0 and x06_bf > post_felix_a09_bf and an03_bf > x06_bf and safe_rooms_zero_bf,
+		"R-48/J09-T15/Biofilm: early traces appear in Felix 2, escalate in X06 & Annex, while Safe Rooms stay strictly 0.0")
+
+	# --- 2. J09-T16 / Adendo §5: T09 & T16 both enter single logical sector X06 -> West AN01..AN06 without 2nd credential; Scene 93 cutoff ---
+	gs.set_story_flag("third_boss_defeated")
+	gs.set_story_flag("boss3_post_dialogue_seen")
+	gs.set_story_flag("felix_departed_after_boss3")
+	gs.collect_service_access_card("elisabeth")
+	gs.attempt_unlock_portal("t09_x06", "elisabeth")
+	gs.attempt_unlock_portal("t16_x06", "elisabeth")
+
+	var t09_data: Dictionary = RoomDatabase.get_room("t09_receiving")
+	var t16_data: Dictionary = RoomDatabase.get_room("t16_service_access")
+	var x06_data: Dictionary = RoomDatabase.get_room("x06_service_exterior")
+	var t09_links_x06: bool = false
+	for d in (t09_data.get("portas", []) as Array):
+		if str((d as Dictionary).get("target_room", "")) == "x06_service_exterior":
+			t09_links_x06 = true
+	var t16_links_x06: bool = false
+	for d in (t16_data.get("portas", []) as Array):
+		if str((d as Dictionary).get("target_room", "")) == "x06_service_exterior":
+			t16_links_x06 = true
+	var x06_links_west_an01: bool = false
+	for d in (x06_data.get("portas", []) as Array):
+		var dd: Dictionary = d as Dictionary
+		if str(dd.get("target_room", "")) == "an01_reception" and str(dd.get("dir", "")) == "left":
+			x06_links_west_an01 = true
+	var x06_an01_no_2nd_cred: bool = gs.can_pass_portal("x06_an01", "elisabeth")
+
+	# Visit all 6 West Annex rooms in non-linear order (verifies greybox topology + side == "west" + no forced linear gate)
+	var annex_visit_order: Array[String] = ["an01_reception", "an04_alumni_it", "an06_storage", "an03_workshop", "an05_assessments", "an02_training"]
+	var all_annex_west_ok: bool = true
+	for rid in annex_visit_order:
+		lvl.load_room(rid, "padrao", Vector2(-1, -1), true)
+		await process_frame
+		if str(lvl.current_room.get("side", "")) != "west" or not RoomDatabase.get_plan_code_for_room(rid).begins_with("AN"):
+			all_annex_west_ok = false
+
+	# Trigger Scene 93 cutoff in AN06 -> strictly stops at v0.9 scope (NO A06 key, NO SMG, NO Trio/Alfa/ending, X03/X05/S03/A06 sealed)
+	lvl.load_room("an06_storage", "padrao", Vector2(280.0, 210.0), true)
+	await process_frame
+	lvl._update_nearby_interactable()
+	lvl.trigger_interact()
+	close_dlg.call()
+	var cutoff_ok: bool = (gs.has_story_flag("v09_cutoff_scene93_reached")
+		and not gs.can_pass_portal("a06_entry", "elisabeth")
+		and not gs.can_pass_portal("t02_x03", "elisabeth")
+		and not gs.can_pass_portal("s03_entry", "elisabeth")
+		and not gs.has_weapon_id("smg_mp5") and not gs.is_victory)
+	_check(t09_links_x06 and t16_links_x06 and x06_links_west_an01 and x06_an01_no_2nd_cred and all_annex_west_ok and cutoff_ok,
+		"R-48/J09-T16/Adendo§5: T09/T16 enter single X06 -> West AN01-AN06 without 2nd credential; X03/X05/S03/A06 sealed & Scene 93 cutoff clean")
+
+	# --- 3. J09-T15: Biofilm inert mass (0 damage/0 Manna), discernible Latent, living anomalous mutation with fallback (dead NEVER reanimates) ---
+	lvl.load_room("an03_workshop", "padrao", Vector2(500.0, 190.0), true)
+	await process_frame
+	var hp_pre_bf: int = gs.hp
+	var inf_pre_bf: float = gs.infection
+	lvl._update_nearby_interactable()
+	var inert_prompt_ok: bool = str(lvl.nearby_interactable.get("data", {}).get("id", "")) == "an03_inert_biofilm_mass"
+	lvl.trigger_interact()
+	var no_auto_biofilm_harm: bool = gs.hp == hp_pre_bf and is_equal_approx(gs.infection, inf_pre_bf)
+
+	# Kill primary candidate cf_an03_subject_01 BEFORE mutation -> dead is terminal (NEVER resurrects!)
+	gs.mark_enemy_defeated("cf_an03_subject_01")
+	var dead_mut_refused: Dictionary = gs.world_state.apply_anomalous_biofilm_mutation("cf_an03_subject_01")
+	var primary_stays_dead: bool = not bool(dead_mut_refused.get("ok", true)) and str(dead_mut_refused.get("reason", "")) == "dead_is_terminal" and not bool(gs.world_state.get_enemy("cf_an03_subject_01").get("alive", true))
+
+	# Trigger AN03 mutation event -> coherently falls back to living cf_an03_subject_02 on SAME ID, keeping grade/archetype/anomaly separate & non-universal!
+	var mut_ev: Dictionary = gs.trigger_an03_biofilm_mutation_event()
+	var s2_rec: Dictionary = gs.world_state.get_enemy("cf_an03_subject_02")
+	var lat_rec_pre: Dictionary = gs.world_state.get_enemy("cf_an03_latent_01")
+	var fallback_mut_ok: bool = (bool(mut_ev.get("triggered", false)) and bool(mut_ev.get("used_fallback", false))
+		and str(mut_ev.get("entity_id", "")) == "cf_an03_subject_02"
+		and str(s2_rec.get("grade", "")) == "D-02" and str(s2_rec.get("archetype_id", "")) == "garcom_d02"
+		and str(s2_rec.get("anomaly_state", "")) == "biofilm_anomalous"
+		and str(lat_rec_pre.get("anomaly_state", "none")) == "none"
+		and str(lat_rec_pre.get("latent_state", "")) == "dormant")
+
+	# Awaken living dormant Latent -> awakened on same ID; once dead, refuses re-awakening
+	var lat_awaken: Dictionary = gs.awaken_latent_enemy("cf_an03_latent_01")
+	gs.mark_enemy_defeated("cf_an03_latent_01")
+	var dead_lat_refused: Dictionary = gs.awaken_latent_enemy("cf_an03_latent_01")
+	var latent_lifecycle_ok: bool = (bool(lat_awaken.get("ok", false)) and str(lat_awaken.get("latent_state", "")) == "awakened"
+		and not bool(dead_lat_refused.get("ok", true)) and str(dead_lat_refused.get("reason", "")) == "dead_is_terminal")
+	_check(inert_prompt_ok and no_auto_biofilm_harm and primary_stays_dead and fallback_mut_ok and latent_lifecycle_ok,
+		"R-48/J09-T15: dead never reanimates (coherent fallback to living subject), mutation keeps same ID & separates grade/archetype/anomaly, Latents discernible")
+
+	# --- 4. Save v4 persistence & tamper validation for anomaly_state / latent_state / Scene 93 cutoff ---
+	_cleanup_test_saves(gs)
+	var save_ok: bool = gs.save_game(Vector2(280.0, 210.0))
+	var valid_raw: String = FileAccess.get_file_as_string(TEST_SAVE_PATH)
+	var valid_dict: Dictionary = JSON.parse_string(valid_raw) as Dictionary
+	var bad_dict: Dictionary = valid_dict.duplicate(true)
+	bad_dict["world_state"]["enemies"]["cf_an03_subject_02"]["anomaly_state"] = "hacked_super_mutant"
+	var tamper_rejected: bool = SaveService.validate(bad_dict, RoomDatabase.ROOM_META, BioDatabase.get_weapon_catalog_by_id(), BioDatabase.get_armor_catalog_by_id(), true).is_empty()
+
+	gs.reset_run(true)
+	var load_ok: bool = (gs.load_game(true) and gs.has_story_flag("v09_cutoff_scene93_reached")
+		and gs.is_enemy_defeated("cf_an03_subject_01") and gs.is_enemy_defeated("cf_an03_latent_01")
+		and bool(gs.world_state.get_enemy("cf_an03_subject_02").get("alive", false))
+		and str(gs.world_state.get_enemy("cf_an03_subject_02").get("anomaly_state", "")) == "biofilm_anomalous")
+	_check(save_ok and tamper_rejected and load_ok,
+		"R-48/Save v4: preserves Annex anomalous mutation, permanent deaths & Scene 93 cutoff while rejecting tampered anomaly_state")
 
 	_cleanup_test_saves(gs)
 	lvl.load_room("gala_hall", "padrao", Vector2(-1, -1), true)

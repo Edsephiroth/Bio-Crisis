@@ -43,7 +43,9 @@ const EVOLUTION_RULES: Array[Dictionary] = [
 
 const VALID_NPC_STATES: Array[String] = ["safe", "injured", "contaminated", "dead", "turned_d01"]
 const VALID_NPC_BIO_GRADES: Array[String] = ["none", "D-00", "D-01"]
-const VALID_MA_MODES: Array[String] = ["none", "contemplative", "anticipatory", "post_traumatic", "false_safety"]
+const VALID_MA_MODES: Array[String] = ["none", "contemplative", "anticipatory", "post_traumatic", "false_safety", "revelatory"]
+const VALID_ANOMALY_STATES: Array[String] = ["none", "biofilm_anomalous"]
+const VALID_LATENT_STATES: Array[String] = ["none", "dormant", "awakened"]
 const VALID_SAFE_ROOM_SERVICES: Array[String] = ["recharge", "purge"]
 const DEFAULT_SAFE_ROOM_IDS: Array[String] = ["s01_sensory", "s02_sensory", "s03_guardhouse"]
 
@@ -496,6 +498,8 @@ func seed_room_from_data(room_id: String, room_data: Dictionary) -> void:
 		var sensory: String = "standard"
 		var can_spit: bool = false
 		var evo_elig: bool = false
+		var anom_st: String = "none"
+		var lat_st: String = "none"
 
 		if entry is Dictionary:
 			var ed: Dictionary = entry as Dictionary
@@ -517,6 +521,8 @@ func seed_room_from_data(room_id: String, room_data: Dictionary) -> void:
 			sensory = str(ed.get("sensory_profile", sensory))
 			can_spit = bool(ed.get("can_spit", can_spit))
 			evo_elig = bool(ed.get("evolution_eligible", evo_elig))
+			anom_st = str(ed.get("anomaly_state", anom_st))
+			lat_st = str(ed.get("latent_state", lat_st))
 		elif entry is Array:
 			var arr: Array = entry as Array
 			eid = resolve_canonical_id("%s_e_%d" % [room_id, idx])
@@ -552,6 +558,8 @@ func seed_room_from_data(room_id: String, room_data: Dictionary) -> void:
 			"applied_event_ids": [],
 			"reward_granted": false,
 			"is_visual_placeholder": false,
+			"anomaly_state": anom_st,
+			"latent_state": lat_st,
 		}
 
 	var boss_raw: Variant = room_data.get("chefe", null)
@@ -674,6 +682,57 @@ func mark_enemy_defeated(entity_id: String) -> bool:
 	rec["hp"] = 0
 	rec["reward_granted"] = true
 	return first_grant
+
+
+## J09-07 / §6 / CF09-13 / J09-T15 [B]: Applies biofilm anomalous mutation ONLY to a LIVING individual,
+## preserving its exact canonical ID, separating grade / archetype_id / anomaly_state, and NEVER resurrecting the dead.
+func apply_anomalous_biofilm_mutation(entity_id: String, event_id: String = "biofilm_mutation_proto_b") -> Dictionary:
+	var cid: String = resolve_canonical_id(entity_id)
+	if cid == "" or not enemies.has(cid):
+		return {"ok": false, "reason": "unknown_enemy", "entity_id": cid}
+	var rec: Dictionary = enemies[cid] as Dictionary
+	if not bool(rec.get("alive", true)) or int(rec.get("hp", 0)) <= 0:
+		return {"ok": false, "reason": "dead_is_terminal", "entity_id": cid}
+	if str(rec.get("anomaly_state", "none")) == "biofilm_anomalous":
+		return {"ok": false, "reason": "already_anomalous", "entity_id": cid}
+	rec["anomaly_state"] = "biofilm_anomalous"
+	rec["is_visual_placeholder"] = true
+	var cur_max: int = maxi(1, int(rec.get("max_hp", 110)))
+	var cur_hp: int = clampi(int(rec.get("hp", cur_max)), 1, cur_max)
+	rec["max_hp"] = cur_max + 60
+	rec["hp"] = cur_hp + 60
+	rec["move_speed"] = maxf(65.0, float(rec.get("move_speed", 74.0)) * 1.10)
+	var base_name: String = str(rec.get("display_name", "Deformado"))
+	if not base_name.contains("[ANÔMALO"):
+		rec["display_name"] = "%s [ANÔMALO B]" % base_name
+	var evs: Array = (rec.get("applied_event_ids", []) as Array).duplicate()
+	if event_id != "" and not evs.has(event_id):
+		evs.append(event_id)
+	rec["applied_event_ids"] = evs
+	enemies[cid] = rec
+	return {
+		"ok": true,
+		"reason": "",
+		"entity_id": cid,
+		"grade": str(rec.get("grade", "D-01")),
+		"archetype_id": str(rec.get("archetype_id", "")),
+		"anomaly_state": str(rec.get("anomaly_state", "biofilm_anomalous")),
+	}
+
+
+## J09-07 / §6 / CF09-13 / J09-T15: Awakens a living dormant Latent mimetized in biofilm (dead stays dead).
+func awaken_latent_enemy(entity_id: String) -> Dictionary:
+	var cid: String = resolve_canonical_id(entity_id)
+	if cid == "" or not enemies.has(cid):
+		return {"ok": false, "reason": "unknown_enemy", "entity_id": cid}
+	var rec: Dictionary = enemies[cid] as Dictionary
+	if not bool(rec.get("alive", true)) or int(rec.get("hp", 0)) <= 0:
+		return {"ok": false, "reason": "dead_is_terminal", "entity_id": cid}
+	if str(rec.get("latent_state", "none")) != "dormant":
+		return {"ok": false, "reason": "not_dormant", "entity_id": cid}
+	rec["latent_state"] = "awakened"
+	enemies[cid] = rec
+	return {"ok": true, "reason": "", "entity_id": cid, "latent_state": "awakened"}
 
 
 func set_story_flag(flag_id: String) -> bool:
@@ -1146,6 +1205,8 @@ func serialize() -> Dictionary:
 			"applied_event_ids": ev_copy,
 			"reward_granted": bool(rec.get("reward_granted", false)),
 			"is_visual_placeholder": bool(rec.get("is_visual_placeholder", false)),
+			"anomaly_state": str(rec.get("anomaly_state", "none")),
+			"latent_state": str(rec.get("latent_state", "none")),
 		}
 	var npcs_out: Dictionary = {}
 	for nid_v in npcs.keys():
@@ -1389,6 +1450,12 @@ static func validate_serialized(ws_var: Variant, valid_rooms: Dictionary) -> boo
 			if rec.has("grade"):
 				var gr: String = str(rec["grade"])
 				if not VALID_GRADES.has(gr):
+					return false
+			if rec.has("anomaly_state"):
+				if typeof(rec["anomaly_state"]) != TYPE_STRING or not VALID_ANOMALY_STATES.has(str(rec["anomaly_state"])):
+					return false
+			if rec.has("latent_state"):
+				if typeof(rec["latent_state"]) != TYPE_STRING or not VALID_LATENT_STATES.has(str(rec["latent_state"])):
 					return false
 			if rec.has("max_hp"):
 				var mh: Variant = rec["max_hp"]

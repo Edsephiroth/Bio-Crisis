@@ -82,6 +82,10 @@
   "vindo_de_a04": [
    240.0,
    330.0
+  ],
+  "vindo_de_t16": [
+   105.0,
+   295.0
   ]
  },
  "inimigos": [],
@@ -152,6 +156,19 @@
    "label": "Ir para T07/T09 (Recebimento)",
    "target_room": "t09_receiving",
    "target_spawn": "padrao"
+  },
+  {
+   "id": "t08_to_t16",
+   "rect": [
+    48.0,
+    270.0,
+    80.0,
+    330.0
+   ],
+   "dir": "left",
+   "label": "Ir para T16 (Circulação Técnica)",
+   "target_room": "t16_service_access",
+   "target_spawn": "vindo_de_t08"
   }
  ],
  "itens": [

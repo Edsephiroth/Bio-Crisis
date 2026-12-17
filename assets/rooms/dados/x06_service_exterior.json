@@ -1,0 +1,149 @@
+{
+ "id": "x06_service_exterior",
+ "plan_code": "X06",
+ "greybox": true,
+ "ma_mode": "revelatory",
+ "allow_auto_spawn": false,
+ "tamanho_logico": [
+  740,
+  460
+ ],
+ "y_scale_movimento": 0.8,
+ "raio_corpo_teste": 8,
+ "retangulos_andaveis": [
+  [
+   44,
+   68,
+   696,
+   404
+  ]
+ ],
+ "props_greybox": [
+  {
+   "rect": [
+    220,
+    80,
+    500,
+    126
+   ],
+   "label": "X06 PÁTIO DE SERVIÇO (SETOR ÚNICO — AR LIVRE)",
+   "color": [
+    0.2,
+    0.34,
+    0.36
+   ]
+  },
+  {
+   "rect": [
+    220,
+    338,
+    500,
+    390
+   ],
+   "label": "PÁTIO PRINCIPAL / X03 / X05 / CIDADE (OBSTRUÍDO)",
+   "color": [
+    0.46,
+    0.18,
+    0.18
+   ]
+  }
+ ],
+ "biofilm_patches": [
+  {"pos": [120, 220], "rx": 48, "ry": 26},
+  {"pos": [210, 290], "rx": 40, "ry": 22}
+ ],
+ "spawns": {
+  "padrao": [
+   620.0,
+   185.0
+  ],
+  "vindo_de_t09": [
+   620.0,
+   165.0
+  ],
+  "vindo_de_t16": [
+   620.0,
+   285.0
+  ],
+  "vindo_de_an01": [
+   110.0,
+   225.0
+  ]
+ },
+ "inimigos": [],
+ "portas": [
+  {
+   "id": "x06_to_t09",
+   "rect": [
+    664.0,
+    130.0,
+    696.0,
+    200.0
+   ],
+   "dir": "right",
+   "portal_id": "t09_x06",
+   "label": "Voltar a T09 (Recebimento)",
+   "target_room": "t09_receiving",
+   "target_spawn": "vindo_de_x06"
+  },
+  {
+   "id": "x06_to_t16",
+   "rect": [
+    664.0,
+    250.0,
+    696.0,
+    320.0
+   ],
+   "dir": "right",
+   "portal_id": "t16_x06",
+   "label": "Voltar a T16 (Circulação Técnica)",
+   "target_room": "t16_service_access",
+   "target_spawn": "vindo_de_x06"
+  },
+  {
+   "id": "x06_to_an01",
+   "rect": [
+    44.0,
+    190.0,
+    76.0,
+    260.0
+   ],
+   "dir": "left",
+   "portal_id": "x06_an01",
+   "label": "Passagem Lateral Oeste → AN01 (Anexo Profissional)",
+   "target_room": "an01_reception",
+   "target_spawn": "vindo_de_x06"
+  },
+  {
+   "id": "x06_to_s03_sealed",
+   "rect": [
+    320.0,
+    372.0,
+    400.0,
+    404.0
+   ],
+   "dir": "down",
+   "portal_id": "s03_entry",
+   "label": "Portão Principal / X03 / X05 / S03 (Obstruído)",
+   "locked_message": "Pátio principal, X03, X05, S03 e saída para a cidade obstruídos neste recorte.",
+   "target_room": null
+  }
+ ],
+ "itens": [
+  {
+   "id": "x06_biofilm_trace_inert",
+   "pos": [
+    170.0,
+    265.0
+   ],
+   "raio": 40.0,
+   "kind": "biofilm_inert",
+   "label": "Examinar Crosta Pálida de Biofilme (X06)",
+   "color": [
+    0.72,
+    0.8,
+    0.66
+   ]
+  }
+ ]
+}

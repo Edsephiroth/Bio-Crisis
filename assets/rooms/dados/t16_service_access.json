@@ -1,0 +1,83 @@
+{
+ "id": "t16_service_access",
+ "plan_code": "T16",
+ "greybox": true,
+ "ma_mode": "anticipatory",
+ "allow_auto_spawn": false,
+ "tamanho_logico": [
+  560,
+  400
+ ],
+ "y_scale_movimento": 0.8,
+ "raio_corpo_teste": 8,
+ "retangulos_andaveis": [
+  [
+   48,
+   64,
+   512,
+   344
+  ]
+ ],
+ "props_greybox": [
+  {
+   "rect": [
+    180,
+    92,
+    380,
+    144
+   ],
+   "label": "CIRCULAÇÃO TÉCNICA T16",
+   "color": [
+    0.26,
+    0.34,
+    0.42
+   ]
+  }
+ ],
+ "spawns": {
+  "padrao": [
+   460.0,
+   205.0
+  ],
+  "vindo_de_t08": [
+   460.0,
+   205.0
+  ],
+  "vindo_de_x06": [
+   105.0,
+   205.0
+  ]
+ },
+ "inimigos": [],
+ "portas": [
+  {
+   "id": "t16_to_t08",
+   "rect": [
+    480.0,
+    170.0,
+    512.0,
+    240.0
+   ],
+   "dir": "right",
+   "label": "Voltar a T08 (Central de Segurança)",
+   "target_room": "t08_security",
+   "target_spawn": "vindo_de_t16"
+  },
+  {
+   "id": "t16_to_x06",
+   "rect": [
+    48.0,
+    170.0,
+    80.0,
+    240.0
+   ],
+   "dir": "left",
+   "portal_id": "t16_x06",
+   "label": "Saída de Serviço T16 → X06",
+   "locked_message": "LOCKDOWN: saída T16→X06 selada (exige Cartão de Acesso de Serviço).",
+   "target_room": "x06_service_exterior",
+   "target_spawn": "vindo_de_t16"
+  }
+ ],
+ "itens": []
+}

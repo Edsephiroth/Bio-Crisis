@@ -1,0 +1,149 @@
+{
+ "id": "an05_assessments",
+ "plan_code": "AN05",
+ "greybox": true,
+ "side": "west",
+ "tamanho_logico": [
+  640,
+  420
+ ],
+ "y_scale_movimento": 0.8,
+ "raio_corpo_teste": 8,
+ "retangulos_andaveis": [
+  [
+   48,
+   64,
+   592,
+   364
+  ]
+ ],
+ "props_greybox": [
+  {
+   "rect": [
+    150,
+    88,
+    490,
+    138
+   ],
+   "label": "AN05 AVALIAÇÕES — MONITORAMENTO NUTRICIONAL & CLÍNICO",
+   "color": [
+    0.28,
+    0.36,
+    0.32
+   ]
+  }
+ ],
+ "biofilm_patches": [
+  {"pos": [170, 240], "rx": 66, "ry": 34},
+  {"pos": [440, 260], "rx": 72, "ry": 36}
+ ],
+ "spawns": {
+  "padrao": [
+   530.0,
+   210.0
+  ],
+  "vindo_de_an02": [
+   530.0,
+   210.0
+  ],
+  "vindo_de_an03": [
+   320.0,
+   318.0
+  ],
+  "vindo_de_an06": [
+   105.0,
+   210.0
+  ]
+ },
+ "inimigos": [
+  {
+   "id": "cf_an05_latent_01",
+   "pos": [
+    440.0,
+    255.0
+   ],
+   "archetype_id": "executiva_d01",
+   "grade": "D-01",
+   "latent_state": "dormant",
+   "display_name": "Deformado Latente (AN05)",
+   "max_hp": 110,
+   "move_speed": 74.0,
+   "sensory_profile": "standard",
+   "evolution_eligible": false
+  }
+ ],
+ "portas": [
+  {
+   "id": "an05_to_an02",
+   "rect": [
+    560.0,
+    175.0,
+    592.0,
+    245.0
+   ],
+   "dir": "right",
+   "label": "Voltar a AN02 (Treinamento Teórico)",
+   "target_room": "an02_training",
+   "target_spawn": "vindo_de_an05"
+  },
+  {
+   "id": "an05_to_an03",
+   "rect": [
+    280.0,
+    336.0,
+    360.0,
+    364.0
+   ],
+   "dir": "down",
+   "label": "Ir para AN03 (Oficina Profissionalizante)",
+   "target_room": "an03_workshop",
+   "target_spawn": "vindo_de_an05"
+  },
+  {
+   "id": "an05_to_an06",
+   "rect": [
+    48.0,
+    175.0,
+    80.0,
+    245.0
+   ],
+   "dir": "left",
+   "label": "Ir para AN06 (Depósito & Apoio do Anexo)",
+   "target_room": "an06_storage",
+   "target_spawn": "vindo_de_an05"
+  }
+ ],
+ "itens": [
+  {
+   "id": "an05_nutritional_doc",
+   "pos": [
+    310.0,
+    185.0
+   ],
+   "raio": 44.0,
+   "kind": "dialogue",
+   "dialogue_id": "doc_an05_nutritional_records",
+   "label": "Ler Fichas de Monitoramento Nutricional (AN05)",
+   "color": [
+    0.45,
+    0.9,
+    1.0
+   ]
+  },
+  {
+   "id": "an05_inert_biofilm_mass",
+   "pos": [
+    170.0,
+    240.0
+   ],
+   "raio": 40.0,
+   "kind": "biofilm_inert",
+   "label": "Examinar Massa Inerte de Biofilme (AN05)",
+   "color": [
+    0.72,
+    0.82,
+    0.66
+   ]
+  }
+ ]
+}

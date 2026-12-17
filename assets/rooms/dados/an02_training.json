@@ -1,0 +1,102 @@
+{
+ "id": "an02_training",
+ "plan_code": "AN02",
+ "greybox": true,
+ "side": "west",
+ "ma_mode": "contemplative",
+ "allow_auto_spawn": false,
+ "tamanho_logico": [
+  600,
+  400
+ ],
+ "y_scale_movimento": 0.8,
+ "raio_corpo_teste": 8,
+ "retangulos_andaveis": [
+  [
+   48,
+   64,
+   552,
+   344
+  ]
+ ],
+ "props_greybox": [
+  {
+   "rect": [
+    150,
+    92,
+    450,
+    144
+   ],
+   "label": "AN02 TREINAMENTO TEÓRICO (ANEXO OESTE)",
+   "color": [
+    0.26,
+    0.34,
+    0.36
+   ]
+  }
+ ],
+ "biofilm_patches": [
+  {"pos": [160, 210], "rx": 54, "ry": 28},
+  {"pos": [420, 250], "rx": 60, "ry": 30}
+ ],
+ "spawns": {
+  "padrao": [
+   300.0,
+   300.0
+  ],
+  "vindo_de_an01": [
+   300.0,
+   300.0
+  ],
+  "vindo_de_an05": [
+   105.0,
+   205.0
+  ]
+ },
+ "inimigos": [],
+ "portas": [
+  {
+   "id": "an02_to_an01",
+   "rect": [
+    260.0,
+    316.0,
+    340.0,
+    344.0
+   ],
+   "dir": "down",
+   "label": "Voltar a AN01 (Recepção do Anexo)",
+   "target_room": "an01_reception",
+   "target_spawn": "vindo_de_an02"
+  },
+  {
+   "id": "an02_to_an05",
+   "rect": [
+    48.0,
+    170.0,
+    80.0,
+    240.0
+   ],
+   "dir": "left",
+   "label": "Ir para AN05 (Avaliações & Registros Clínicos)",
+   "target_room": "an05_assessments",
+   "target_spawn": "vindo_de_an02"
+  }
+ ],
+ "itens": [
+  {
+   "id": "an02_inert_biofilm_mass",
+   "pos": [
+    420.0,
+    250.0
+   ],
+   "raio": 40.0,
+   "kind": "biofilm_inert",
+   "label": "Examinar Crosta de Biofilme (AN02)",
+   "color": [
+    0.72,
+    0.82,
+    0.66
+   ]
+  }
+ ]
+}

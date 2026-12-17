@@ -52,6 +52,10 @@
   "padrao": [
    515.0,
    220.0
+  ],
+  "vindo_de_x06": [
+   105.0,
+   220.0
   ]
  },
  "inimigos": [],
@@ -81,7 +85,8 @@
    "portal_id": "t09_x06",
    "label": "Saída de Serviço T09 → X06",
    "locked_message": "LOCKDOWN: saída T09→X06 selada (exige autorização excepcional).",
-   "target_room": null
+   "target_room": "x06_service_exterior",
+   "target_spawn": "vindo_de_t09"
   }
  ],
  "itens": [

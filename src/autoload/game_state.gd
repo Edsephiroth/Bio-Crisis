@@ -1920,6 +1920,82 @@ func complete_felix_departure_after_boss3() -> Dictionary:
 	}
 
 
+# --- J09-07: CONFIGURABLE BIOFILM LAYERS, LATENTS, ANOMALOUS MUTATION [B] & SCENE 93 CUTOFF ---
+
+const BIOFILM_EARLY_TRACE_ROOMS: Array[String] = ["a09_admin_hall", "a04_communications", "b01_corridor"]
+const BIOFILM_ANNEX_ROOMS: Array[String] = [
+	"an01_reception",
+	"an02_training",
+	"an03_workshop",
+	"an04_alumni_it",
+	"an05_assessments",
+	"an06_storage",
+]
+const AN03_MUTATION_CANDIDATES: Array[String] = ["cf_an03_subject_01", "cf_an03_subject_02"]
+
+
+## J09-07 / §6 / J09-T15: Configurable biofilm coverage by room and narrative milestone.
+## Safe Rooms ALWAYS stay 0.0; NEVER causes automatic contact damage, airborne infection, or immunity.
+func get_room_biofilm_intensity(room_id: String) -> float:
+	if WorldState.DEFAULT_SAFE_ROOM_IDS.has(room_id):
+		return 0.0
+	if BIOFILM_ANNEX_ROOMS.has(room_id):
+		if room_id == "an03_workshop" or room_id == "an05_assessments" or room_id == "an06_storage":
+			return 0.90
+		return 0.75
+	if room_id == "x06_service_exterior":
+		return 0.45
+	# Early pale traces appear during/after Felix's 2nd segment (never permanently altering post-Annex rooms)
+	if BIOFILM_EARLY_TRACE_ROOMS.has(room_id):
+		if has_story_flag("felix_segment2_started") or has_story_flag("felix_chase_active") or has_story_flag("felix_trapped_b01"):
+			return 0.25
+	return 0.0
+
+
+## J09-07 / §6 / CF09-13 / J09-T15 [B]: Triggers anomalous biofilm mutation on ONE selected LIVING Deformed in AN03.
+## If the primary individual was killed before mutation, falls back to another living individual (NEVER resurrects dead).
+func trigger_an03_biofilm_mutation_event() -> Dictionary:
+	if has_story_flag("an03_anomalous_mutation_seen"):
+		return {"triggered": false, "reason": "already_triggered", "entity_id": ""}
+	for cand_id in AN03_MUTATION_CANDIDATES:
+		var rec: Dictionary = world_state.get_enemy(cand_id)
+		if rec.is_empty():
+			continue
+		if not bool(rec.get("alive", true)) or int(rec.get("hp", 0)) <= 0:
+			continue
+		var mres: Dictionary = world_state.apply_anomalous_biofilm_mutation(cand_id, "an03_biofilm_mutation_proto_b")
+		if bool(mres.get("ok", false)):
+			set_story_flag("an03_anomalous_mutation_seen")
+			return {
+				"triggered": true,
+				"reason": "",
+				"entity_id": cand_id,
+				"used_fallback": cand_id != AN03_MUTATION_CANDIDATES[0],
+				"grade": str(mres.get("grade", "")),
+				"archetype_id": str(mres.get("archetype_id", "")),
+				"anomaly_state": str(mres.get("anomaly_state", "")),
+			}
+	return {"triggered": false, "reason": "no_living_candidate", "entity_id": ""}
+
+
+func awaken_latent_enemy(entity_id: String) -> Dictionary:
+	return world_state.awaken_latent_enemy(entity_id)
+
+
+## J09-07 / CF09-16 / J09-T16: Strict v0.9 scope cutoff at Scene 93 inside the Professional Annex (AN06).
+## NEVER grants A06 key, SMG, post-Annex sub-boss, Trio 1/1/1, Alfa, or ending.
+func trigger_v09_scene93_cutoff() -> Dictionary:
+	set_story_flag("v09_cutoff_scene93_reached")
+	return {
+		"ok": true,
+		"cutoff_scene": 93,
+		"a06_open": can_pass_portal("a06_entry", "elisabeth"),
+		"a06_key_granted": false,
+		"smg_granted": false,
+		"post_annex_triggered": false,
+	}
+
+
 func get_ammo_for_type(ammo_type: String) -> int:
 	return int(ammo_by_type.get(ammo_type, 0))
 

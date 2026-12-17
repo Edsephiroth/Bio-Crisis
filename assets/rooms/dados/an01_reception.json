@@ -1,0 +1,138 @@
+{
+ "id": "an01_reception",
+ "plan_code": "AN01",
+ "greybox": true,
+ "side": "west",
+ "ma_mode": "revelatory",
+ "allow_auto_spawn": false,
+ "tamanho_logico": [
+  660,
+  440
+ ],
+ "y_scale_movimento": 0.8,
+ "raio_corpo_teste": 8,
+ "retangulos_andaveis": [
+  [
+   48,
+   64,
+   612,
+   384
+  ]
+ ],
+ "props_greybox": [
+  {
+   "rect": [
+    210,
+    92,
+    450,
+    144
+   ],
+   "label": "AN01 RECEPÇÃO DO ANEXO (OESTE — MA REVELADOR)",
+   "color": [
+    0.26,
+    0.34,
+    0.32
+   ]
+  }
+ ],
+ "biofilm_patches": [
+  {"pos": [150, 170], "rx": 58, "ry": 32},
+  {"pos": [340, 290], "rx": 64, "ry": 30},
+  {"pos": [500, 150], "rx": 52, "ry": 26}
+ ],
+ "spawns": {
+  "padrao": [
+   550.0,
+   224.0
+  ],
+  "vindo_de_x06": [
+   550.0,
+   224.0
+  ],
+  "vindo_de_an02": [
+   180.0,
+   118.0
+  ],
+  "vindo_de_an03": [
+   112.0,
+   224.0
+  ],
+  "vindo_de_an04": [
+   360.0,
+   332.0
+  ]
+ },
+ "inimigos": [],
+ "portas": [
+  {
+   "id": "an01_to_x06",
+   "rect": [
+    580.0,
+    188.0,
+    612.0,
+    260.0
+   ],
+   "dir": "right",
+   "portal_id": "x06_an01",
+   "label": "Voltar a X06 (Exterior de Serviço)",
+   "target_room": "x06_service_exterior",
+   "target_spawn": "vindo_de_an01"
+  },
+  {
+   "id": "an01_to_an02",
+   "rect": [
+    140.0,
+    64.0,
+    220.0,
+    92.0
+   ],
+   "dir": "up",
+   "label": "Entrar em AN02 (Treinamento Teórico)",
+   "target_room": "an02_training",
+   "target_spawn": "vindo_de_an01"
+  },
+  {
+   "id": "an01_to_an03",
+   "rect": [
+    48.0,
+    188.0,
+    80.0,
+    260.0
+   ],
+   "dir": "left",
+   "label": "Entrar em AN03 (Oficina Profissionalizante)",
+   "target_room": "an03_workshop",
+   "target_spawn": "vindo_de_an01"
+  },
+  {
+   "id": "an01_to_an04",
+   "rect": [
+    320.0,
+    356.0,
+    400.0,
+    384.0
+   ],
+   "dir": "down",
+   "label": "Entrar em AN04 (Informática & Egressos)",
+   "target_room": "an04_alumni_it",
+   "target_spawn": "vindo_de_an01"
+  }
+ ],
+ "itens": [
+  {
+   "id": "an01_inert_biofilm_mass",
+   "pos": [
+    260.0,
+    255.0
+   ],
+   "raio": 42.0,
+   "kind": "biofilm_inert",
+   "label": "Examinar Massa de Biofilme (AN01)",
+   "color": [
+    0.72,
+    0.82,
+    0.66
+   ]
+  }
+ ]
+}

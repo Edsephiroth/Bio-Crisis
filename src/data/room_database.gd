@@ -106,6 +106,47 @@ const ROOM_META: Dictionary = {
 		"intro_dialogue": "",
 		"ambient_color": Color(0.85, 0.94, 0.95, 1.0),
 	},
+	# J09-07 [B]: Service Exterior X06 (single logical sector via T09/T16) & West Professional Annex (AN01-AN06)
+	"t16_service_access": {
+		"title": "1st Floor [T16] — Circulação Técnica [GREYBOX]",
+		"intro_dialogue": "",
+		"ambient_color": Color(0.86, 0.88, 0.92, 1.0),
+	},
+	"x06_service_exterior": {
+		"title": "Exterior [X06] — Pátio de Serviço (Setor Único) [GREYBOX]",
+		"intro_dialogue": "",
+		"ambient_color": Color(0.84, 0.90, 0.94, 1.0),
+	},
+	"an01_reception": {
+		"title": "Professional Annex [AN01] — Recepção & Coordenação [GREYBOX]",
+		"intro_dialogue": "",
+		"ambient_color": Color(0.85, 0.90, 0.88, 1.0),
+	},
+	"an02_training": {
+		"title": "Professional Annex [AN02] — Treinamento Teórico [GREYBOX]",
+		"intro_dialogue": "",
+		"ambient_color": Color(0.86, 0.89, 0.92, 1.0),
+	},
+	"an03_workshop": {
+		"title": "Professional Annex [AN03] — Oficina Profissionalizante [GREYBOX]",
+		"intro_dialogue": "",
+		"ambient_color": Color(0.88, 0.87, 0.84, 1.0),
+	},
+	"an04_alumni_it": {
+		"title": "Professional Annex [AN04] — Informática & Egressos [GREYBOX]",
+		"intro_dialogue": "",
+		"ambient_color": Color(0.85, 0.89, 0.93, 1.0),
+	},
+	"an05_assessments": {
+		"title": "Professional Annex [AN05] — Avaliações & Monitoramento [GREYBOX]",
+		"intro_dialogue": "",
+		"ambient_color": Color(0.85, 0.90, 0.88, 1.0),
+	},
+	"an06_storage": {
+		"title": "Professional Annex [AN06] — Depósito & Apoio (Corte Cena 93) [GREYBOX]",
+		"intro_dialogue": "",
+		"ambient_color": Color(0.84, 0.85, 0.92, 1.0),
+	},
 }
 
 const ITEM_REWARDS: Dictionary = {
@@ -164,6 +205,7 @@ const ROOM_ID_TO_PLAN_CODE: Dictionary = {
 	"a04_communications": "A04",
 	"t14_workshop": "T14",
 	"t09_receiving": "T09",
+	"t16_service_access": "T16",
 	"a09_admin_hall": "A09",
 	"a02_secretariat": "A02",
 	"p13_meeting": "P13",
@@ -171,6 +213,13 @@ const ROOM_ID_TO_PLAN_CODE: Dictionary = {
 	"a03_finance": "A03",
 	"s01_sensory": "S01",
 	"s02_sensory": "S02",
+	"x06_service_exterior": "X06",
+	"an01_reception": "AN01",
+	"an02_training": "AN02",
+	"an03_workshop": "AN03",
+	"an04_alumni_it": "AN04",
+	"an05_assessments": "AN05",
+	"an06_storage": "AN06",
 }
 
 ## Canonical Planta Integrada v6.6 + Adendo PDF alias catalog (data keys/aliases only; unbuilt rooms stay out of ROOM_META).
@@ -190,7 +239,7 @@ const PLAN_CODE_REGISTRY: Dictionary = {
 	"T13": {"name": "Restrooms", "floor": "1st Floor", "prefix": "T"},
 	"T14": {"name": "Maintenance Workshop", "floor": "1st Floor", "prefix": "T", "room_id": "t14_workshop"},
 	"T15": {"name": "Technical Storage", "floor": "1st Floor", "prefix": "T"},
-	"T16": {"name": "Technical Circulation", "floor": "1st Floor", "prefix": "T"},
+	"T16": {"name": "Technical Circulation", "floor": "1st Floor", "prefix": "T", "room_id": "t16_service_access"},
 	"S01": {"name": "Sensory Room S01 (Safe Room)", "floor": "1st Floor", "prefix": "T", "safe_room_id": "s01_sensory", "room_id": "s01_sensory"},
 	# 2nd Floor (P)
 	"P01": {"name": "Classroom 01 (Elisabeth)", "floor": "2nd Floor", "prefix": "P"},
@@ -237,16 +286,16 @@ const PLAN_CODE_REGISTRY: Dictionary = {
 	"X03": {"name": "Front Courtyard (Obstructed)", "floor": "Exterior", "prefix": "X"},
 	"X04": {"name": "Alleyway", "floor": "Exterior", "prefix": "X"},
 	"X05": {"name": "Side Garden", "floor": "Exterior", "prefix": "X"},
-	"X06": {"name": "Service Yard & Support (Single Logical Sector)", "floor": "Exterior", "prefix": "X", "single_logical_sector": true, "entry_portals": ["t09_x06", "t16_x06"], "lateral_link": "x06_an01"},
+	"X06": {"name": "Service Yard & Support (Single Logical Sector)", "floor": "Exterior", "prefix": "X", "single_logical_sector": true, "entry_portals": ["t09_x06", "t16_x06"], "lateral_link": "x06_an01", "room_id": "x06_service_exterior"},
 	"X07": {"name": "Guardhouse Exterior", "floor": "Exterior", "prefix": "X"},
 	"S03": {"name": "Guardhouse Safe Room S03", "floor": "Exterior", "prefix": "X", "safe_room_id": "s03_guardhouse"},
 	# Professional Annex (AN) — West side per Adendo §5 / CF09-12
-	"AN01": {"name": "Annex Reception & Coordination", "floor": "Professional Annex", "prefix": "AN", "side": "west"},
-	"AN02": {"name": "Theoretical Training", "floor": "Professional Annex", "prefix": "AN", "side": "west"},
-	"AN03": {"name": "Vocational Workshop", "floor": "Professional Annex", "prefix": "AN", "side": "west"},
-	"AN04": {"name": "Annex IT & Alumni Records", "floor": "Professional Annex", "prefix": "AN", "side": "west"},
-	"AN05": {"name": "Assessments (Nutritional & Clinical Records)", "floor": "Professional Annex", "prefix": "AN", "side": "west"},
-	"AN06": {"name": "Annex Storage & Support", "floor": "Professional Annex", "prefix": "AN", "side": "west"},
+	"AN01": {"name": "Annex Reception & Coordination", "floor": "Professional Annex", "prefix": "AN", "side": "west", "room_id": "an01_reception"},
+	"AN02": {"name": "Theoretical Training", "floor": "Professional Annex", "prefix": "AN", "side": "west", "room_id": "an02_training"},
+	"AN03": {"name": "Vocational Workshop", "floor": "Professional Annex", "prefix": "AN", "side": "west", "room_id": "an03_workshop"},
+	"AN04": {"name": "Annex IT & Alumni Records", "floor": "Professional Annex", "prefix": "AN", "side": "west", "room_id": "an04_alumni_it"},
+	"AN05": {"name": "Assessments (Nutritional & Clinical Records)", "floor": "Professional Annex", "prefix": "AN", "side": "west", "room_id": "an05_assessments"},
+	"AN06": {"name": "Annex Storage & Support", "floor": "Professional Annex", "prefix": "AN", "side": "west", "room_id": "an06_storage"},
 	# Vertical Axes
 	"EL01": {"name": "Elevator EL01", "floor": "Vertical", "prefix": "EL", "allowed_floors": ["1st Floor", "2nd Floor", "3rd Floor"]},
 	"E01": {"name": "Main Stairway E01", "floor": "Vertical", "prefix": "E", "links_basement_to_1st": true},
@@ -586,6 +635,30 @@ static func get_dialogue(dialogue_id: String) -> Array[Dictionary]:
 					"speaker": "Cartão de Acesso de Serviço",
 					"text": "Um cartão magnético de serviço encontrado no chão próximo ao corpo abatido. Autoriza somente as passagens externas de serviço (T09–X06 e T16–X06); o confinamento principal continua ativo.",
 					"show_bust": false,
+				},
+			]
+		"doc_an04_alumni_records":
+			return [
+				{
+					"speaker": "Registros de Egressos (AN04)",
+					"text": "Planilhas de acompanhamento longitudinal da Wanley & Partners cruzando antigos acolhidos adultos com protocolos nutricionais contínuos.",
+					"show_bust": false,
+				},
+			]
+		"doc_an05_nutritional_records":
+			return [
+				{
+					"speaker": "Fichas de Monitoramento Nutricional (AN05)",
+					"text": "Séries fisiológicas e relatórios dietéticos periódicos arquivados no Anexo Profissional. A coleta de amostras precedeu a noite da festa.",
+					"show_bust": false,
+				},
+			]
+		"an06_scene93_cutoff_dialogue":
+			return [
+				{
+					"speaker": "Elisabeth Shelley",
+					"text": "Esses registros mudam tudo o que sabíamos sobre a Children First... [Fim do recorte de implementação v0.9 — Cena 93].",
+					"show_bust": true,
 				},
 			]
 		_:

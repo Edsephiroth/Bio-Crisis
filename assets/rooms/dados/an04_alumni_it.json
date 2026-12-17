@@ -1,0 +1,103 @@
+{
+ "id": "an04_alumni_it",
+ "plan_code": "AN04",
+ "greybox": true,
+ "side": "west",
+ "ma_mode": "revelatory",
+ "allow_auto_spawn": false,
+ "tamanho_logico": [
+  600,
+  400
+ ],
+ "y_scale_movimento": 0.8,
+ "raio_corpo_teste": 8,
+ "retangulos_andaveis": [
+  [
+   48,
+   64,
+   552,
+   344
+  ]
+ ],
+ "props_greybox": [
+  {
+   "rect": [
+    140,
+    92,
+    460,
+    144
+   ],
+   "label": "AN04 INFORMÁTICA & REGISTROS DE EGRESSOS",
+   "color": [
+    0.24,
+    0.34,
+    0.42
+   ]
+  }
+ ],
+ "biofilm_patches": [
+  {"pos": [150, 250], "rx": 56, "ry": 28},
+  {"pos": [440, 230], "rx": 50, "ry": 26}
+ ],
+ "spawns": {
+  "padrao": [
+   300.0,
+   118.0
+  ],
+  "vindo_de_an01": [
+   300.0,
+   118.0
+  ],
+  "vindo_de_an06": [
+   105.0,
+   205.0
+  ]
+ },
+ "inimigos": [],
+ "portas": [
+  {
+   "id": "an04_to_an01",
+   "rect": [
+    260.0,
+    64.0,
+    340.0,
+    92.0
+   ],
+   "dir": "up",
+   "label": "Voltar a AN01 (Recepção do Anexo)",
+   "target_room": "an01_reception",
+   "target_spawn": "vindo_de_an04"
+  },
+  {
+   "id": "an04_to_an06",
+   "rect": [
+    48.0,
+    170.0,
+    80.0,
+    240.0
+   ],
+   "dir": "left",
+   "label": "Ir para AN06 (Depósito & Apoio do Anexo)",
+   "target_room": "an06_storage",
+   "target_spawn": "vindo_de_an04"
+  }
+ ],
+ "itens": [
+  {
+   "id": "an04_alumni_records_doc",
+   "pos": [
+    310.0,
+    205.0
+   ],
+   "raio": 44.0,
+   "kind": "dialogue",
+   "dialogue_id": "doc_an04_alumni_records",
+   "label": "Ler Registros de Egressos & Antecedentes (AN04)",
+   "color": [
+    0.45,
+    0.9,
+    1.0
+   ]
+  }
+ ]
+}
