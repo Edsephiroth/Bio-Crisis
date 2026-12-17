@@ -88,6 +88,7 @@ func _initialize() -> void:
 	await _test_r46_j09_05_felix_segment2_manifest_pursuer_and_gameover(gs, eb, lvl)
 	await _test_r47_j09_06_t08_rescue_boss3_felix_departure_and_service_card(gs, lvl)
 	await _test_r48_j09_07_x06_west_annex_biofilm_latents_mutation_and_scene93(gs, lvl)
+	await _test_r49_j09_08_cross_audit_and_scope_boundaries(gs, lvl)
 	await _test_bc009_r23_multitouch_focus_and_canceled(gs, lvl)
 	await _test_bc006_r22_end_run_idempotent(gs, eb, lvl)
 
@@ -3310,3 +3311,158 @@ func _test_bc006_r22_end_run_idempotent(gs: Node, eb: Node, lvl: Node) -> void:
 		"R-22: combined HP+MANNA death during open_door/reload emits once & preserves first cause")
 
 	eb.game_over_triggered.disconnect(cb)
+
+
+func _test_r49_j09_08_cross_audit_and_scope_boundaries(gs: Node, _lvl: Node) -> void:
+	# 1. J09-T01 & Adendo §1: zero banned W&P variants or legacy "Service Record" in active dialogues, ROOM_META, and room JSONs
+	var banned_terms: Array[String] = [
+		"walney",
+		"wandley",
+		"wanly",
+		"wenley",
+		"wanley and partners",
+		"service record",
+	]
+	var banned_hits: Array[String] = []
+	var has_official_wp: bool = false
+
+	var rdb_file := FileAccess.open("res://src/data/room_database.gd", FileAccess.READ)
+	if rdb_file != null:
+		var line_num: int = 0
+		while not rdb_file.eof_reached():
+			line_num += 1
+			var line_txt: String = rdb_file.get_line()
+			var stripped: String = line_txt.strip_edges()
+			if stripped.begins_with("#"):
+				continue
+			if line_txt.find("Wanley & Partners") != -1:
+				has_official_wp = true
+			var line_lower: String = line_txt.to_lower()
+			for term in banned_terms:
+				if line_lower.find(term) != -1:
+					banned_hits.append("room_database.gd:%d:%s" % [line_num, term])
+		rdb_file.close()
+
+	for rid in RoomDatabase.ROOM_META.keys():
+		var meta_blob: String = JSON.stringify(RoomDatabase.ROOM_META[rid])
+		var meta_lower: String = meta_blob.to_lower()
+		for term in banned_terms:
+			if meta_lower.find(term) != -1:
+				banned_hits.append("ROOM_META[%s]:%s" % [str(rid), term])
+
+	var dir := DirAccess.open("res://assets/rooms/dados")
+	var json_checked: int = 0
+	if dir != null:
+		dir.list_dir_begin()
+		var fname: String = dir.get_next()
+		while fname != "":
+			if not dir.current_is_dir() and fname.ends_with(".json"):
+				var f := FileAccess.open("res://assets/rooms/dados/%s" % fname, FileAccess.READ)
+				if f != null:
+					var raw_txt: String = f.get_as_text()
+					f.close()
+					json_checked += 1
+					var raw_lower: String = raw_txt.to_lower()
+					if raw_txt.find("Wanley & Partners") != -1:
+						has_official_wp = true
+					for term in banned_terms:
+						if raw_lower.find(term) != -1:
+							banned_hits.append("%s:%s" % [fname, term])
+			fname = dir.get_next()
+		dir.list_dir_end()
+
+	_check(banned_hits.is_empty() and has_official_wp and json_checked >= 20,
+		"R-49/J09-T01: zero banned W&P spellings or legacy 'Service Record' across dialogues, ROOM_META & %d room JSONs (hits=%s)" % [json_checked, str(banned_hits)])
+
+	# 2. J09-T02 & Topology Integrity: P13 on 3rd Floor, A08 absent, EL01 strictly 1st/2nd/3rd, and every room/door/spawn link valid
+	var p13_entry: Dictionary = RoomDatabase.PLAN_CODE_REGISTRY.get("P13", {}) as Dictionary
+	var el01_ok: bool = (
+		RoomDatabase.can_el01_stop_at("1st Floor")
+		and RoomDatabase.can_el01_stop_at("2nd Floor")
+		and RoomDatabase.can_el01_stop_at("3rd Floor")
+		and not RoomDatabase.can_el01_stop_at("Basement")
+		and not RoomDatabase.can_el01_stop_at("Rooftop")
+	)
+	var broken_links: Array[String] = []
+	var room_cache: Dictionary = {}
+	for rid in RoomDatabase.ROOM_META.keys():
+		var rid_str: String = str(rid)
+		var rdata: Dictionary = RoomDatabase.get_room(rid_str)
+		if rdata.is_empty():
+			broken_links.append("empty:%s" % rid_str)
+			continue
+		room_cache[rid_str] = rdata
+	for rid_str in room_cache.keys():
+		var rdata: Dictionary = room_cache[rid_str] as Dictionary
+		var portas: Array = rdata.get("portas", []) as Array
+		for p in portas:
+			if not (p is Dictionary):
+				continue
+			var pd: Dictionary = p as Dictionary
+			var raw_target: Variant = pd.get("target_room", null)
+			if raw_target == null:
+				continue
+			var target_room: String = str(raw_target)
+			var raw_spawn: Variant = pd.get("target_spawn", null)
+			var target_spawn: String = "" if raw_spawn == null else str(raw_spawn)
+			if target_room == "":
+				continue
+			if not room_cache.has(target_room):
+				broken_links.append("%s->missing_room:%s" % [rid_str, target_room])
+				continue
+			if target_spawn != "":
+				var tdata: Dictionary = room_cache[target_room] as Dictionary
+				var tspawns: Dictionary = tdata.get("spawns", {}) as Dictionary
+				if not tspawns.has(target_spawn):
+					broken_links.append("%s->%s:missing_spawn:%s" % [rid_str, target_room, target_spawn])
+
+	_check(
+		str(p13_entry.get("floor", "")) == "3rd Floor"
+		and not RoomDatabase.PLAN_CODE_REGISTRY.has("A08")
+		and el01_ok
+		and broken_links.is_empty(),
+		"R-49/J09-T02: P13=3rd Floor, A08 absent, EL01 strictly 1st/2nd/3rd & all %d room door/spawn links valid (broken=%s)" % [room_cache.size(), str(broken_links)]
+	)
+
+	# 3. Scope Boundaries (CF09-16 & D-A5): A06 sealed/unbuilt, D-A5 prototype loadout intact
+	var a06_entry: Dictionary = RoomDatabase.PLAN_CODE_REGISTRY.get("A06", {}) as Dictionary
+	var a06_sealed: bool = bool(a06_entry.get("closed_in_v09", false)) and not RoomDatabase.ROOM_META.has("a06_archive")
+	var prev_campaign: bool = gs.campaign_mode
+	gs.campaign_mode = false
+	gs.reset_run()
+	var da5_ok: bool = gs.weapons.size() == 4
+	gs.campaign_mode = prev_campaign
+	_check(a06_sealed and da5_ok,
+		"R-49/CF09-16/D-A5: A06 remains closed & unbuilt in v0.9 and D-A5 prototype 4-weapon loadout preserved")
+
+	# 4. J09-T17: Save v3 -> v4 migration preserves conservative defaults for all v0.9 states
+	_cleanup_test_saves(gs)
+	gs.campaign_mode = true
+	gs.reset_run()
+	var save_p: String = str(gs.get_save_paths()["primary"])
+	var f_v3 := FileAccess.open(save_p, FileAccess.WRITE)
+	f_v3.store_string(JSON.stringify({
+		"version": 3,
+		"room_id": "gala_hall",
+		"hp": 320,
+		"max_hp": 445,
+		"level": 2,
+		"battery": 72.0,
+		"max_battery": 100.0,
+	}))
+	f_v3.close()
+	var loaded_v3: bool = gs.load_game()
+	var v09_defaults_ok: bool = (
+		loaded_v3
+		and gs.hp == 320
+		and not gs.has_story_flag("power_extended")
+		and not gs.has_story_flag("celestial_order_solved")
+		and not gs.has_story_flag("felix_segment_2_active")
+		and not gs.has_story_flag("third_boss_defeated")
+		and not gs.has_story_flag("v09_scene93_cutoff_reached")
+		and not gs.has_credential("service_access_card", "elisabeth")
+	)
+	_check(v09_defaults_ok,
+		"R-49/J09-T17: legacy Save v3 migrates to v4 with conservative defaults across all v0.9 flags & credentials")
+	_cleanup_test_saves(gs)
+
